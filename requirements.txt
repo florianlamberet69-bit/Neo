@@ -3,3 +3,4 @@ python-dotenv
 SpeechRecognition
 sounddevice
 edge-tts
+flask

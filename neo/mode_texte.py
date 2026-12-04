@@ -1,8 +1,11 @@
 """Le mode texte : tu tapes, Néo répond dans le terminal."""
-from neo import assistant, memoire
+from neo import assistant, evenements, memoire, terminal
 
 
 def lancer():
+    # Le terminal s'abonne aux annonces de Néo pour les afficher
+    evenements.abonner(terminal.afficher)
+
     # On recharge les conversations passées depuis le disque
     historique = memoire.charger_historique()
 

@@ -1,0 +1,20 @@
+"""Affiche dans le terminal ce que Néo annonce (utilisé par les modes texte et voix)."""
+
+
+def afficher(nom, d):
+    if nom == "texte":
+        print(d["morceau"], end="", flush=True)
+    elif nom == "recherche_debut":
+        print("\n   (🔎 recherche sur le web...)", flush=True)
+    elif nom == "souvenir_ajoute":
+        print(f"\n   (💾 retenu : {d['fait']})")
+    elif nom == "souvenir_oublie":
+        print(f"\n   (🗑️ oublié : {d['souvenir']})")
+    elif nom == "fin_reponse":
+        print()
+    elif nom == "sources":
+        print("\n   Sources :")
+        for titre, url in d["liste"]:
+            print(f"   - {titre} : {url}")
+    elif nom == "avertissement":
+        print(f"({d['message']})")

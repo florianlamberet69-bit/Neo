@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>NÉO</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <div class="logo">◢ N É O ◣</div>
+    <div id="statut">SYSTÈME EN LIGNE</div>
+    <div id="horloge"></div>
+  </header>
+
+  <main>
+    <aside id="gauche">
+      <section class="panneau">
+        <h2>◈ Mémoire</h2>
+        <ul id="souvenirs"></ul>
+      </section>
+      <section class="panneau">
+        <h2>◈ Recherches web</h2>
+        <ul id="recherches"></ul>
+      </section>
+    </aside>
+
+    <section id="centre">
+      <div id="noyau" class="veille">
+        <div class="anneau a1"></div>
+        <div class="anneau a2"></div>
+        <div class="anneau a3"></div>
+        <div class="anneau a4"></div>
+        <div class="coeur"><span>NÉO</span></div>
+      </div>
+      <div id="etat">EN VEILLE</div>
+      <div id="indicateurs">
+        <div><span class="valeur" id="nb-souvenirs">00</span><span class="libelle">Souvenirs</span></div>
+        <div><span class="valeur" id="nb-recherches">00</span><span class="libelle">Recherches</span></div>
+        <div><span class="valeur" id="duree">--</span><span class="libelle">Dernière réponse</span></div>
+      </div>
+    </section>
+
+    <section id="droite" class="panneau">
+      <h2>◈ Communication</h2>
+      <div id="conversation"></div>
+      <form id="formulaire">
+        <input id="saisie" autocomplete="off" maxlength="4000" placeholder="Parle à Néo...">
+        <button type="submit">⏎</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

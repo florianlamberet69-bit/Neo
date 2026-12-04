@@ -3,7 +3,7 @@ from datetime import datetime
 
 import anthropic
 
-from neo import config, memoire, personnalite
+from neo import config, evenements, memoire, personnalite
 
 # La "fiche" de l'outil : Claude la lit pour savoir que l'outil existe et quand s'en servir
 OUTILS = [
@@ -77,7 +77,7 @@ def _executer_outil(bloc):
             return {**resultat, "is_error": True,
                     "content": f"Entrée invalide : {bloc.input!r}. Il faut un champ 'fait' avec du texte."}
         memoire.ajouter_souvenir(fait)
-        print(f"\n   (💾 retenu : {fait})")
+        evenements.emettre("souvenir_ajoute", fait=fait)
         return {**resultat, "content": "C'est enregistré."}
 
     if bloc.name == "oublier":
@@ -86,7 +86,7 @@ def _executer_outil(bloc):
             return {**resultat, "is_error": True,
                     "content": f"Entrée invalide : {bloc.input!r}. Il faut un champ 'souvenir' avec du texte."}
         if memoire.retirer_souvenir(souvenir):
-            print(f"\n   (🗑️ oublié : {souvenir})")
+            evenements.emettre("souvenir_oublie", souvenir=souvenir)
             return {**resultat, "content": "C'est oublié."}
         # Pas trouvé : on renvoie la liste exacte pour que Claude puisse réessayer
         actuels = memoire.charger_souvenirs()
@@ -132,17 +132,20 @@ def repondre(conversation, souvenirs, vocal=False):
             messages=messages,
         ) as stream:
             for evenement in stream:
-                # Un morceau de texte arrive → on l'affiche
+                # Un morceau de texte arrive → on l'annonce
                 if evenement.type == "text":
-                    print(evenement.text, end="", flush=True)
-                # Claude lance une recherche web → on te prévient
+                    evenements.emettre("texte", morceau=evenement.text)
+                # Claude lance une recherche web → on l'annonce
                 elif (evenement.type == "content_block_start"
                       and evenement.content_block.type == "server_tool_use"):
-                    print("\n   (🔎 recherche sur le web...)", flush=True)
+                    evenements.emettre("recherche_debut")
             reponse = stream.get_final_message()
 
         morceaux = []
         for bloc in reponse.content:
+            # On annonce ce que Néo a cherché sur le web (ex. "météo Paris demain")
+            if bloc.type == "server_tool_use" and isinstance(bloc.input, dict) and bloc.input.get("query"):
+                evenements.emettre("recherche", requete=bloc.input["query"])
             if bloc.type == "text":
                 morceaux.append(bloc.text)
                 # On note les pages web citées dans ce morceau de texte
@@ -167,17 +170,15 @@ def repondre(conversation, souvenirs, vocal=False):
             _executer_outil(bloc) for bloc in reponse.content if bloc.type == "tool_use"
         ]})
 
-    print()  # retour à la ligne à la fin de la réponse
+    evenements.emettre("fin_reponse")
 
-    # On affiche les sources web (5 maximum)
+    # On annonce les sources web (5 maximum)
     if sources:
-        print("\n   Sources :")
-        for url, titre in list(sources.items())[:5]:
-            print(f"   - {titre} : {url}")
+        evenements.emettre("sources", liste=[(titre, url) for url, titre in list(sources.items())[:5]])
 
     if reponse.stop_reason == "refusal":
-        print("(Néo a refusé de répondre à cette demande.)")
+        evenements.emettre("avertissement", message="Néo a refusé de répondre à cette demande.")
     elif reponse.stop_reason == "max_tokens":
-        print("(La réponse a été coupée car elle était trop longue.)")
+        evenements.emettre("avertissement", message="La réponse a été coupée car elle était trop longue.")
 
     return "\n".join(t for t in textes if t.strip())

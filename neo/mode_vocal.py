@@ -4,7 +4,7 @@ import time
 
 import speech_recognition as sr
 
-from neo import assistant, memoire, oreille, voix
+from neo import assistant, evenements, memoire, oreille, terminal, voix
 
 # Le nom "Néo", avec ou sans accent (Néo, Neo, NÉO...)
 NOM = re.compile(r"\bn[ée]o\b", re.IGNORECASE)
@@ -37,6 +37,9 @@ def _ecouter(delai=None):
 
 
 def lancer():
+    # Le terminal s'abonne aux annonces de Néo pour les afficher
+    evenements.abonner(terminal.afficher)
+
     historique = memoire.charger_historique()
 
     print("Calibrage du micro : reste silencieux 1 seconde...")

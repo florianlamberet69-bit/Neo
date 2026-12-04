@@ -1,0 +1,166 @@
+/* ================  NÉO : interface holographique  ================ */
+
+:root {
+  --cyan: #00e5ff;
+  --cyan-doux: rgba(0, 229, 255, 0.35);
+  --cyan-faible: rgba(0, 229, 255, 0.07);
+  --or: #ffc65c;
+  --or-doux: rgba(255, 198, 92, 0.4);
+  --rouge: #ff5c6c;
+  --fond: #02060b;
+  --texte: #c9f6ff;
+}
+
+* { box-sizing: border-box; }
+
+/* ---------- Fond : halo + quadrillage holographique ---------- */
+body {
+  margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+  color: var(--texte);
+  font-family: "Bahnschrift", "Segoe UI", sans-serif;
+  background:
+    radial-gradient(ellipse at center, rgba(0, 120, 160, 0.2), transparent 65%),
+    linear-gradient(var(--cyan-faible) 1px, transparent 1px) 0 0 / 40px 40px,
+    linear-gradient(90deg, var(--cyan-faible) 1px, transparent 1px) 0 0 / 40px 40px,
+    var(--fond);
+}
+
+/* Lignes de balayage qui défilent, façon écran holographique */
+body::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 3px);
+  animation: balayage 8s linear infinite;
+}
+
+/* ---------- En-tête ---------- */
+header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 28px; font-size: 14px; letter-spacing: 3px;
+  border-bottom: 1px solid var(--cyan-doux);
+  background: linear-gradient(to bottom, rgba(0, 229, 255, 0.08), transparent);
+}
+.logo { font-size: 22px; font-weight: bold; color: var(--cyan);
+        text-shadow: 0 0 8px var(--cyan), 0 0 24px var(--cyan-doux); }
+#statut { color: var(--cyan); }
+#statut::before { content: "●"; margin-right: 8px; animation: clignote 1.6s infinite; }
+#statut.hors-ligne { color: var(--rouge); }
+#horloge { color: var(--or); font-variant-numeric: tabular-nums; }
+
+/* ---------- Disposition en 3 colonnes ---------- */
+main { flex: 1; display: grid; grid-template-columns: 290px 1fr 420px;
+       gap: 18px; padding: 18px; min-height: 0; }
+#gauche { display: flex; flex-direction: column; gap: 18px; min-height: 0; }
+#gauche .panneau { flex: 1; overflow-y: auto; }
+
+/* ---------- Panneaux aux coins coupés ---------- */
+.panneau {
+  position: relative; padding: 16px 18px; min-height: 0;
+  background: linear-gradient(160deg, rgba(0, 229, 255, 0.06), rgba(0, 20, 30, 0.55));
+  border: 1px solid var(--cyan-doux);
+  clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
+  box-shadow: inset 0 0 30px rgba(0, 229, 255, 0.06);
+}
+.panneau::before {   /* le petit trait doré en haut à gauche */
+  content: ""; position: absolute; top: 0; left: 16px; width: 60px; height: 2px;
+  background: var(--or); box-shadow: 0 0 8px var(--or);
+}
+h2 {
+  margin: 0 0 12px; padding-bottom: 8px; font-size: 13px; letter-spacing: 4px;
+  text-transform: uppercase; color: var(--cyan); text-shadow: 0 0 6px var(--cyan-doux);
+  border-bottom: 1px solid var(--cyan-doux);
+}
+ul { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animation: apparition 0.4s ease-out; }
+#recherches li { color: var(--or); }
+
+/* ---------- Centre : le noyau ---------- */
+#centre { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; }
+
+#noyau { --couleur: var(--cyan); position: relative; width: 340px; height: 340px; }
+#noyau.parole { --couleur: var(--or); }   /* quand Néo parle, tout passe en doré */
+
+.anneau, .coeur { position: absolute; border-radius: 50%; }
+.a1 { inset: 0; border: 2px dashed var(--couleur); opacity: 0.55;
+      animation: tourne 30s linear infinite; }
+.a2 { inset: 8%; border: 3px solid transparent;
+      border-top-color: var(--couleur); border-bottom-color: var(--couleur);
+      filter: drop-shadow(0 0 6px var(--couleur));
+      animation: tourne 12s linear infinite reverse; }
+.a3 { inset: 18%; opacity: 0.7;   /* les graduations */
+      background: repeating-conic-gradient(var(--couleur) 0 2deg, transparent 2deg 10deg);
+      -webkit-mask: radial-gradient(closest-side, transparent 84%, #000 85% 98%, transparent 99%);
+              mask: radial-gradient(closest-side, transparent 84%, #000 85% 98%, transparent 99%);
+      animation: tourne 20s linear infinite; }
+.a4 { inset: 27%; border: 1px solid var(--couleur); opacity: 0.6;
+      box-shadow: 0 0 18px var(--couleur), inset 0 0 18px var(--couleur); }
+.coeur { inset: 33%; display: flex; align-items: center; justify-content: center;
+         background: radial-gradient(circle, #fff 0%, var(--couleur) 28%, rgba(0, 229, 255, 0.15) 62%, transparent 72%);
+         box-shadow: 0 0 40px var(--couleur), 0 0 90px var(--cyan-doux);
+         animation: respire 4s ease-in-out infinite; }
+.coeur span { color: var(--fond); font-weight: bold; font-size: 18px; letter-spacing: 5px; }
+
+/* Les états de Néo */
+#noyau.reflexion .a1 { animation-duration: 6s; }
+#noyau.reflexion .a2 { animation-duration: 1.5s; }
+#noyau.reflexion .a3 { animation-duration: 3s; }
+#noyau.ecoute .coeur { animation-duration: 1.2s; }
+#noyau.ecoute .a4 { animation: onde 1.2s ease-out infinite; }
+#noyau.parole .coeur { animation: vibre 0.25s ease-in-out infinite alternate; }
+
+#etat { font-size: 15px; letter-spacing: 6px; color: var(--cyan); text-shadow: 0 0 8px var(--cyan-doux); }
+
+/* ---------- Indicateurs dorés ---------- */
+#indicateurs { display: flex; gap: 34px; }
+#indicateurs div { display: flex; flex-direction: column; align-items: center; padding: 8px 14px;
+                   border-top: 1px solid var(--or-doux); border-bottom: 1px solid var(--or-doux); }
+.valeur { font-size: 22px; color: var(--or); text-shadow: 0 0 8px var(--or-doux); font-variant-numeric: tabular-nums; }
+.libelle { font-size: 10px; letter-spacing: 3px; text-transform: uppercase; opacity: 0.7; }
+
+/* ---------- Conversation ---------- */
+#droite { display: flex; flex-direction: column; }
+#conversation { flex: 1; overflow-y: auto; padding-right: 6px; }
+.bulle { margin: 10px 0; padding: 10px 12px; white-space: pre-wrap; line-height: 1.45;
+         border-left: 2px solid; background: rgba(0, 229, 255, 0.04); animation: apparition 0.35s ease-out; }
+.toi::before, .neo::before { display: block; margin-bottom: 4px; font-size: 10px; letter-spacing: 3px; opacity: 0.85; }
+.toi { border-color: var(--or); background: rgba(255, 198, 92, 0.05); }
+.toi::before { content: "TOI ›"; color: var(--or); }
+.neo { border-color: var(--cyan); }
+.neo::before { content: "NÉO ›"; color: var(--cyan); }
+.systeme { border-color: var(--cyan-doux); background: none; font-size: 12px; opacity: 0.75; }
+.erreur { border-color: var(--rouge); color: var(--rouge); background: rgba(255, 92, 108, 0.06); }
+a { color: var(--or); }
+
+/* ---------- Zone de saisie ---------- */
+form { display: flex; gap: 8px; margin-top: 12px; }
+input { flex: 1; padding: 12px 14px; font: inherit; color: var(--texte); outline: none;
+        background: rgba(0, 10, 16, 0.8); border: 1px solid var(--cyan-doux); }
+input:focus { border-color: var(--cyan); box-shadow: 0 0 12px var(--cyan-doux); }
+input::placeholder { color: rgba(201, 246, 255, 0.4); }
+button { padding: 0 18px; font: inherit; font-size: 18px; cursor: pointer; border: none;
+         color: var(--fond); background: var(--cyan); box-shadow: 0 0 14px var(--cyan-doux); }
+button:hover { background: var(--or); box-shadow: 0 0 14px var(--or-doux); }
+
+/* ---------- Barres de défilement fines ---------- */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-thumb { background: var(--cyan-doux); }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- Animations ---------- */
+@keyframes tourne    { to { transform: rotate(360deg); } }
+@keyframes respire   { 50% { transform: scale(1.08); filter: brightness(1.25); } }
+@keyframes onde      { from { transform: scale(1); opacity: 0.8; } to { transform: scale(1.6); opacity: 0; } }
+@keyframes vibre     { from { transform: scale(0.96); } to { transform: scale(1.08); } }
+@keyframes clignote  { 50% { opacity: 0.2; } }
+@keyframes balayage  { to { background-position: 0 100px; } }
+@keyframes apparition { from { opacity: 0; transform: translateY(6px); } }
+
+/* ---------- Petits écrans ---------- */
+@media (max-width: 1200px) {
+  main { grid-template-columns: 240px 1fr 340px; }
+  #noyau { width: 260px; height: 260px; }
+}
+
+/* ---------- Confort : si Windows demande moins d'animations ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; }
+}
