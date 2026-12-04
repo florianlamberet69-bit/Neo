@@ -1,11 +1,11 @@
-"""Ce que les modes texte et voix ont en commun : poser une question à JARVIS et gérer l'historique."""
+"""Ce que les modes texte et voix ont en commun : poser une question à Néo et gérer l'historique."""
 import anthropic
 
-from jarvis import cerveau, memoire
+from neo import cerveau, memoire
 
 
 def demander(historique, question, vocal=False):
-    """Pose la question à JARVIS. Renvoie (texte de la réponse, message d'erreur ou None)."""
+    """Pose la question à Néo. Renvoie (texte de la réponse, message d'erreur ou None)."""
     historique.append({"role": "user", "content": question})
     texte, erreur = "", None
 

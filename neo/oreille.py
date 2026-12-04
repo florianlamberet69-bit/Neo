@@ -1,4 +1,4 @@
-"""L'oreille de JARVIS : écoute le micro et transforme ta voix en texte (grâce à Google)."""
+"""L'oreille de Néo : écoute le micro et transforme ta voix en texte (grâce à Google)."""
 import sounddevice as sd
 import speech_recognition as sr
 

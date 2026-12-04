@@ -1,4 +1,4 @@
-"""La voix de JARVIS : transforme du texte en parole (voix Edge, ou voix Windows en secours)."""
+"""La voix de Néo : transforme du texte en parole (voix Edge, ou voix Windows en secours)."""
 import asyncio
 import ctypes
 import os
@@ -8,7 +8,7 @@ import tempfile
 
 import edge_tts
 
-from jarvis import config
+from neo import config
 
 
 def _nettoyer(texte):
@@ -22,12 +22,12 @@ def _nettoyer(texte):
 def _jouer_mp3(chemin):
     """Joue un fichier MP3 avec le lecteur intégré à Windows, et attend la fin."""
     winmm = ctypes.windll.winmm
-    for commande in (f'open "{chemin}" type mpegvideo alias voix_jarvis',
-                     "play voix_jarvis wait",
-                     "close voix_jarvis"):
+    for commande in (f'open "{chemin}" type mpegvideo alias voix_neo',
+                     "play voix_neo wait",
+                     "close voix_neo"):
         erreur = winmm.mciSendStringW(commande, None, 0, None)
         if erreur:
-            winmm.mciSendStringW("close voix_jarvis", None, 0, None)
+            winmm.mciSendStringW("close voix_neo", None, 0, None)
             raise RuntimeError(f"lecture audio impossible (code {erreur})")
 
 

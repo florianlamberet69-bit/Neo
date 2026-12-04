@@ -1,14 +1,14 @@
-"""Le mode vocal : JARVIS écoute en permanence et répond quand on l'appelle par son nom."""
+"""Le mode vocal : Néo écoute en permanence et répond quand on l'appelle par son nom."""
 import re
 import time
 
 import speech_recognition as sr
 
-from jarvis import assistant, memoire, oreille, voix
+from neo import assistant, memoire, oreille, voix
 
-# Le nom "Jarvis", et les variantes que Google pourrait écrire (Djarvis, Jarvi...)
-NOM = re.compile(r"\bd?jarvi(s|ss|ce)?\b", re.IGNORECASE)
-# Petits mots d'appel à ignorer devant le nom ("Dis Jarvis", "Hey Jarvis"...)
+# Le nom "Néo", avec ou sans accent (Néo, Neo, NÉO...)
+NOM = re.compile(r"\bn[ée]o\b", re.IGNORECASE)
+# Petits mots d'appel à ignorer devant le nom ("Dis Néo", "Hey Néo"...)
 MOTS_APPEL = re.compile(r"^(dis|hey|hé|eh|ok)\b[\s,]*", re.IGNORECASE)
 
 # Commandes spéciales : la demande doit être exactement l'une de ces expressions
@@ -17,13 +17,13 @@ QUITTER = {"au revoir", "bonne nuit", "éteins-toi", "stop"}
 
 
 def _extraire_demande(phrase):
-    """Si la phrase contient "Jarvis", renvoie la demande ("" s'il n'y a que le nom). Sinon None."""
+    """Si la phrase contient "Néo", renvoie la demande ("" s'il n'y a que le nom). Sinon None."""
     trouve = NOM.search(phrase)
     if not trouve:
         return None
     apres = phrase[trouve.end():].strip(" ,.!?")
     avant = MOTS_APPEL.sub("", phrase[:trouve.start()]).strip(" ,.!?")
-    return apres or avant   # "Jarvis, quel temps ?" ou "Quel temps demain, Jarvis ?"
+    return apres or avant   # "Néo, quel temps ?" ou "Quel temps demain, Néo ?"
 
 
 def _ecouter(delai=None):
@@ -41,7 +41,7 @@ def lancer():
 
     print("Calibrage du micro : reste silencieux 1 seconde...")
     oreille.calibrer()
-    print("🎤 J'écoute ! Dis « Jarvis » suivi de ta demande.  (Ctrl+C pour arrêter)")
+    print("🎤 J'écoute ! Dis « Néo » suivi de ta demande.  (Ctrl+C pour arrêter)")
     voix.parler("Je t'écoute, Florian.")
 
     try:
@@ -54,7 +54,7 @@ def lancer():
                 continue   # on ne m'a pas appelé : j'ignore
 
             print(f"\nToi : {phrase}")
-            if not demande:   # juste "Jarvis" : on attend la suite
+            if not demande:   # juste "Néo" : on attend la suite
                 voix.parler("Oui ?")
                 demande = _ecouter(delai=8)
                 if not demande:
@@ -72,7 +72,7 @@ def lancer():
                 voix.parler("Me revoilà !")
                 continue
 
-            print("JARVIS : ", end="")
+            print("Néo : ", end="")
             texte, erreur = assistant.demander(historique, demande, vocal=True)
             if erreur:
                 print(f"\nErreur : {erreur}")
@@ -80,4 +80,4 @@ def lancer():
             elif texte:
                 voix.parler(texte)
     except KeyboardInterrupt:
-        print("\nJARVIS : À plus, Florian !")
+        print("\nNéo : À plus, Florian !")

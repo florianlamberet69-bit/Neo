@@ -1,12 +1,12 @@
-"""Le mode texte : tu tapes, JARVIS répond dans le terminal."""
-from jarvis import assistant, memoire
+"""Le mode texte : tu tapes, Néo répond dans le terminal."""
+from neo import assistant, memoire
 
 
 def lancer():
     # On recharge les conversations passées depuis le disque
     historique = memoire.charger_historique()
 
-    print("JARVIS : Salut Florian ! Qu'est-ce que je peux faire pour toi ?")
+    print("Néo : Salut Florian ! Qu'est-ce que je peux faire pour toi ?")
     print("         (commandes : /souviens-toi ..., /souvenirs, /oublie, /quitter)")
 
     # "while True" = on recommence encore et encore, jusqu'à un "break"
@@ -20,39 +20,39 @@ def lancer():
             continue              # → on repose la question
 
         if question.lower() == "/quitter":
-            print("\nJARVIS : À plus, Florian !")
+            print("\nNéo : À plus, Florian !")
             break                 # → on sort de la boucle, le programme s'arrête
 
         if question.lower().startswith("/souviens-toi"):
             fait = question[len("/souviens-toi"):].strip()
             if fait:
                 memoire.ajouter_souvenir(fait)
-                print(f"JARVIS : C'est noté, Florian : « {fait} »")
+                print(f"Néo : C'est noté, Florian : « {fait} »")
             else:
-                print("JARVIS : Dis-moi quoi retenir, par exemple : /souviens-toi j'adore la raclette")
+                print("Néo : Dis-moi quoi retenir, par exemple : /souviens-toi j'adore la raclette")
             continue
 
         if question.lower() == "/souvenirs":
             souvenirs = memoire.charger_souvenirs()
             if souvenirs:
-                print("JARVIS : Voici ce que je sais sur toi :")
+                print("Néo : Voici ce que je sais sur toi :")
                 for s in souvenirs:
                     print(f"  - {s}")
             else:
-                print("JARVIS : Je n'ai encore aucun souvenir sur toi.")
+                print("Néo : Je n'ai encore aucun souvenir sur toi.")
             continue
 
         if question.lower() == "/oublie":
-            if input("JARVIS : Sûr ? J'efface TOUS les souvenirs et l'historique (o/n) : ").strip().lower() == "o":
+            if input("Néo : Sûr ? J'efface TOUS les souvenirs et l'historique (o/n) : ").strip().lower() == "o":
                 memoire.tout_oublier()
                 historique = []
-                print("JARVIS : Voilà, page blanche. On se connaît ?")
+                print("Néo : Voilà, page blanche. On se connaît ?")
             else:
-                print("JARVIS : Ouf, rien d'effacé.")
+                print("Néo : Ouf, rien d'effacé.")
             continue
 
-        # On envoie la question à JARVIS (l'historique est mis à jour et sauvegardé)
-        print("JARVIS : ", end="")
+        # On envoie la question à Néo (l'historique est mis à jour et sauvegardé)
+        print("Néo : ", end="")
         texte, erreur = assistant.demander(historique, question)
         if erreur:
             print(f"\nErreur : {erreur}")

@@ -1,9 +1,9 @@
-"""Le cerveau de JARVIS : discute avec Claude et lui donne des outils (mémoire, recherche web)."""
+"""Le cerveau de Néo : discute avec Claude et lui donne des outils (mémoire, recherche web)."""
 from datetime import datetime
 
 import anthropic
 
-from jarvis import config, memoire, personnalite
+from neo import config, memoire, personnalite
 
 # La "fiche" de l'outil : Claude la lit pour savoir que l'outil existe et quand s'en servir
 OUTILS = [
@@ -103,7 +103,7 @@ def repondre(conversation, souvenirs, vocal=False):
     # Il trouve tout seul ta clé (chargée depuis .env par config.py).
     client = anthropic.Anthropic()
 
-    # On ajoute à la personnalité la date du jour et ce que JARVIS sait sur Florian
+    # On ajoute à la personnalité la date du jour et ce que Néo sait sur Florian
     maintenant = datetime.now()
     systeme = personnalite.SYSTEME
     systeme += f"\n\nNous sommes le {maintenant.strftime('%d/%m/%Y')}, il est {maintenant.strftime('%H:%M')}."
@@ -116,7 +116,7 @@ def repondre(conversation, souvenirs, vocal=False):
     # mais on ne les garde pas dans l'historique (seul le texte final est sauvegardé)
     messages = list(conversation)
     textes = []
-    sources = {}   # les pages web citées par JARVIS (adresse → titre)
+    sources = {}   # les pages web citées par Néo (adresse → titre)
 
     for _ in range(MAX_ETAPES):
         # "stream" = la réponse arrive morceau par morceau, comme quelqu'un qui tape
@@ -176,7 +176,7 @@ def repondre(conversation, souvenirs, vocal=False):
             print(f"   - {titre} : {url}")
 
     if reponse.stop_reason == "refusal":
-        print("(JARVIS a refusé de répondre à cette demande.)")
+        print("(Néo a refusé de répondre à cette demande.)")
     elif reponse.stop_reason == "max_tokens":
         print("(La réponse a été coupée car elle était trop longue.)")
 

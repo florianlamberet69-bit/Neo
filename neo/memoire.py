@@ -1,7 +1,7 @@
-"""La mémoire de JARVIS : enregistre et relit l'historique et les souvenirs sur le disque."""
+"""La mémoire de Néo : enregistre et relit l'historique et les souvenirs sur le disque."""
 import json
 
-from jarvis import config
+from neo import config
 
 
 def _lire(fichier):
