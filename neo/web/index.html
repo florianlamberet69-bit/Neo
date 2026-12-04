@@ -18,26 +18,12 @@
     <div id="statut">SYSTÈME EN LIGNE</div>
     <div class="entete-droite">
       <span id="horloge"></span>
-      <button id="plein-ecran" type="button" title="Plein écran">⛶</button>
+      <button id="plein-ecran" class="bouton-entete" type="button" title="Plein écran">⛶</button>
+      <button id="reinitialiser" class="bouton-entete" type="button" title="Remettre les fenêtres à leur place">⟲</button>
     </div>
   </header>
 
   <main>
-    <aside id="gauche">
-      <section class="panneau">
-        <h2>◈ Mémoire</h2>
-        <ul id="souvenirs"></ul>
-      </section>
-      <section class="panneau">
-        <h2>◈ Recherches web</h2>
-        <ul id="recherches"></ul>
-      </section>
-      <section class="panneau fixe">
-        <h2>◈ Radar</h2>
-        <div id="radar"><div class="balayage"></div></div>
-      </section>
-    </aside>
-
     <section id="centre">
       <div id="noyau" class="veille">
         <div class="anneau a1"></div>
@@ -99,7 +85,20 @@
       <button id="micro" type="button">🎤 MICRO : OFF</button>
     </section>
 
-    <section id="droite" class="panneau">
+    <!-- Les fenêtres flottantes : déplaçables par leur titre -->
+    <section class="panneau fenetre" id="p-memoire">
+      <h2>◈ Mémoire</h2>
+      <button id="carte-memoire" type="button">⤢ CARTE DES SOUVENIRS</button>
+    </section>
+    <section class="panneau fenetre" id="p-recherches">
+      <h2>◈ Recherches web</h2>
+      <ul id="recherches"></ul>
+    </section>
+    <section class="panneau fenetre" id="p-radar">
+      <h2>◈ Radar</h2>
+      <div class="zone-radar"><div id="radar"><div class="balayage"></div></div></div>
+    </section>
+    <section class="panneau fenetre" id="p-conversation">
       <h2>◈ Communication</h2>
       <div id="conversation"></div>
       <form id="formulaire">

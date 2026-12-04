@@ -2,7 +2,6 @@
 const conversation = document.getElementById("conversation");
 const formulaire = document.getElementById("formulaire");
 const saisie = document.getElementById("saisie");
-const listeSouvenirs = document.getElementById("souvenirs");
 const listeRecherches = document.getElementById("recherches");
 const noyau = document.getElementById("noyau");
 const etat = document.getElementById("etat");
@@ -69,12 +68,6 @@ function ajouterSources(liste) {
 async function chargerSouvenirs() {
   const souvenirs = await (await fetch("/souvenirs")).json();
   nbSouvenirs.textContent = deuxChiffres(souvenirs.length);
-  listeSouvenirs.replaceChildren();
-  for (const s of souvenirs) {
-    const ligne = document.createElement("li");
-    ligne.textContent = "› " + s;
-    listeSouvenirs.appendChild(ligne);
-  }
 }
 
 async function chargerHistorique() {

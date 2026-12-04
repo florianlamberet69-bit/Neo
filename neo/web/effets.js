@@ -24,7 +24,7 @@ let points = [];
 function creerParticules() {
   toile.width = innerWidth;
   toile.height = innerHeight;
-  points = Array.from({ length: 70 }, () => ({
+  points = Array.from({ length: 140 }, () => ({
     x: Math.random() * toile.width, y: Math.random() * toile.height,
     vx: (Math.random() - 0.5) * 0.3, vy: (Math.random() - 0.5) * 0.3,   // vitesse lente
     r: Math.random() * 1.6 + 0.4,                                        // taille
@@ -39,7 +39,7 @@ function dessinerParticules() {
     p.y = (p.y + p.vy + toile.height) % toile.height;
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(0, 229, 255, 0.5)";
+    ctx.fillStyle = "rgba(255, 198, 92, 0.5)";                          // points dorés
     ctx.fill();
   }
   // Un trait entre deux points proches (plus ils sont près, plus il est visible)
@@ -47,7 +47,7 @@ function dessinerParticules() {
     for (let j = i + 1; j < points.length; j++) {
       const d = Math.hypot(points[i].x - points[j].x, points[i].y - points[j].y);
       if (d < 110) {
-        ctx.strokeStyle = `rgba(0, 229, 255, ${0.15 * (1 - d / 110)})`;
+        ctx.strokeStyle = `rgba(255, 198, 92, ${0.15 * (1 - d / 110)})`;  // traits dorés
         ctx.beginPath();
         ctx.moveTo(points[i].x, points[i].y);
         ctx.lineTo(points[j].x, points[j].y);
@@ -109,13 +109,67 @@ function pointRadar(important = false) {
 }
 setInterval(pointRadar, 2500);                  // un petit point "d'ambiance" toutes les 2,5 s
 
-// --- 7. Panneaux repliables ---
-for (const titre of document.querySelectorAll("#gauche h2")) {
-  titre.addEventListener("click", () => titre.parentElement.classList.toggle("replie"));
+// --- 7. Fenêtres : déplacer, replier, agrandir (et retenir ta disposition) ---
+const zone = document.querySelector("main");
+let premierPlan = 10;
+
+function sauverFenetre(f) {
+  localStorage.setItem("fenetre-" + f.id, JSON.stringify({
+    left: f.style.left, top: f.style.top, width: f.style.width, height: f.style.height,
+    replie: f.classList.contains("replie"),
+  }));
 }
+
+for (const f of document.querySelectorAll(".fenetre")) {
+  // On remet la fenêtre là où tu l'avais laissée
+  const memo = JSON.parse(localStorage.getItem("fenetre-" + f.id) || "null");
+  if (memo) {
+    Object.assign(f.style, { left: memo.left, top: memo.top, width: memo.width, height: memo.height });
+    f.classList.toggle("replie", memo.replie);
+  }
+  f.addEventListener("pointerdown", () => { f.style.zIndex = ++premierPlan; });   // passe devant
+
+  const titre = f.querySelector("h2");
+  titre.addEventListener("pointerdown", (e) => {
+    const depart = { x: e.clientX, y: e.clientY, left: f.offsetLeft, top: f.offsetTop };
+    let bouge = false;
+    titre.setPointerCapture(e.pointerId);         // on suit la souris même si elle sort du titre
+    const deplacer = (ev) => {
+      const dx = ev.clientX - depart.x, dy = ev.clientY - depart.y;
+      if (!bouge && Math.hypot(dx, dy) < 5) return;   // un tout petit mouvement = un simple clic
+      bouge = true;
+      // La fenêtre reste dans l'écran
+      f.style.left = Math.min(Math.max(0, depart.left + dx), zone.clientWidth - 60) + "px";
+      f.style.top = Math.min(Math.max(0, depart.top + dy), zone.clientHeight - 30) + "px";
+    };
+    const lacher = () => {
+      titre.removeEventListener("pointermove", deplacer);
+      titre.removeEventListener("pointerup", lacher);
+      if (!bouge) f.classList.toggle("replie");       // clic sans bouger = replier / déplier
+      sauverFenetre(f);
+    };
+    titre.addEventListener("pointermove", deplacer);
+    titre.addEventListener("pointerup", lacher);
+  });
+
+  // Quand tu tires le coin pour agrandir, on retient la nouvelle taille
+  new ResizeObserver(() => sauverFenetre(f)).observe(f);
+}
+
+// Bouton ⟲ : on oublie la disposition et on recharge la page
+document.getElementById("reinitialiser").addEventListener("click", () => {
+  for (const f of document.querySelectorAll(".fenetre")) localStorage.removeItem("fenetre-" + f.id);
+  location.reload();
+});
 
 // --- 8. Plein écran ---
 document.getElementById("plein-ecran").addEventListener("click", () => {
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen();
 });
+
+// --- 9. Carte de la mémoire (nouvelle fenêtre) ---
+function ouvrirCarte() {
+  window.open("/memoire.html", "carte-memoire-neo", "width=1100,height=750");
+}
+document.getElementById("carte-memoire").addEventListener("click", ouvrirCarte);
