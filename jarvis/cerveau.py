@@ -1,4 +1,6 @@
-"""Le cerveau de JARVIS : discute avec Claude et lui donne des outils (ici : la mémoire)."""
+"""Le cerveau de JARVIS : discute avec Claude et lui donne des outils (mémoire, recherche web)."""
+from datetime import datetime
+
 import anthropic
 
 from jarvis import config, memoire, personnalite
@@ -44,6 +46,14 @@ OUTILS = [
         },
     },
 ]
+
+# Outil "serveur" : la recherche web est faite directement chez Anthropic
+RECHERCHE_WEB = {
+    "type": "web_search_20260209",
+    "name": "web_search",
+    "max_uses": 5,   # au maximum 5 recherches par réponse (pour limiter le coût)
+    "user_location": {"type": "approximate", "country": "FR", "timezone": "Europe/Paris"},
+}
 
 # Sécurité : nombre maximum d'allers-retours avec les outils pour une seule réponse
 MAX_ETAPES = 5
@@ -93,8 +103,10 @@ def repondre(conversation, souvenirs):
     # Il trouve tout seul ta clé (chargée depuis .env par config.py).
     client = anthropic.Anthropic()
 
-    # On ajoute à la personnalité ce que JARVIS sait sur Florian
+    # On ajoute à la personnalité la date du jour et ce que JARVIS sait sur Florian
+    maintenant = datetime.now()
     systeme = personnalite.SYSTEME
+    systeme += f"\n\nNous sommes le {maintenant.strftime('%d/%m/%Y')}, il est {maintenant.strftime('%H:%M')}."
     if souvenirs:
         systeme += "\n\nCe que tu sais sur Florian :\n" + "\n".join(f"- {s}" for s in souvenirs)
 
@@ -102,6 +114,7 @@ def repondre(conversation, souvenirs):
     # mais on ne les garde pas dans l'historique (seul le texte final est sauvegardé)
     messages = list(conversation)
     textes = []
+    sources = {}   # les pages web citées par JARVIS (adresse → titre)
 
     for _ in range(MAX_ETAPES):
         # "stream" = la réponse arrive morceau par morceau, comme quelqu'un qui tape
@@ -112,15 +125,35 @@ def repondre(conversation, souvenirs):
             # Si Claude refuse une demande, un autre modèle prend le relais
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
-            system=systeme,           # la personnalité + les souvenirs
-            tools=OUTILS,             # on montre l'outil à Claude
+            system=systeme,                    # la personnalité + la date + les souvenirs
+            tools=OUTILS + [RECHERCHE_WEB],    # nos outils + la recherche web
             messages=messages,
         ) as stream:
-            for morceau in stream.text_stream:
-                print(morceau, end="", flush=True)
+            for evenement in stream:
+                # Un morceau de texte arrive → on l'affiche
+                if evenement.type == "text":
+                    print(evenement.text, end="", flush=True)
+                # Claude lance une recherche web → on te prévient
+                elif (evenement.type == "content_block_start"
+                      and evenement.content_block.type == "server_tool_use"):
+                    print("\n   (🔎 recherche sur le web...)", flush=True)
             reponse = stream.get_final_message()
 
-        textes.extend(bloc.text for bloc in reponse.content if bloc.type == "text")
+        morceaux = []
+        for bloc in reponse.content:
+            if bloc.type == "text":
+                morceaux.append(bloc.text)
+                # On note les pages web citées dans ce morceau de texte
+                for citation in getattr(bloc, "citations", None) or []:
+                    url = getattr(citation, "url", None)
+                    if url:
+                        sources.setdefault(url, getattr(citation, "title", None) or url)
+        textes.append("".join(morceaux))
+
+        # La recherche a pris du temps : le serveur fait une pause, on le relance
+        if reponse.stop_reason == "pause_turn":
+            messages.append({"role": "assistant", "content": reponse.content})
+            continue
 
         # Claude n'a pas demandé d'outil → sa réponse est terminée
         if reponse.stop_reason != "tool_use":
@@ -133,6 +166,12 @@ def repondre(conversation, souvenirs):
         ]})
 
     print()  # retour à la ligne à la fin de la réponse
+
+    # On affiche les sources web (5 maximum)
+    if sources:
+        print("\n   Sources :")
+        for url, titre in list(sources.items())[:5]:
+            print(f"   - {titre} : {url}")
 
     if reponse.stop_reason == "refusal":
         print("(JARVIS a refusé de répondre à cette demande.)")
