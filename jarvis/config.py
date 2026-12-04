@@ -22,3 +22,8 @@ FICHIER_SOUVENIRS = DOSSIER_DATA / "souvenirs.json"
 
 # Nombre de messages récents relus à chaque réponse (plus = meilleure mémoire, mais plus cher)
 MAX_MESSAGES = 20
+
+# Voix de JARVIS : voix neuronale Edge (fr-FR-YvesNeural = homme, fr-FR-YvetteNeural = femme)
+VOIX_EDGE = "fr-FR-YvetteNeural"
+# Voix de secours, intégrée à Windows, utilisée si Edge ne répond pas (pas d'internet...)
+VOIX_SECOURS = "Microsoft Hortense Desktop"

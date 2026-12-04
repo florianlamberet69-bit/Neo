@@ -97,7 +97,7 @@ def _executer_outil(bloc):
     return {**resultat, "is_error": True, "content": f"Outil inconnu : {bloc.name}"}
 
 
-def repondre(conversation, souvenirs):
+def repondre(conversation, souvenirs, vocal=False):
     """Envoie la conversation à Claude, exécute ses outils si besoin, et renvoie sa réponse."""
     # Le "client" est l'objet qui sait parler à l'API Claude.
     # Il trouve tout seul ta clé (chargée depuis .env par config.py).
@@ -109,6 +109,8 @@ def repondre(conversation, souvenirs):
     systeme += f"\n\nNous sommes le {maintenant.strftime('%d/%m/%Y')}, il est {maintenant.strftime('%H:%M')}."
     if souvenirs:
         systeme += "\n\nCe que tu sais sur Florian :\n" + "\n".join(f"- {s}" for s in souvenirs)
+    if vocal:
+        systeme += personnalite.CONSIGNES_VOCALES   # réponses adaptées à l'oral
 
     # Copie de la conversation : les étapes "outil" servent pendant cette réponse,
     # mais on ne les garde pas dans l'historique (seul le texte final est sauvegardé)
