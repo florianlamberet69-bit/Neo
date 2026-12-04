@@ -106,9 +106,20 @@
         <button type="submit">⏎</button>
       </form>
     </section>
+    <section class="panneau fenetre" id="p-meteo">
+      <h2>◈ Météo</h2>
+      <div id="meteo">Localisation en cours...</div>
+      <div id="meteo-retour"></div>
+      <ul id="meteo-suggestions"></ul>
+      <form id="meteo-recherche" autocomplete="off">
+        <input id="meteo-ville" maxlength="80" placeholder="Chercher une ville...">
+        <button id="meteo-ici" type="button" title="Revenir à ma position">ICI</button>
+      </form>
+    </section>
   </main>
 
   <script src="/app.js"></script>
   <script src="/effets.js"></script>
+  <script src="/meteo.js"></script>
 </body>
 </html>

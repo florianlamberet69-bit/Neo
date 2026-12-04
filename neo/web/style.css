@@ -212,6 +212,52 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .panneau.replie > :not(h2) { display: none; }
 .panneau.replie h2 { margin: 0; padding: 0; border: none; }
 
+/* ---------- Fenêtre Météo ---------- */
+#p-meteo { left: calc(100% - 418px); top: 416px; width: 400px; max-height: 75vh; }
+#meteo-recherche { margin: 6px 0 0; }
+#meteo-retour { margin-top: 6px; font-size: 10px; letter-spacing: 1px; opacity: 0.6; }
+#meteo-retour:empty { display: none; }     /* invisible quand il n'y a pas de compte à rebours */
+#meteo-ville { padding: 6px 10px; font-size: 13px; }
+#meteo-ici { padding: 0 10px; font-size: 11px; letter-spacing: 2px; }
+#meteo-suggestions li { padding: 4px 6px; font-size: 12px; cursor: pointer; }
+#meteo-suggestions li:hover { background: var(--cyan-faible); color: var(--or); }
+#meteo { flex: 1; min-height: 0; overflow-y: auto; font-size: 13px; }
+.meteo-lieu { color: var(--or); letter-spacing: 2px; margin-bottom: 6px; }
+.meteo-actuel { display: flex; align-items: center; gap: 12px;
+                cursor: pointer; padding: 4px; border: 1px solid transparent; }
+.meteo-temp { font-size: 40px; color: var(--cyan); text-shadow: 0 0 12px var(--cyan); }
+.meteo-details { margin: 6px 0 10px; opacity: 0.85; line-height: 1.4; }
+.meteo-jours { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px;
+               padding-top: 8px; border-top: 1px solid var(--cyan-doux); }
+.meteo-jour { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px;
+              padding: 4px 0; cursor: pointer; border: 1px solid transparent; }
+.meteo-jour:hover, .meteo-actuel:hover { background: var(--cyan-faible); }
+.meteo-jour.choisi, .meteo-actuel.choisi { background: var(--cyan-faible); border-color: var(--cyan-doux); }
+.meteo-max { color: var(--texte); }
+.meteo-min { opacity: 0.55; }
+.meteo-heures { margin-top: 10px; border-top: 1px dashed var(--cyan-doux); }
+.meteo-titre-heures { margin: 8px 0 6px; color: var(--or); font-size: 11px; letter-spacing: 2px; }
+.meteo-heures table { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.meteo-heures th { padding: 2px 4px; text-align: left; font-weight: normal; letter-spacing: 1px; opacity: 0.6; }
+.meteo-heures td { padding: 2px 4px; white-space: nowrap; vertical-align: middle;
+                   border-top: 1px solid rgba(0, 229, 255, 0.08); }
+.meteo-heures .icone-meteo.petite { width: 18px; height: 18px; vertical-align: middle; }
+.meteo-heures tr.gel td { background: rgba(120, 180, 255, 0.1); }
+.badge-gel { margin-left: 4px; padding: 0 4px; font-size: 9px; color: var(--fond); background: #8fc6ff; }
+.fleche-vent { width: 10px; height: 10px; vertical-align: middle; fill: none;
+               stroke: var(--cyan); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.meteo-source { margin-top: 6px; font-size: 10px; opacity: 0.6; }
+.meteo-lien { display: block; margin-top: 10px; font-size: 11px; letter-spacing: 2px; }
+.icone-meteo .brume { animation: brume 4s ease-in-out infinite; }
+.icone-meteo .brume.decale { animation-delay: -2s; }
+@keyframes brume { 50% { transform: translateX(2px); } }
+.icone-meteo { width: 42px; height: 42px; fill: none; stroke: var(--cyan); stroke-width: 1.5;
+               stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 4px var(--cyan)); }
+.icone-meteo.petite { width: 24px; height: 24px; }
+.icone-meteo .or { stroke: var(--or); filter: drop-shadow(0 0 3px var(--or)); }
+.icone-meteo .nuage { fill: rgba(1, 4, 9, 0.9); }    /* le nuage cache le soleil qui est derrière */
+.icone-meteo .rayons { transform-origin: 12px 12px; animation: tourne 20s linear infinite; }
+
 /* ---------- Bouton de la carte de la mémoire ---------- */
 #carte-memoire { width: 100%; margin-top: 10px; padding: 6px; font-size: 11px; letter-spacing: 3px;
                  color: var(--or); background: transparent; border: 1px solid var(--or-doux); box-shadow: none; }
