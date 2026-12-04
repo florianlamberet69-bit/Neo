@@ -5,6 +5,14 @@ import anthropic
 
 from neo import config, evenements, memoire, personnalite
 
+# La fiche "rubrique", commune aux outils memoriser et classer
+_RUBRIQUE = {
+    "type": "string",
+    "description": "Une rubrique courte, en minuscules, en un ou deux mots : famille, amis, travail, "
+                   "santé, goûts, loisirs, projets, maison, argent... "
+                   "Réutilise une rubrique qui existe déjà quand c'est possible.",
+}
+
 # La "fiche" de l'outil : Claude la lit pour savoir que l'outil existe et quand s'en servir
 OUTILS = [
     {
@@ -21,9 +29,16 @@ OUTILS = [
                 "fait": {
                     "type": "string",
                     "description": "Le fait en une phrase courte, ex. « Florian a un chat nommé Pixel ».",
-                }
+                },
+                "origine": {
+                    "type": "string",
+                    "enum": ["florian", "neo"],
+                    "description": "« florian » si Florian t'a explicitement demandé de retenir ça, "
+                                   "« neo » si c'est toi qui décides de le retenir.",
+                },
+                "rubrique": _RUBRIQUE,
             },
-            "required": ["fait"],
+            "required": ["fait", "origine", "rubrique"],
         },
     },
     {
@@ -39,10 +54,32 @@ OUTILS = [
             "properties": {
                 "souvenir": {
                     "type": "string",
-                    "description": "Le souvenir à supprimer, recopié exactement comme dans « Ce que tu sais sur Florian ».",
+                    "description": "Le souvenir à supprimer, recopié exactement comme dans « Ce que tu sais "
+                                   "sur Florian », sans l'étiquette [rubrique : ...].",
                 }
             },
             "required": ["souvenir"],
+        },
+    },
+    {
+        "name": "classer",
+        "description": (
+            "Range un souvenir existant dans une rubrique, ou change sa rubrique. Utilise-le quand "
+            "Florian te demande de ranger ou de réorganiser ses souvenirs, ou pour classer "
+            "les souvenirs « non classé »."
+        ),
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "souvenir": {
+                    "type": "string",
+                    "description": "Le souvenir, recopié exactement comme dans « Ce que tu sais sur "
+                                   "Florian », sans l'étiquette [rubrique : ...].",
+                },
+                "rubrique": _RUBRIQUE,
+            },
+            "required": ["souvenir", "rubrique"],
         },
     },
 ]
@@ -67,6 +104,13 @@ def _lire_texte(bloc, champ):
     return None
 
 
+def _liste_souvenirs():
+    """La liste exacte des souvenirs, renvoyée à Claude quand il n'a pas trouvé le bon."""
+    actuels = memoire.charger_souvenirs()
+    liste = "\n".join(f"- {s}" for s in actuels) if actuels else "(aucun souvenir)"
+    return f"Souvenirs actuels :\n{liste}"
+
+
 def _executer_outil(bloc):
     """Exécute l'outil demandé par Claude et prépare le compte rendu à lui renvoyer."""
     resultat = {"type": "tool_result", "tool_use_id": bloc.id}
@@ -76,8 +120,11 @@ def _executer_outil(bloc):
         if fait is None:
             return {**resultat, "is_error": True,
                     "content": f"Entrée invalide : {bloc.input!r}. Il faut un champ 'fait' avec du texte."}
-        memoire.ajouter_souvenir(fait)
-        evenements.emettre("souvenir_ajoute", fait=fait)
+        origine = bloc.input.get("origine")
+        if origine not in ("florian", "neo"):
+            origine = "neo"            # valeur absente ou bizarre : on considère que c'est Néo
+        memoire.ajouter_souvenir(fait, origine, _lire_texte(bloc, "rubrique"))
+        evenements.emettre("souvenir_ajoute", fait=fait, origine=origine)
         return {**resultat, "content": "C'est enregistré."}
 
     if bloc.name == "oublier":
@@ -89,10 +136,20 @@ def _executer_outil(bloc):
             evenements.emettre("souvenir_oublie", souvenir=souvenir)
             return {**resultat, "content": "C'est oublié."}
         # Pas trouvé : on renvoie la liste exacte pour que Claude puisse réessayer
-        actuels = memoire.charger_souvenirs()
-        liste = "\n".join(f"- {s}" for s in actuels) if actuels else "(aucun souvenir)"
         return {**resultat, "is_error": True,
-                "content": f"Souvenir introuvable, rien n'a été supprimé. Souvenirs actuels :\n{liste}"}
+                "content": f"Souvenir introuvable, rien n'a été supprimé. {_liste_souvenirs()}"}
+
+    if bloc.name == "classer":
+        souvenir, rubrique = _lire_texte(bloc, "souvenir"), _lire_texte(bloc, "rubrique")
+        if souvenir is None or rubrique is None:
+            return {**resultat, "is_error": True,
+                    "content": f"Entrée invalide : {bloc.input!r}. Il faut 'souvenir' et 'rubrique'."}
+        nouvelle = memoire.classer_souvenir(souvenir, rubrique)
+        if nouvelle:
+            evenements.emettre("souvenir_classe", souvenir=souvenir, rubrique=nouvelle)
+            return {**resultat, "content": f"C'est rangé dans « {nouvelle} »."}
+        return {**resultat, "is_error": True,
+                "content": f"Souvenir introuvable, rien n'a été rangé. {_liste_souvenirs()}"}
 
     return {**resultat, "is_error": True, "content": f"Outil inconnu : {bloc.name}"}
 
@@ -108,7 +165,8 @@ def repondre(conversation, souvenirs, vocal=False):
     systeme = personnalite.SYSTEME
     systeme += f"\n\nNous sommes le {maintenant.strftime('%d/%m/%Y')}, il est {maintenant.strftime('%H:%M')}."
     if souvenirs:
-        systeme += "\n\nCe que tu sais sur Florian :\n" + "\n".join(f"- {s}" for s in souvenirs)
+        systeme += "\n\nCe que tu sais sur Florian :\n" + "\n".join(
+            f"- {s['texte']}  [rubrique : {s['rubrique']}]" for s in souvenirs)
     if vocal:
         systeme += personnalite.CONSIGNES_VOCALES   # réponses adaptées à l'oral
 

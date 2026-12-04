@@ -11,7 +11,7 @@ def demander(historique, question, vocal=False):
 
     try:
         texte = cerveau.repondre(memoire.messages_recents(historique),
-                                 memoire.charger_souvenirs(), vocal=vocal)
+                                 memoire.charger_souvenirs_details(), vocal=vocal)
     except anthropic.AuthenticationError:
         erreur = "Ma clé API est absente ou invalide. Vérifie le fichier .env."
     except anthropic.RateLimitError:

@@ -220,6 +220,10 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 /* ---------- Fenêtre de la carte de la mémoire ---------- */
 #carte { flex: 1; display: block; width: 100%; min-height: 0; position: relative; z-index: 1; }
 #compteur { color: var(--or); letter-spacing: 3px; }
+#legende { display: flex; gap: 18px; letter-spacing: 2px; }
+#legende .toi { color: hsl(30, 100%, 62%); }
+#legende .par-neo { color: hsl(230, 100%, 70%); }
+#legende .avant { color: hsl(0, 0%, 82%); }
 #bulle-info { position: fixed; z-index: 5; display: none; max-width: 320px; padding: 10px 12px;
               pointer-events: none; font-size: 14px; line-height: 1.4;
               background: rgba(1, 4, 9, 0.92); border: 1px solid var(--cyan); }

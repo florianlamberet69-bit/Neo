@@ -124,6 +124,9 @@ flux.onmessage = (e) => {
       ajouterBulle("systeme", "🗑️ Oublié : " + a.souvenir);
       chargerSouvenirs();
       break;
+    case "souvenir_classe":
+      ajouterBulle("systeme", "🗂️ Rangé dans « " + a.rubrique + " » : " + a.souvenir);
+      break;
     case "sources":
       ajouterSources(a.liste);
       break;

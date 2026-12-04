@@ -10,6 +10,8 @@ def afficher(nom, d):
         print(f"\n   (💾 retenu : {d['fait']})")
     elif nom == "souvenir_oublie":
         print(f"\n   (🗑️ oublié : {d['souvenir']})")
+    elif nom == "souvenir_classe":
+        print(f"\n   (🗂️ rangé dans « {d['rubrique']} » : {d['souvenir']})")
     elif nom == "fin_reponse":
         print()
     elif nom == "sources":

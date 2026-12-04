@@ -1,7 +1,10 @@
 """La mémoire de Néo : enregistre et relit l'historique et les souvenirs sur le disque."""
 import json
+import re
 
 from neo import config
+
+RUBRIQUE_PAR_DEFAUT = "non classé"
 
 
 def _lire(fichier):
@@ -42,26 +45,66 @@ def messages_recents(historique):
 
 # --- Souvenirs durables ---
 
+def _normaliser(s):
+    """Les anciens souvenirs : origine "inconnue" ; sans rubrique : "non classé"."""
+    if isinstance(s, str):
+        s = {"texte": s, "origine": "inconnue"}
+    s.setdefault("rubrique", RUBRIQUE_PAR_DEFAUT)
+    return s
+
+
+def nettoyer_rubrique(rubrique):
+    """« Famille » et «  famille » deviennent « famille » (pour éviter les doublons)."""
+    rubrique = (rubrique or "").strip().lower()[:30]
+    return rubrique or RUBRIQUE_PAR_DEFAUT
+
+
+def charger_souvenirs_details():
+    """Les souvenirs avec leur origine : "florian" (tu l'as demandé) ou "neo" (il l'a décidé seul)."""
+    return [_normaliser(s) for s in _lire(config.FICHIER_SOUVENIRS)]
+
+
 def charger_souvenirs():
-    return _lire(config.FICHIER_SOUVENIRS)
+    """Juste les textes des souvenirs (c'est ce que lit Claude)."""
+    return [s["texte"] for s in charger_souvenirs_details()]
 
 
-def ajouter_souvenir(fait):
-    souvenirs = charger_souvenirs()
-    souvenirs.append(fait)
+def ajouter_souvenir(fait, origine="florian", rubrique=None):
+    souvenirs = charger_souvenirs_details()
+    souvenirs.append({"texte": fait, "origine": origine, "rubrique": nettoyer_rubrique(rubrique)})
     _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
+
+
+def _trouver(souvenirs, texte):
+    """Cherche un souvenir par son texte (sans tenir compte des majuscules)."""
+    # Au cas où Claude recopie aussi l'étiquette « [rubrique : ...] », on l'enlève
+    cible = re.sub(r"\s*\[rubrique\s*:[^\]]*\]\s*$", "", texte).strip().casefold()
+    for s in souvenirs:
+        if s["texte"].strip().casefold() == cible:
+            return s
+    return None
 
 
 def retirer_souvenir(souvenir):
     """Retire un souvenir. Renvoie True s'il a été trouvé et supprimé, False sinon."""
-    souvenirs = charger_souvenirs()
-    cible = souvenir.strip().casefold()
-    for s in souvenirs:
-        if s.strip().casefold() == cible:
-            souvenirs.remove(s)
-            _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
-            return True
-    return False
+    souvenirs = charger_souvenirs_details()
+    s = _trouver(souvenirs, souvenir)
+    if s is None:
+        return False
+    souvenirs.remove(s)
+    _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
+    return True
+
+
+def classer_souvenir(souvenir, rubrique):
+    """Range un souvenir dans une rubrique. Renvoie la rubrique, ou None si introuvable."""
+    souvenirs = charger_souvenirs_details()
+    s = _trouver(souvenirs, souvenir)
+    if s is None:
+        return None
+    s["rubrique"] = nettoyer_rubrique(rubrique)
+    _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
+    return s["rubrique"]
 
 
 def tout_oublier():

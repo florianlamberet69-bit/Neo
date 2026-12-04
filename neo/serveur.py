@@ -66,7 +66,7 @@ def fichiers(fichier):
 
 @app.get("/souvenirs")
 def souvenirs():
-    return jsonify(memoire.charger_souvenirs())
+    return jsonify(memoire.charger_souvenirs_details())
 
 
 @app.get("/historique")
