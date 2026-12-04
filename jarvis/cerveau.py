@@ -23,29 +23,68 @@ OUTILS = [
             },
             "required": ["fait"],
         },
-    }
+    },
+    {
+        "name": "oublier",
+        "description": (
+            "Supprime de ta mémoire permanente un souvenir sur Florian devenu faux ou dépassé, "
+            "ou que Florian te demande d'oublier. "
+            "Pour corriger un souvenir : oublie l'ancien, puis mémorise le nouveau."
+        ),
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "souvenir": {
+                    "type": "string",
+                    "description": "Le souvenir à supprimer, recopié exactement comme dans « Ce que tu sais sur Florian ».",
+                }
+            },
+            "required": ["souvenir"],
+        },
+    },
 ]
 
 # Sécurité : nombre maximum d'allers-retours avec les outils pour une seule réponse
 MAX_ETAPES = 5
 
 
+def _lire_texte(bloc, champ):
+    """Récupère un champ texte non vide dans la demande de Claude (ou None si invalide)."""
+    valeur = bloc.input.get(champ) if isinstance(bloc.input, dict) else None
+    if isinstance(valeur, str) and valeur.strip():
+        return valeur.strip()
+    return None
+
+
 def _executer_outil(bloc):
     """Exécute l'outil demandé par Claude et prépare le compte rendu à lui renvoyer."""
     resultat = {"type": "tool_result", "tool_use_id": bloc.id}
 
-    if bloc.name != "memoriser":
-        return {**resultat, "is_error": True, "content": f"Outil inconnu : {bloc.name}"}
+    if bloc.name == "memoriser":
+        fait = _lire_texte(bloc, "fait")
+        if fait is None:
+            return {**resultat, "is_error": True,
+                    "content": f"Entrée invalide : {bloc.input!r}. Il faut un champ 'fait' avec du texte."}
+        memoire.ajouter_souvenir(fait)
+        print(f"\n   (💾 retenu : {fait})")
+        return {**resultat, "content": "C'est enregistré."}
 
-    # On vérifie ce que Claude nous envoie avant de l'utiliser
-    fait = bloc.input.get("fait") if isinstance(bloc.input, dict) else None
-    if not isinstance(fait, str) or not fait.strip():
+    if bloc.name == "oublier":
+        souvenir = _lire_texte(bloc, "souvenir")
+        if souvenir is None:
+            return {**resultat, "is_error": True,
+                    "content": f"Entrée invalide : {bloc.input!r}. Il faut un champ 'souvenir' avec du texte."}
+        if memoire.retirer_souvenir(souvenir):
+            print(f"\n   (🗑️ oublié : {souvenir})")
+            return {**resultat, "content": "C'est oublié."}
+        # Pas trouvé : on renvoie la liste exacte pour que Claude puisse réessayer
+        actuels = memoire.charger_souvenirs()
+        liste = "\n".join(f"- {s}" for s in actuels) if actuels else "(aucun souvenir)"
         return {**resultat, "is_error": True,
-                "content": f"Entrée invalide : {bloc.input!r}. Il faut un champ 'fait' avec du texte."}
+                "content": f"Souvenir introuvable, rien n'a été supprimé. Souvenirs actuels :\n{liste}"}
 
-    memoire.ajouter_souvenir(fait.strip())
-    print(f"\n   (💾 retenu : {fait.strip()})")
-    return {**resultat, "content": "C'est enregistré."}
+    return {**resultat, "is_error": True, "content": f"Outil inconnu : {bloc.name}"}
 
 
 def repondre(conversation, souvenirs):

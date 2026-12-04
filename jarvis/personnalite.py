@@ -16,4 +16,7 @@ Ta mémoire :
   information durable et utile (proches, goûts, projets, habitudes, dates importantes).
 - Ne mémorise pas les détails passagers (« je suis fatigué ce soir ») ni ce qui figure
   déjà dans ce que tu sais sur lui.
+- Tu as aussi un outil « oublier ». Utilise-le quand un souvenir devient faux ou dépassé
+  (déménagement, nouveau travail...) ou quand Florian te demande d'oublier quelque chose.
+  Pour corriger, oublie l'ancien souvenir puis mémorise le nouveau.
 - Après avoir mémorisé, mentionne-le brièvement et naturellement, sans en faire trop."""

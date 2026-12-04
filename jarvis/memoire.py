@@ -52,6 +52,18 @@ def ajouter_souvenir(fait):
     _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
 
 
+def retirer_souvenir(souvenir):
+    """Retire un souvenir. Renvoie True s'il a été trouvé et supprimé, False sinon."""
+    souvenirs = charger_souvenirs()
+    cible = souvenir.strip().casefold()
+    for s in souvenirs:
+        if s.strip().casefold() == cible:
+            souvenirs.remove(s)
+            _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
+            return True
+    return False
+
+
 def tout_oublier():
     _ecrire(config.FICHIER_HISTORIQUE, [])
     _ecrire(config.FICHIER_SOUVENIRS, [])
