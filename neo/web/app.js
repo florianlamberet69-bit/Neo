@@ -11,8 +11,11 @@ const horloge = document.getElementById("horloge");
 const nbSouvenirs = document.getElementById("nb-souvenirs");
 const nbRecherches = document.getElementById("nb-recherches");
 const duree = document.getElementById("duree");
+const boutonMicro = document.getElementById("micro");
+let microActif = false;
 
 let bulleNeo = null;       // la bulle de Néo en train de s'écrire
+let sousTitres = false;    // true quand Néo parle : le texte s'affiche au rythme de la voix
 let recherches = 0;        // nombre de recherches web depuis l'ouverture
 let debutReponse = null;   // moment où tu as envoyé ton message
 
@@ -24,6 +27,7 @@ const ETATS = {
   ecoute: "À L'ÉCOUTE",
   reflexion: "ANALYSE EN COURS",
   parole: "TRANSMISSION",
+  calibrage: "CALIBRAGE DU MICRO",
 };
 
 // Ajoute une bulle dans la conversation.
@@ -89,18 +93,26 @@ flux.onmessage = (e) => {
       ajouterBulle("toi", a.texte);
       bulleNeo = null;
       debutReponse = performance.now();   // on lance le chronomètre
+      sousTitres = Boolean(a.vocal);
       break;
     case "texte":
+      if (sousTitres) break;      // en vocal, le texte arrivera avec la voix
       if (!bulleNeo) bulleNeo = ajouterBulle("neo", "");
       bulleNeo.textContent += a.morceau;
       conversation.scrollTop = conversation.scrollHeight;
       break;
     case "etat":
       changerEtat(a.etat);
-      if (a.etat === "veille" && debutReponse !== null) {   // réponse terminée : on arrête le chrono
+      if ((a.etat === "veille" || a.etat === "ecoute") && debutReponse !== null) {   // réponse terminée : on arrête le chrono
         duree.textContent = ((performance.now() - debutReponse) / 1000).toFixed(1) + " s";
         debutReponse = null;
       }
+      if (a.etat === "veille" || a.etat === "ecoute") sousTitres = false;
+      break;
+    case "parole_phrase":         // Néo commence à dire une phrase → on l'affiche
+      if (!bulleNeo) bulleNeo = ajouterBulle("neo", "");
+      bulleNeo.textContent += (bulleNeo.textContent ? " " : "") + a.texte;
+      conversation.scrollTop = conversation.scrollHeight;
       break;
     case "recherche_debut":
       ajouterBulle("systeme", "🔎 Recherche sur le web...");
@@ -127,8 +139,32 @@ flux.onmessage = (e) => {
     case "erreur":
       ajouterBulle("erreur", a.message);
       break;
+    case "micro":
+      afficherMicro(a.actif);
+      break;
   }
 };
+
+// --- Bouton micro ---
+function afficherMicro(actif) {
+  microActif = actif;
+  boutonMicro.classList.toggle("actif", actif);
+  boutonMicro.textContent = actif ? "🎤 MICRO : ON · dis « Néo »" : "🎤 MICRO : OFF";
+}
+
+boutonMicro.addEventListener("click", async () => {
+  const reponse = await fetch("/micro", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actif: !microActif }),
+  });
+  if (!reponse.ok) ajouterBulle("erreur", "Impossible de changer l'état du micro.");
+});
+
+async function chargerEtatMicro() {
+  const etatMicro = await (await fetch("/micro")).json();
+  afficherMicro(etatMicro.actif);
+}
 
 // --- Envoi d'un message ---
 formulaire.addEventListener("submit", async (e) => {
@@ -159,3 +195,4 @@ setInterval(mettreAJourHorloge, 1000);
 mettreAJourHorloge();
 chargerSouvenirs();
 chargerHistorique();
+chargerEtatMicro();

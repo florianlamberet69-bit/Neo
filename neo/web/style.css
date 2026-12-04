@@ -140,6 +140,14 @@ button { padding: 0 18px; font: inherit; font-size: 18px; cursor: pointer; borde
          color: var(--fond); background: var(--cyan); box-shadow: 0 0 14px var(--cyan-doux); }
 button:hover { background: var(--or); box-shadow: 0 0 14px var(--or-doux); }
 
+/* ---------- Bouton micro ---------- */
+#micro { padding: 10px 22px; font-size: 13px; letter-spacing: 3px; box-shadow: none;
+         color: var(--cyan); background: transparent; border: 1px solid var(--cyan-doux); }
+#micro:hover { background: var(--cyan-faible); border-color: var(--cyan); }
+#micro.actif { color: var(--fond); background: var(--or); border-color: var(--or);
+               animation: halo 1.6s ease-in-out infinite; }
+@keyframes halo { 50% { box-shadow: 0 0 28px var(--or); } }
+
 /* ---------- Barres de défilement fines ---------- */
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-thumb { background: var(--cyan-doux); }

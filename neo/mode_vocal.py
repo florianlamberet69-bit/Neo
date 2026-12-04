@@ -4,7 +4,7 @@ import time
 
 import speech_recognition as sr
 
-from neo import assistant, evenements, memoire, oreille, terminal, voix
+from neo import assistant, evenements, memoire, oreille, parole_directe, terminal, voix
 
 # Le nom "Néo", avec ou sans accent (Néo, Neo, NÉO...)
 NOM = re.compile(r"\bn[ée]o\b", re.IGNORECASE)
@@ -16,7 +16,7 @@ PAUSE = {"pause", "fais une pause", "mets-toi en pause"}
 QUITTER = {"au revoir", "bonne nuit", "éteins-toi", "stop"}
 
 
-def _extraire_demande(phrase):
+def extraire_demande(phrase):
     """Si la phrase contient "Néo", renvoie la demande ("" s'il n'y a que le nom). Sinon None."""
     trouve = NOM.search(phrase)
     if not trouve:
@@ -52,7 +52,7 @@ def lancer():
             phrase = _ecouter()
             if not phrase:
                 continue
-            demande = _extraire_demande(phrase)
+            demande = extraire_demande(phrase)
             if demande is None:
                 continue   # on ne m'a pas appelé : j'ignore
 
@@ -76,11 +76,12 @@ def lancer():
                 continue
 
             print("Néo : ", end="")
+            parole_directe.activer(True)
             texte, erreur = assistant.demander(historique, demande, vocal=True)
             if erreur:
                 print(f"\nErreur : {erreur}")
-                voix.parler(erreur)
-            elif texte:
-                voix.parler(texte)
+                voix.dire(erreur, sous_titre=False)
+            voix.attendre_fin()          # le micro reste coupé tant que Néo parle
+            parole_directe.activer(False)
     except KeyboardInterrupt:
         print("\nNéo : À plus, Florian !")

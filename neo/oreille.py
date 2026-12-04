@@ -2,6 +2,8 @@
 import sounddevice as sd
 import speech_recognition as sr
 
+from neo import config
+
 # Adresse sécurisée (https) : ta voix voyage chiffrée jusqu'à Google
 ADRESSE_GOOGLE = "https://www.google.com/speech-api/v2/recognize"
 
@@ -35,7 +37,7 @@ class _Micro(sr.AudioSource):
 
 
 _reconnaisseur = sr.Recognizer()
-_reconnaisseur.pause_threshold = 0.8   # 0,8 seconde de silence = fin de ta phrase
+_reconnaisseur.pause_threshold = config.SILENCE_FIN_PHRASE   # secondes de silence = fin de ta phrase
 
 
 def calibrer():
@@ -44,7 +46,7 @@ def calibrer():
         _reconnaisseur.adjust_for_ambient_noise(micro, duration=1)
 
 
-def ecouter(delai=None, duree_max=15):
+def ecouter(delai=None, duree_max=config.DUREE_MAX_PHRASE):
     """Attend que tu parles, enregistre ta phrase et renvoie le texte (ou None si rien compris).
 
     delai     : secondes d'attente maximum avant que tu commences à parler (None = sans limite)

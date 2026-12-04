@@ -136,8 +136,10 @@ def repondre(conversation, souvenirs, vocal=False):
                 if evenement.type == "text":
                     evenements.emettre("texte", morceau=evenement.text)
                 # Claude lance une recherche web → on l'annonce
+                # (on vérifie le nom : d'autres outils serveur peuvent tourner en coulisses)
                 elif (evenement.type == "content_block_start"
-                      and evenement.content_block.type == "server_tool_use"):
+                      and evenement.content_block.type == "server_tool_use"
+                      and getattr(evenement.content_block, "name", None) == "web_search"):
                     evenements.emettre("recherche_debut")
             reponse = stream.get_final_message()
 

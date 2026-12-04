@@ -3,12 +3,15 @@ import json
 import queue
 import subprocess
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
+import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
-from neo import assistant, evenements, memoire
+from neo import assistant, evenements, memoire, oreille, parole_directe, voix
+from neo.mode_vocal import PAUSE, QUITTER, extraire_demande
 
 HOTE, PORT = "127.0.0.1", 5000          # 127.0.0.1 = ton PC uniquement
 ADRESSE = f"http://{HOTE}:{PORT}"
@@ -20,6 +23,8 @@ _pages = []                              # une "boîte aux lettres" par fenêtre
 _pages_verrou = threading.Lock()
 _occupe = threading.Lock()               # Néo ne traite qu'une demande à la fois
 _historique = memoire.charger_historique()
+_micro_actif = threading.Event()         # un "interrupteur" partagé entre les fils d'exécution
+_micro_fil = None
 
 
 # --- Les annonces de Néo sont transmises à toutes les fenêtres ouvertes ---
@@ -101,17 +106,91 @@ def message():
     return jsonify(ok=True)
 
 
-def _traiter(texte):
-    """Fait répondre Néo en arrière-plan (la page reçoit la réponse par le canal /flux)."""
+def _traiter(texte, vocal=None):
+    """Fait répondre Néo en arrière-plan. Il parle si on le lui demande, ou si le micro est allumé."""
+    if vocal is None:
+        vocal = _micro_actif.is_set()
     try:
-        evenements.emettre("message_utilisateur", texte=texte)
+        evenements.emettre("message_utilisateur", texte=texte, vocal=vocal)
         evenements.emettre("etat", etat="reflexion")
-        _reponse, erreur = assistant.demander(_historique, texte)
+        parole_directe.activer(vocal)
+        _reponse, erreur = assistant.demander(_historique, texte, vocal=vocal)
         if erreur:
             evenements.emettre("erreur", message=erreur)
+            if vocal:
+                voix.dire(erreur, sous_titre=False)
+        voix.attendre_fin()
     finally:
-        evenements.emettre("etat", etat="veille")
+        parole_directe.activer(False)
+        evenements.emettre("etat", etat="ecoute" if _micro_actif.is_set() else "veille")
         _occupe.release()
+
+
+# --- Le micro ---
+
+@app.get("/micro")
+def etat_micro():
+    return jsonify(actif=_micro_actif.is_set())
+
+
+@app.post("/micro")
+def changer_micro():
+    global _micro_fil
+    actif = (request.get_json(silent=True) or {}).get("actif")
+    if not isinstance(actif, bool):
+        return jsonify(erreur="Valeur invalide."), 400
+    if actif:
+        _micro_actif.set()
+        if _micro_fil is None or not _micro_fil.is_alive():
+            _micro_fil = threading.Thread(target=_boucle_ecoute, daemon=True)
+            _micro_fil.start()
+    else:
+        _micro_actif.clear()
+    evenements.emettre("micro", actif=actif)
+    return jsonify(ok=True)
+
+
+def _boucle_ecoute():
+    """Tourne en arrière-plan tant que le micro est allumé."""
+    try:
+        evenements.emettre("etat", etat="calibrage")
+        oreille.calibrer()
+        evenements.emettre("etat", etat="ecoute")
+        while _micro_actif.is_set():
+            if _occupe.locked():            # Néo répond déjà : on n'écoute pas
+                time.sleep(0.2)
+                continue
+            try:
+                phrase = oreille.ecouter(delai=3)   # 3 s max, pour vérifier souvent l'interrupteur
+            except sr.RequestError:
+                evenements.emettre("avertissement", message="Google ne répond pas, nouvel essai dans 5 s.")
+                time.sleep(5)
+                continue
+            if not phrase or not _micro_actif.is_set() or _occupe.locked():
+                continue
+            demande = extraire_demande(phrase)
+            if demande is None:
+                continue                    # on n'a pas appelé Néo
+            if not demande:                 # juste "Néo" : on attend la suite
+                voix.parler("Oui ?")
+                try:
+                    demande = oreille.ecouter(delai=8)
+                except sr.RequestError:
+                    demande = None
+                if not demande:
+                    continue
+            if demande.lower().strip(" .!?") in PAUSE | QUITTER:
+                voix.parler("Je coupe le micro.")
+                break
+            if _occupe.acquire(blocking=False):
+                _traiter(demande, vocal=True)
+    except Exception as erreur:             # micro débranché, introuvable...
+        evenements.emettre("erreur", message=f"Micro indisponible : {erreur}")
+    finally:
+        _micro_actif.clear()
+        evenements.emettre("micro", actif=False)
+        if not _occupe.locked():
+            evenements.emettre("etat", etat="veille")
 
 
 # --- Démarrage ---

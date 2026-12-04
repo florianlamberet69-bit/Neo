@@ -25,5 +25,12 @@ MAX_MESSAGES = 20
 
 # Voix de Néo : voix neuronale Edge (fr-FR-YvesNeural = homme, fr-FR-YvetteNeural = femme)
 VOIX_EDGE = "fr-FR-YvetteNeural"
+# Vitesse de la voix Edge : "+0%" = normale, "+15%" = un peu plus rapide, "-10%" = plus lente
+VITESSE_VOIX = "+15%"
+# Écoute : combien de secondes de silence signifient "j'ai fini de parler"
+# (plus grand = tu peux faire des pauses, mais Néo attend un peu plus avant de répondre)
+SILENCE_FIN_PHRASE = 1.5
+# Durée maximale d'une demande vocale, en secondes
+DUREE_MAX_PHRASE = 60
 # Voix de secours, intégrée à Windows, utilisée si Edge ne répond pas (pas d'internet...)
 VOIX_SECOURS = "Microsoft Hortense Desktop"
