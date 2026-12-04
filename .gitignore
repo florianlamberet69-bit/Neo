@@ -1,0 +1,11 @@
+# Ta clé API secrète : ne doit JAMAIS être sauvegardée par Git
+.env
+
+# La "bulle" Python : se recrée facilement, inutile de la sauvegarder
+.venv/
+
+# Tes conversations et souvenirs : ce sont des données privées
+data/
+
+# Fichiers temporaires créés automatiquement par Python
+__pycache__/
