@@ -6,10 +6,20 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <canvas id="particules"></canvas>
+  <div id="demarrage">
+    <div class="logo-demarrage">◢ N É O ◣</div>
+    <pre id="journal"></pre>
+    <div class="barre"><div></div></div>
+  </div>
+
   <header>
     <div class="logo">◢ N É O ◣</div>
     <div id="statut">SYSTÈME EN LIGNE</div>
-    <div id="horloge"></div>
+    <div class="entete-droite">
+      <span id="horloge"></span>
+      <button id="plein-ecran" type="button" title="Plein écran">⛶</button>
+    </div>
   </header>
 
   <main>
@@ -22,6 +32,10 @@
         <h2>◈ Recherches web</h2>
         <ul id="recherches"></ul>
       </section>
+      <section class="panneau fixe">
+        <h2>◈ Radar</h2>
+        <div id="radar"><div class="balayage"></div></div>
+      </section>
     </aside>
 
     <section id="centre">
@@ -29,10 +43,54 @@
         <div class="anneau a1"></div>
         <div class="anneau a2"></div>
         <div class="anneau a3"></div>
-        <div class="anneau a4"></div>
-        <div class="coeur"><span>NÉO</span></div>
+        <div class="halo"></div>
+        <svg class="tete" viewBox="0 0 200 240" role="img" aria-label="Visage holographique de Néo">
+          <defs>
+            <clipPath id="forme-tete">
+              <polygon points="100,8 140,20 166,50 176,98 170,140 154,180 130,210 100,230 70,210 46,180 30,140 24,98 34,50 60,20"/>
+            </clipPath>
+          </defs>
+          <!-- Le contour du visage -->
+          <polygon class="contour" points="100,8 140,20 166,50 176,98 170,140 154,180 130,210 100,230 70,210 46,180 30,140 24,98 34,50 60,20"/>
+          <!-- Les facettes : le maillage "fil de fer" -->
+          <g class="facettes">
+            <polyline points="60,20 100,44 140,20"/>
+            <line x1="100" y1="8" x2="100" y2="88"/>
+            <polyline points="34,50 100,44 166,50"/>
+            <polyline points="24,98 54,84 100,88 146,84 176,98"/>
+            <polyline points="34,50 54,84 60,20"/>
+            <polyline points="166,50 146,84 140,20"/>
+            <polyline points="30,140 62,120 100,124 138,120 170,140"/>
+            <polyline points="54,84 62,120 46,180"/>
+            <polyline points="146,84 138,120 154,180"/>
+            <polyline points="62,120 80,160 100,124 120,160 138,120"/>
+            <polyline points="46,180 80,160 70,210"/>
+            <polyline points="154,180 120,160 130,210"/>
+            <polyline points="80,160 100,196 120,160"/>
+            <polyline points="70,210 100,196 130,210"/>
+            <line x1="100" y1="196" x2="100" y2="230"/>
+          </g>
+          <!-- Les yeux -->
+          <polygon class="oeil" points="56,100 86,92 92,104 62,110"/>
+          <polygon class="oeil" points="144,100 114,92 108,104 138,110"/>
+          <!-- Le nez -->
+          <polyline class="nez" points="100,104 94,138 106,138"/>
+          <!-- La bouche : 5 barres -->
+          <g class="bouche">
+            <rect x="81" y="170" width="6" height="5"/>
+            <rect x="89" y="170" width="6" height="5"/>
+            <rect x="97" y="170" width="6" height="5"/>
+            <rect x="105" y="170" width="6" height="5"/>
+            <rect x="113" y="170" width="6" height="5"/>
+          </g>
+          <!-- La ligne de scan, limitée à la forme du visage -->
+          <g clip-path="url(#forme-tete)">
+            <rect class="scan" x="0" y="0" width="200" height="3"/>
+          </g>
+        </svg>
       </div>
       <div id="etat">EN VEILLE</div>
+      <canvas id="onde" width="400" height="60"></canvas>
       <div id="indicateurs">
         <div><span class="valeur" id="nb-souvenirs">00</span><span class="libelle">Souvenirs</span></div>
         <div><span class="valeur" id="nb-recherches">00</span><span class="libelle">Recherches</span></div>
@@ -52,5 +110,6 @@
   </main>
 
   <script src="/app.js"></script>
+  <script src="/effets.js"></script>
 </body>
 </html>

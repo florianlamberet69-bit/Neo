@@ -7,7 +7,7 @@
   --or: #ffc65c;
   --or-doux: rgba(255, 198, 92, 0.4);
   --rouge: #ff5c6c;
-  --fond: #02060b;
+  --fond: #010409;
   --texte: #c9f6ff;
 }
 
@@ -58,7 +58,11 @@ main { flex: 1; display: grid; grid-template-columns: 290px 1fr 420px;
   background: linear-gradient(160deg, rgba(0, 229, 255, 0.06), rgba(0, 20, 30, 0.55));
   border: 1px solid var(--cyan-doux);
   clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
-  box-shadow: inset 0 0 30px rgba(0, 229, 255, 0.06);
+  box-shadow: inset 0 0 40px rgba(0, 229, 255, 0.1);
+}
+.panneau::after {    /* 2e trait doré, en bas à droite */
+  content: ""; position: absolute; bottom: 0; right: 16px; width: 40px; height: 2px;
+  background: var(--or); box-shadow: 0 0 8px var(--or);
 }
 .panneau::before {   /* le petit trait doré en haut à gauche */
   content: ""; position: absolute; top: 0; left: 16px; width: 60px; height: 2px;
@@ -66,7 +70,7 @@ main { flex: 1; display: grid; grid-template-columns: 290px 1fr 420px;
 }
 h2 {
   margin: 0 0 12px; padding-bottom: 8px; font-size: 13px; letter-spacing: 4px;
-  text-transform: uppercase; color: var(--cyan); text-shadow: 0 0 6px var(--cyan-doux);
+  text-transform: uppercase; color: var(--cyan); text-shadow: 0 0 10px var(--cyan);
   border-bottom: 1px solid var(--cyan-doux);
 }
 ul { list-style: none; margin: 0; padding: 0; font-size: 14px; }
@@ -76,36 +80,51 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 /* ---------- Centre : le noyau ---------- */
 #centre { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; }
 
-#noyau { --couleur: var(--cyan); position: relative; width: 340px; height: 340px; }
+#noyau { --couleur: var(--cyan); position: relative; width: 400px; height: 400px; }
 #noyau.parole { --couleur: var(--or); }   /* quand Néo parle, tout passe en doré */
 
-.anneau, .coeur { position: absolute; border-radius: 50%; }
+.anneau { position: absolute; border-radius: 50%; }
 .a1 { inset: 0; border: 2px dashed var(--couleur); opacity: 0.55;
       animation: tourne 30s linear infinite; }
-.a2 { inset: 8%; border: 3px solid transparent;
+.a2 { inset: 6%; border: 3px solid transparent;
       border-top-color: var(--couleur); border-bottom-color: var(--couleur);
       filter: drop-shadow(0 0 6px var(--couleur));
       animation: tourne 12s linear infinite reverse; }
-.a3 { inset: 18%; opacity: 0.7;   /* les graduations */
+.a3 { inset: 12%; opacity: 0.7;   /* les graduations */
       background: repeating-conic-gradient(var(--couleur) 0 2deg, transparent 2deg 10deg);
       -webkit-mask: radial-gradient(closest-side, transparent 84%, #000 85% 98%, transparent 99%);
               mask: radial-gradient(closest-side, transparent 84%, #000 85% 98%, transparent 99%);
       animation: tourne 20s linear infinite; }
-.a4 { inset: 27%; border: 1px solid var(--couleur); opacity: 0.6;
-      box-shadow: 0 0 18px var(--couleur), inset 0 0 18px var(--couleur); }
-.coeur { inset: 33%; display: flex; align-items: center; justify-content: center;
-         background: radial-gradient(circle, #fff 0%, var(--couleur) 28%, rgba(0, 229, 255, 0.15) 62%, transparent 72%);
-         box-shadow: 0 0 40px var(--couleur), 0 0 90px var(--cyan-doux);
-         animation: respire 4s ease-in-out infinite; }
-.coeur span { color: var(--fond); font-weight: bold; font-size: 18px; letter-spacing: 5px; }
+/* Halo lumineux derrière le visage */
+.halo { position: absolute; inset: 22%; border-radius: 50%;
+        background: radial-gradient(circle, var(--couleur) 0%, transparent 70%); opacity: 0.25;
+        animation: respire 4s ease-in-out infinite; }
+
+/* ---------- La tête holographique ---------- */
+.tete { position: absolute; left: 24%; top: 20%; width: 52%; height: 60%; overflow: visible;
+        filter: drop-shadow(0 0 6px var(--couleur));
+        animation: flotte 6s ease-in-out infinite, glitch 7s steps(1) infinite; }
+.tete .contour  { fill: var(--couleur); fill-opacity: 0.06; stroke: var(--couleur); stroke-width: 2; }
+.tete .facettes { fill: none; stroke: var(--couleur); stroke-width: 0.8; opacity: 0.45; }
+.tete .nez      { fill: none; stroke: var(--couleur); stroke-width: 1.2; opacity: 0.7; }
+.tete .oeil     { fill: var(--couleur); transform-box: fill-box; transform-origin: center;
+                  animation: cligne 6s infinite; }
+.tete .bouche rect { fill: var(--couleur); transform-box: fill-box; transform-origin: center; }
+.tete .scan     { fill: var(--couleur); opacity: 0.5; animation: scan 3s linear infinite; }
 
 /* Les états de Néo */
 #noyau.reflexion .a1 { animation-duration: 6s; }
 #noyau.reflexion .a2 { animation-duration: 1.5s; }
 #noyau.reflexion .a3 { animation-duration: 3s; }
-#noyau.ecoute .coeur { animation-duration: 1.2s; }
-#noyau.ecoute .a4 { animation: onde 1.2s ease-out infinite; }
-#noyau.parole .coeur { animation: vibre 0.25s ease-in-out infinite alternate; }
+#noyau.reflexion .scan { animation-duration: 0.8s; }
+#noyau.reflexion .facettes { animation: scintille 0.6s steps(2) infinite; }
+#noyau.ecoute .halo { animation: onde 1.4s ease-out infinite; }
+#noyau.ecoute .oeil { animation: cligne 6s infinite, pulse-oeil 1.2s ease-in-out infinite; }
+#noyau.parole .bouche rect { animation: parle 0.35s ease-in-out infinite alternate; }
+#noyau.parole .bouche rect:nth-child(2) { animation-delay: 0.1s; }
+#noyau.parole .bouche rect:nth-child(3) { animation-delay: 0.2s; }
+#noyau.parole .bouche rect:nth-child(4) { animation-delay: 0.05s; }
+#noyau.parole .bouche rect:nth-child(5) { animation-delay: 0.15s; }
 
 #etat { font-size: 15px; letter-spacing: 6px; color: var(--cyan); text-shadow: 0 0 8px var(--cyan-doux); }
 
@@ -148,6 +167,60 @@ button:hover { background: var(--or); box-shadow: 0 0 14px var(--or-doux); }
                animation: halo 1.6s ease-in-out infinite; }
 @keyframes halo { 50% { box-shadow: 0 0 28px var(--or); } }
 
+/* ---------- Couches : particules au fond, contenu au milieu, scanlines par-dessus ---------- */
+#particules { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+header, main { position: relative; z-index: 1; }
+body::after { z-index: 2; }
+/* Vignettage : bords de l'écran assombris */
+body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+               background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.75)); }
+
+/* ---------- Séquence de démarrage ---------- */
+#demarrage { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
+             align-items: center; justify-content: center; gap: 22px;
+             background: var(--fond); transition: opacity 1s; }
+#demarrage.fini { opacity: 0; pointer-events: none; }
+.logo-demarrage { font-size: 42px; letter-spacing: 12px; color: var(--cyan);
+                  text-shadow: 0 0 12px var(--cyan), 0 0 40px var(--cyan-doux); }
+#journal { margin: 0; width: 340px; min-height: 7em; font: 13px Consolas, monospace; color: var(--cyan); }
+#demarrage .barre { width: 340px; height: 3px; background: var(--cyan-faible); }
+#demarrage .barre div { height: 100%; background: var(--or); box-shadow: 0 0 10px var(--or);
+                        animation: charge 2.1s ease-in-out forwards; }
+@keyframes charge { from { width: 0; } to { width: 100%; } }
+
+/* ---------- En-tête : bouton plein écran ---------- */
+.entete-droite { display: flex; align-items: center; gap: 16px; }
+#plein-ecran { padding: 2px 10px; font-size: 16px; color: var(--cyan); background: transparent;
+               border: 1px solid var(--cyan-doux); box-shadow: none; }
+#plein-ecran:hover { background: var(--cyan-faible); border-color: var(--cyan); }
+
+/* ---------- Panneaux repliables ---------- */
+#gauche h2 { cursor: pointer; user-select: none; }
+#gauche h2::after { content: "▾"; float: right; }
+#gauche .panneau.replie h2::after { content: "▸"; }
+#gauche .panneau.replie, #gauche .panneau.fixe { flex: none; }
+.panneau.replie > :not(h2) { display: none; }
+.panneau.replie h2 { margin: 0; padding: 0; border: none; }
+
+/* ---------- Radar ---------- */
+#radar { position: relative; width: 170px; aspect-ratio: 1; margin: 6px auto; border-radius: 50%;
+         overflow: hidden; border: 1px solid var(--cyan-doux);
+         background:
+           radial-gradient(circle, transparent 32%, rgba(0, 229, 255, 0.2) 33% 34%, transparent 35% 65%,
+                           rgba(0, 229, 255, 0.2) 66% 67%, transparent 68%),
+           linear-gradient(rgba(0, 229, 255, 0.2), rgba(0, 229, 255, 0.2)) center / 1px 100% no-repeat,
+           linear-gradient(rgba(0, 229, 255, 0.2), rgba(0, 229, 255, 0.2)) center / 100% 1px no-repeat; }
+#radar .balayage { position: absolute; inset: 0;
+                   background: conic-gradient(from 0deg, rgba(0, 229, 255, 0.45), transparent 60deg);
+                   animation: tourne 4s linear infinite; }
+.point { position: absolute; width: 6px; height: 6px; margin: -3px; border-radius: 50%;
+         background: var(--cyan); box-shadow: 0 0 8px var(--cyan); animation: point 3s ease-out forwards; }
+.point.or { background: var(--or); box-shadow: 0 0 10px var(--or); }
+@keyframes point { from { opacity: 1; transform: scale(1.6); } to { opacity: 0; transform: scale(0.6); } }
+
+/* ---------- Onde sonore ---------- */
+#onde { width: 400px; height: 60px; }
+
 /* ---------- Barres de défilement fines ---------- */
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-thumb { background: var(--cyan-doux); }
@@ -157,15 +230,26 @@ button:hover { background: var(--or); box-shadow: 0 0 14px var(--or-doux); }
 @keyframes tourne    { to { transform: rotate(360deg); } }
 @keyframes respire   { 50% { transform: scale(1.08); filter: brightness(1.25); } }
 @keyframes onde      { from { transform: scale(1); opacity: 0.8; } to { transform: scale(1.6); opacity: 0; } }
-@keyframes vibre     { from { transform: scale(0.96); } to { transform: scale(1.08); } }
 @keyframes clignote  { 50% { opacity: 0.2; } }
 @keyframes balayage  { to { background-position: 0 100px; } }
 @keyframes apparition { from { opacity: 0; transform: translateY(6px); } }
+/* Animations du visage */
+@keyframes cligne     { 0%, 94%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.1); } }
+@keyframes pulse-oeil { 50% { filter: brightness(1.6) drop-shadow(0 0 6px var(--couleur)); } }
+@keyframes scan       { from { transform: translateY(0); } to { transform: translateY(240px); } }
+@keyframes scintille  { 50% { opacity: 0.15; } }
+@keyframes parle      { from { transform: scaleY(0.4); } to { transform: scaleY(3); } }
+@keyframes flotte     { 50% { transform: translateY(-6px); } }
+@keyframes glitch     { 0%, 96%, 100% { translate: 0 0; opacity: 1; }
+                        97% { translate: 4px 0; opacity: 0.6; }
+                        98% { translate: -3px 1px; opacity: 0.9; }
+                        99% { translate: 2px -1px; opacity: 0.7; } }
 
 /* ---------- Petits écrans ---------- */
 @media (max-width: 1200px) {
   main { grid-template-columns: 240px 1fr 340px; }
-  #noyau { width: 260px; height: 260px; }
+  #noyau { width: 300px; height: 300px; }
+  #onde { width: 300px; }
 }
 
 /* ---------- Confort : si Windows demande moins d'animations ---------- */

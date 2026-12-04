@@ -121,6 +121,7 @@ flux.onmessage = (e) => {
     case "recherche":
       ajouterRecherche(a.requete);
       nbRecherches.textContent = deuxChiffres(++recherches);
+      pointRadar(true);          // un point doré sur le radar
       break;
     case "souvenir_ajoute":
       ajouterBulle("systeme", "💾 Retenu : " + a.fait);
