@@ -69,6 +69,9 @@ while True:
     except anthropic.APIStatusError as erreur:
         texte = ""
         print(f"\nErreur de l'API Claude ({erreur.status_code}) : {erreur.message}")
+    except ValueError:
+        texte = ""
+        print("\nErreur : la réponse de Claude était mal formée. Réessaie.")
 
     if texte:
         # Tout s'est bien passé : on garde la réponse de JARVIS et on sauvegarde sur le disque

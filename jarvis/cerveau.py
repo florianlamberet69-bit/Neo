@@ -1,11 +1,55 @@
-"""Le cerveau de JARVIS : envoie la conversation à Claude et affiche la réponse."""
+"""Le cerveau de JARVIS : discute avec Claude et lui donne des outils (ici : la mémoire)."""
 import anthropic
 
-from jarvis import config, personnalite
+from jarvis import config, memoire, personnalite
+
+# La "fiche" de l'outil : Claude la lit pour savoir que l'outil existe et quand s'en servir
+OUTILS = [
+    {
+        "name": "memoriser",
+        "description": (
+            "Enregistre un fait durable et important sur Florian dans ta mémoire permanente "
+            "(proches, goûts, projets, dates importantes, travail...). "
+            "N'enregistre pas les détails passagers ni ce que tu sais déjà."
+        ),
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "fait": {
+                    "type": "string",
+                    "description": "Le fait en une phrase courte, ex. « Florian a un chat nommé Pixel ».",
+                }
+            },
+            "required": ["fait"],
+        },
+    }
+]
+
+# Sécurité : nombre maximum d'allers-retours avec les outils pour une seule réponse
+MAX_ETAPES = 5
+
+
+def _executer_outil(bloc):
+    """Exécute l'outil demandé par Claude et prépare le compte rendu à lui renvoyer."""
+    resultat = {"type": "tool_result", "tool_use_id": bloc.id}
+
+    if bloc.name != "memoriser":
+        return {**resultat, "is_error": True, "content": f"Outil inconnu : {bloc.name}"}
+
+    # On vérifie ce que Claude nous envoie avant de l'utiliser
+    fait = bloc.input.get("fait") if isinstance(bloc.input, dict) else None
+    if not isinstance(fait, str) or not fait.strip():
+        return {**resultat, "is_error": True,
+                "content": f"Entrée invalide : {bloc.input!r}. Il faut un champ 'fait' avec du texte."}
+
+    memoire.ajouter_souvenir(fait.strip())
+    print(f"\n   (💾 retenu : {fait.strip()})")
+    return {**resultat, "content": "C'est enregistré."}
 
 
 def repondre(conversation, souvenirs):
-    """Envoie la conversation (et les souvenirs) à Claude, affiche la réponse en direct et la renvoie."""
+    """Envoie la conversation à Claude, exécute ses outils si besoin, et renvoie sa réponse."""
     # Le "client" est l'objet qui sait parler à l'API Claude.
     # Il trouve tout seul ta clé (chargée depuis .env par config.py).
     client = anthropic.Anthropic()
@@ -15,25 +59,45 @@ def repondre(conversation, souvenirs):
     if souvenirs:
         systeme += "\n\nCe que tu sais sur Florian :\n" + "\n".join(f"- {s}" for s in souvenirs)
 
-    # "stream" = la réponse arrive morceau par morceau, comme quelqu'un qui tape
-    with client.beta.messages.stream(
-        model=config.MODELE,
-        max_tokens=config.MAX_TOKENS,
-        output_config={"effort": config.EFFORT},
-        # Si Claude refuse une demande, un autre modèle prend le relais
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
-        system=systeme,           # la personnalité + les souvenirs
-        messages=conversation,    # les messages récents
-    ) as stream:
-        for morceau in stream.text_stream:
-            print(morceau, end="", flush=True)
-        reponse = stream.get_final_message()
+    # Copie de la conversation : les étapes "outil" servent pendant cette réponse,
+    # mais on ne les garde pas dans l'historique (seul le texte final est sauvegardé)
+    messages = list(conversation)
+    textes = []
+
+    for _ in range(MAX_ETAPES):
+        # "stream" = la réponse arrive morceau par morceau, comme quelqu'un qui tape
+        with client.beta.messages.stream(
+            model=config.MODELE,
+            max_tokens=config.MAX_TOKENS,
+            output_config={"effort": config.EFFORT},
+            # Si Claude refuse une demande, un autre modèle prend le relais
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            system=systeme,           # la personnalité + les souvenirs
+            tools=OUTILS,             # on montre l'outil à Claude
+            messages=messages,
+        ) as stream:
+            for morceau in stream.text_stream:
+                print(morceau, end="", flush=True)
+            reponse = stream.get_final_message()
+
+        textes.extend(bloc.text for bloc in reponse.content if bloc.type == "text")
+
+        # Claude n'a pas demandé d'outil → sa réponse est terminée
+        if reponse.stop_reason != "tool_use":
+            break
+
+        # Claude a demandé un outil : on lui rend sa demande + le résultat, et il continue
+        messages.append({"role": "assistant", "content": reponse.content})
+        messages.append({"role": "user", "content": [
+            _executer_outil(bloc) for bloc in reponse.content if bloc.type == "tool_use"
+        ]})
 
     print()  # retour à la ligne à la fin de la réponse
 
     if reponse.stop_reason == "refusal":
         print("(JARVIS a refusé de répondre à cette demande.)")
+    elif reponse.stop_reason == "max_tokens":
+        print("(La réponse a été coupée car elle était trop longue.)")
 
-    # On rassemble tous les morceaux de texte de la réponse en un seul texte
-    return "".join(bloc.text for bloc in reponse.content if bloc.type == "text")
+    return "\n".join(t for t in textes if t.strip())
