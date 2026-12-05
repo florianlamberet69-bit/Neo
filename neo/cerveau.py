@@ -283,7 +283,7 @@ OUTILS = [
             "Ta voix (synthèse vocale). vitesse = parler plus lentement ou plus vite (pour une histoire à un "
             "enfant : lente ou tres_lente), juste pour cette réponse ou pour toujours ; règle-la AVANT d'écrire "
             "ta réponse. lire = lire un texte à voix haute, même quand Florian écrit au clavier. "
-            "choisir = changer de voix pour de bon (agathe : femme chaleureuse, hector : homme posé et "
+            "choisir = changer de voix pour de bon (eleven : la plus humaine, ElevenLabs ; agathe : femme chaleureuse, hector : homme posé et "
             "empathique, vivienne / remy : très naturelles et gratuites, yvette / denise / henri : classiques). "
             "liste = les voix disponibles. regler = ajuster la voix Microsoft actuelle (vivienne, remy...) : "
             "hauteur en Hz (-20 à +20 ; négatif = plus grave et chaud), debit en % (-30 à +30, ajouté à la "
@@ -299,7 +299,7 @@ OUTILS = [
                 "debit": {"type": "integer", "description": "Pour regler : débit en % (-30 à +30)."},
                 "volume": {"type": "integer", "description": "Pour regler : volume en % (-30 à +30)."},
                 "conseil": {"type": "boolean", "description": "Pour regler : revenir au réglage conseillé."},
-                "voix": {"type": "string", "enum": ["agathe", "hector", "vivienne", "remy", "yvette", "denise",
+                "voix": {"type": "string", "enum": ["eleven", "agathe", "hector", "vivienne", "remy", "yvette", "denise",
                                                     "henri"], "description": "Pour choisir : la nouvelle voix."},
                 "vitesse": {"type": "string", "enum": ["tres_lente", "lente", "normale", "rapide", "tres_rapide"]},
                 "toujours": {"type": "boolean",
@@ -763,7 +763,7 @@ def _executer_outil(bloc, automatique=False):
                                  retour_conseil=entree.get("conseil") is True)
             if r is None:
                 return {**resultat, "is_error": True,
-                        "content": "La voix actuelle (Deepgram) ne se règle pas : choisis vivienne ou remy pour ça."}
+                        "content": "La voix actuelle ne se règle pas (seules les voix Microsoft : vivienne, remy...)."}
             evenements.emettre("voix_modifiee")
             return {**resultat, "content": f"Voix réglée : hauteur {r['hauteur']:+d} Hz, débit {r['debit']:+d} %, "
                                            f"volume {r['volume']:+d} %. Ta réponse sera déjà dite comme ça."}

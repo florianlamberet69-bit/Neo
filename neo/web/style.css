@@ -862,3 +862,4 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .voix-valeur { text-align: right; opacity: 0.85; font-variant-numeric: tabular-nums; }
 .voix-conseil { margin-top: 6px; padding: 4px 10px; font: inherit; font-size: 0.8em; color: var(--violet-clair); background: transparent; border: 1px solid var(--violet-doux); border-radius: 6px; cursor: pointer; }
 .voix-conseil:hover { background: rgba(180, 92, 255, 0.12); }
+.voix-id { flex: 1; min-width: 0; padding: 4px 8px; font: inherit; font-size: 0.85em; color: inherit; background: rgba(0, 0, 0, 0.3); border: 1px solid var(--violet-doux); border-radius: 4px; }

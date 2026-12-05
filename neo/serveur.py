@@ -15,7 +15,7 @@ from pathlib import Path
 import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
-from neo import (agenda, agents, assistant, cerveau, config, consommation, deepgram, discussions, evenements, fiches,
+from neo import (agenda, agents, assistant, cerveau, config, consommation, deepgram, discussions, elevenlabs, evenements, fiches,
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
 from neo.mode_vocal import (PAUSE, QUITTER, appel_pendant_parole, comprendre, est_fin_conversation, est_stop,
@@ -533,6 +533,30 @@ def changer_voix():
     nom = d.get("voix") if isinstance(d, dict) else None
     if not isinstance(nom, str) or not voix.choisir_voix(nom):
         return jsonify(erreur="Voix inconnue."), 400
+    evenements.emettre("voix_modifiee")
+    return jsonify(ok=True)
+
+
+@app.get("/voix/eleven")
+def voix_eleven():
+    """Les voix de ta bibliothèque ElevenLabs, celle choisie, et le quota du mois."""
+    if not elevenlabs.cle():
+        return jsonify(active=False, voix=[], choisie=None, abonnement=None)
+    try:
+        liste = elevenlabs.liste_voix()
+        erreur = None
+    except RuntimeError as e:
+        liste, erreur = [], str(e)[:200]
+    return jsonify(active=True, voix=liste, choisie=elevenlabs.voix_id(),
+                   abonnement=elevenlabs.abonnement(), erreur=erreur)
+
+
+@app.post("/voix/eleven")
+def choisir_voix_eleven():
+    d = request.get_json(silent=True)
+    if not isinstance(d, dict) or not elevenlabs.choisir(d.get("id")):
+        return jsonify(erreur="Voix inconnue."), 400
+    voix.choisir_voix("eleven")
     evenements.emettre("voix_modifiee")
     return jsonify(ok=True)
 

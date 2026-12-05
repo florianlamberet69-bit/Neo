@@ -17,7 +17,7 @@ import time
 
 import edge_tts
 
-from neo import config, deepgram, evenements, memoire
+from neo import config, deepgram, elevenlabs, evenements, memoire
 
 DOSSIER_CACHE = config.DOSSIER_DATA / "voix_cache"
 CACHE_LONGUEUR_MAX = 160      # au-delà, la phrase n'est pas gardée (les longues réponses changent toujours)
@@ -193,6 +193,7 @@ def _ranger_cache():
 
 # Les voix au choix : nom → (moteur, identifiant, description)
 VOIX = {
+    "eleven":   ("elevenlabs", None, "ultra-humaine, au choix dans ta bibliothèque (ElevenLabs, abonnement)"),
     "agathe":   ("deepgram", "aura-2-agathe-fr", "femme, chaleureuse et enjouée (Deepgram)"),
     "hector":   ("deepgram", "aura-2-hector-fr", "homme, posé et empathique (Deepgram)"),
     "vivienne": ("edge", "fr-FR-VivienneMultilingualNeural", "femme, très naturelle (Microsoft, gratuite)"),
@@ -290,7 +291,12 @@ def echantillon(nom):
     moteur, identifiant, _ = VOIX[nom]
     if moteur == "deepgram" and not deepgram.cle():
         return None
-    if moteur == "edge":
+    if moteur == "elevenlabs":
+        identifiant = elevenlabs.voix_id() if elevenlabs.cle() else None
+        if not identifiant:
+            return None
+        chemin = DOSSIER_CACHE / f"essai-eleven-{identifiant}.mp3"
+    elif moteur == "edge":
         r = reglage_voix(nom)
         chemin = DOSSIER_CACHE / f"essai-{nom}_{r['hauteur']}_{r['debit']}_{r['volume']}_{vitesse()}.mp3"
     else:
@@ -305,7 +311,9 @@ def liste_voix():
     """Pour l'interface : les voix, laquelle est choisie, lesquelles sont disponibles."""
     actuelle = voix_choisie()
     return [{"id": nom, "nom": nom.capitalize().replace("Remy", "Rémy"), "description": desc,
-             "moteur": moteur, "actif": nom == actuelle, "disponible": moteur != "deepgram" or bool(deepgram.cle()),
+             "moteur": moteur, "actif": nom == actuelle,
+             "disponible": (bool(deepgram.cle()) if moteur == "deepgram"
+                            else bool(elevenlabs.cle()) if moteur == "elevenlabs" else True),
              "reglable": moteur == "edge", "reglage": reglage_voix(nom) if moteur == "edge" else None,
              "conseil": {**REGLAGE_NEUTRE, **REGLAGES_CONSEILLES.get(nom, {})} if moteur == "edge" else None}
             for nom, (moteur, _i, desc) in VOIX.items()]
@@ -324,6 +332,10 @@ def _moteur():
     moteur, identifiant, _ = VOIX[voix_choisie()]
     if moteur == "deepgram" and not deepgram.cle():
         return "edge", config.VOIX_EDGE
+    if moteur == "elevenlabs":
+        identifiant = elevenlabs.voix_id() if elevenlabs.actif() else None
+        if not identifiant:
+            return "edge", VOIX["vivienne"][1]      # pas de clé, panne ou aucune voix : Vivienne
     return moteur, identifiant
 
 
@@ -337,6 +349,13 @@ def _vers_mp3(texte, destination, moteur=None, identifiant=None):
         except RuntimeError as erreur:
             print(f"   ({erreur} → voix Microsoft)")
             identifiant = config.VOIX_EDGE   # Deepgram en panne : la voix de secours
+    elif moteur == "elevenlabs":
+        try:
+            elevenlabs.parler(texte, identifiant, destination, _facteur_vitesse())
+            return
+        except RuntimeError as erreur:
+            print(f"   ({erreur} → voix Microsoft)")
+            identifiant = VOIX["vivienne"][1]
     asyncio.run(edge_tts.Communicate(texte, identifiant, **_prosodie(identifiant)).save(destination))
 
 

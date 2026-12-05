@@ -86,6 +86,12 @@ ANTICIPATION = True
 TRANSCRIPTION = "deepgram"
 DEEPGRAM_MODELE = "nova-3"
 # Prix Deepgram (pay-as-you-go, décembre 2026) et crédit offert à l'inscription, pour le compteur de l'interface
+# ElevenLabs (voix la plus humaine, abonnement) : clé ELEVENLABS_API_KEY dans .env, voix « eleven ».
+# eleven_v4_turbo : très rapide (~0,1 s) et expressif. Si ElevenLabs le refuse, le modèle de secours est pris.
+ELEVEN_MODELE = "eleven_v4_turbo"
+ELEVEN_MODELE_SECOURS = "eleven_flash_v2_5"
+# stability : plus bas = plus expressif et vivant (mais moins régulier) ; style : un peu de caractère en plus
+ELEVEN_REGLAGES = {"stability": 0.4, "similarity_boost": 0.8, "style": 0.25, "use_speaker_boost": True}
 PRIX_DEEPGRAM = {"transcription_min": 0.0043, "mots_cles_min": 0.0013, "voix_1000_car": 0.030, "flux_min": 0.0078}
 CREDIT_DEEPGRAM = 200
 # Flux (Deepgram) : la fin de ta phrase est reconnue au sens (« est-ce que l'homme deviendra... » n'est pas

@@ -15,6 +15,12 @@ async function chargerVoix() {
     return;                          // serveur occupé ou coupé : on réessaiera
   }
   const dg = donnees.deepgram;
+  // ElevenLabs (seulement panneau ouvert) : lu AVANT de reconstruire le panneau, pour ne jamais l'afficher deux fois
+  const eleven = donnees.voix.find((v) => v.id === "eleven");
+  let donneesEleven = null;
+  if (eleven && eleven.disponible && !panneauVoix.hidden) {
+    try { donneesEleven = await (await fetch("/voix/eleven")).json(); } catch { /* on réessaiera */ }
+  }
   const actuelle = donnees.voix.find((v) => v.actif);
   const euros = dg.dollars_mois * donnees.taux;
 
@@ -87,6 +93,9 @@ async function chargerVoix() {
     panneauVoix.append(rangee);
   }
 
+  // ElevenLabs : le quota du mois et le choix de la voix dans ta bibliothèque (seulement panneau ouvert)
+  if (donneesEleven) afficherEleven(donneesEleven, titre, info);
+
   // Réglage fin de la voix actuelle (voix Microsoft seulement : Deepgram ne le permet pas en français)
   if (actuelle && actuelle.reglable) {
     titre("RÉGLER " + actuelle.nom.toUpperCase());
@@ -119,6 +128,91 @@ async function chargerVoix() {
     conseil.addEventListener("click", () => reglerVoix(actuelle.id, { conseil: true }));
     panneauVoix.append(conseil);
   }
+}
+
+function afficherEleven(d, titre, info) {
+  titre("ELEVENLABS");
+  const ab = d.abonnement;
+  if (ab && ab.quota) {
+    const reste = Math.max(0, ab.quota - ab.utilises);
+    info("Ce mois-ci : " + ab.utilises.toLocaleString("fr-FR") + " / " + ab.quota.toLocaleString("fr-FR")
+      + " caractères (reste " + reste.toLocaleString("fr-FR") + ")");
+  }
+  if (ab && ab.erreur) info(ab.erreur);
+  if (d.erreur) {
+    info("ElevenLabs : " + d.erreur + ".");
+    // Sans la permission de lire tes voix, on peut quand même en choisir une par son identifiant
+    info("Ou colle ici l'identifiant d'une voix (bouton « ID » sur la page de la voix, sur elevenlabs.io) :");
+    const rangee = document.createElement("div");
+    rangee.className = "voix-rangee";
+    const champ = document.createElement("input");
+    champ.type = "text";
+    champ.className = "voix-id";
+    champ.placeholder = "ex. 21m00Tcm4TlvDq8ikWAM";
+    champ.value = d.choisie || "";
+    const ok = document.createElement("button");
+    ok.type = "button";
+    ok.className = "voix-conseil";
+    ok.textContent = "Choisir";
+    ok.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const r = await fetch("/voix/eleven", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: champ.value.trim() }),
+      });
+      if (r.ok) ajouterBulle("systeme", "Néo parle maintenant avec cette voix ElevenLabs.");
+      else ajouterBulle("erreur", "Identifiant de voix invalide.");
+      chargerVoix();
+    });
+    rangee.append(champ, ok);
+    panneauVoix.append(rangee);
+    return;
+  }
+  if (!d.voix.length) { info("Aucune voix dans ta bibliothèque ElevenLabs."); return; }
+  info("Ajoute d'autres voix depuis la « Voice Library » du site ElevenLabs : elles apparaîtront ici.");
+  for (const v of d.voix.slice(0, 40)) {
+    const rangee = document.createElement("div");
+    const choisie = v.id === d.choisie;
+    rangee.className = "voix-rangee" + (choisie ? " actif" : "");
+    const ecouter = document.createElement("button");
+    ecouter.type = "button";
+    ecouter.className = "voix-ecouter";
+    ecouter.textContent = "▶";
+    ecouter.title = "Écouter l'extrait d'ElevenLabs (gratuit)";
+    ecouter.disabled = !v.extrait;
+    ecouter.addEventListener("click", (e) => { e.stopPropagation(); jouerExtrait(v.extrait, ecouter); });
+    const choisir = document.createElement("button");
+    choisir.type = "button";
+    choisir.className = "voix-choisir";
+    const nom = document.createElement("span");
+    nom.className = "voix-nom";
+    nom.textContent = (choisie ? "● " : "") + v.nom + (v.francaise ? " 🇫🇷" : "");
+    const desc = document.createElement("span");
+    desc.className = "voix-desc";
+    desc.textContent = v.description;
+    choisir.append(nom, desc);
+    choisir.title = "Néo parlera avec cette voix";
+    choisir.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const r = await fetch("/voix/eleven", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: v.id }),
+      });
+      if (r.ok) ajouterBulle("systeme", "Néo parle maintenant avec la voix ElevenLabs " + v.nom + ".");
+      else ajouterBulle("erreur", "Impossible de choisir cette voix.");
+      chargerVoix();
+    });
+    rangee.append(ecouter, choisir);
+    panneauVoix.append(rangee);
+  }
+}
+
+function jouerExtrait(adresse, bouton) {
+  if (extraitEnCours) extraitEnCours.pause();
+  const audio = new Audio(adresse);
+  extraitEnCours = audio;
+  audio.addEventListener("playing", () => { bouton.textContent = "■"; });
+  audio.addEventListener("ended", () => { bouton.textContent = "▶"; });
+  audio.addEventListener("pause", () => { bouton.textContent = "▶"; });
+  audio.play().catch(() => { bouton.textContent = "▶"; });
 }
 
 async function reglerVoix(id, changement) {
