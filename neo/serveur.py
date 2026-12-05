@@ -3,6 +3,7 @@ import base64
 import binascii
 import json
 import queue
+import re
 import subprocess
 import threading
 import time
@@ -47,14 +48,23 @@ evenements.abonner(_diffuser)
 
 # --- Sécurité : vérifiée avant chaque demande ---
 
+# L'adresse du tunnel privé Tailscale, ex. « ton-pc.tail1234.ts.net ». Elle n'est joignable que par
+# tes propres appareils, et Tailscale la relaie vers 127.0.0.1 : Néo reste fermé au reste du réseau.
+ADRESSE_TAILSCALE = re.compile(r"^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$")
+
+
 @app.before_request
 def _securite():
     # La demande doit viser exactement notre adresse (protège contre le "DNS rebinding")
-    if request.host != f"{HOTE}:{PORT}":
+    if request.host == f"{HOTE}:{PORT}":
+        origine = ADRESSE
+    elif ADRESSE_TAILSCALE.match(request.host):
+        origine = f"https://{request.host}"
+    else:
         abort(403)
     # Un envoi de message doit venir de NOTRE page, et être au format JSON
     if request.method == "POST":
-        if request.headers.get("Origin") != ADRESSE or not request.is_json:
+        if request.headers.get("Origin") != origine or not request.is_json:
             abort(403)
 
 
