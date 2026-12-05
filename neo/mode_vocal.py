@@ -32,21 +32,31 @@ def _mots(phrase):
     return re.findall(r"[a-zàâäçéèêëîïôöûùüÿœ]+", (phrase or "").lower().replace("-", ""))
 
 
-def est_stop(phrase):
-    """True pour « stop », « tais-toi », « arrête Néo », « ça suffit »... (phrase de 4 mots au plus)."""
-    mots = _mots(phrase)
-    return 0 < len(mots) <= 4 and any(m in MOTS_STOP for m in mots)
+def _sans_echo(phrase, deja_dit):
+    """Les mots entendus, moins ceux que Néo vient de prononcer (sa voix captée par le micro)."""
+    dits = set(_mots(deja_dit))
+    return [m for m in _mots(phrase) if m not in dits]
 
 
-def est_echo(phrase, en_train_de_dire):
-    """True si le micro a sans doute entendu Néo lui-même (ses mots d'arrêt sont dans ce qu'il dit)."""
-    dits = set(_mots(en_train_de_dire))
-    entendus = _mots(phrase)
-    if not dits or not entendus:
-        return False
-    if any(m in MOTS_STOP and m in dits for m in entendus):
-        return True
-    return sum(m in dits for m in entendus) / len(entendus) >= 0.8 and len(entendus) >= 3
+def est_stop(phrase, deja_dit=""):
+    """True pour « stop », « tais-toi », « arrête Néo », « ça suffit »...
+
+    deja_dit : ce que Néo est en train de dire. Le micro entend souvent sa voix ET la tienne
+    (« il fera beau demain stop ») : on retire ses mots, et on regarde ce qui reste.
+    """
+    mots = _sans_echo(phrase, deja_dit)
+    return 0 < len(mots) <= 5 and any(m in MOTS_STOP for m in mots)
+
+
+def appel_pendant_parole(phrase, deja_dit=""):
+    """Pendant que Néo parle : renvoie ce qui suit « Néo » si tu l'appelles ("" s'il n'y a que le nom),
+    ou None si son nom n'a pas été prononcé par toi."""
+    if "neo" in {m.replace("é", "e") for m in _mots(deja_dit)}:
+        return None                       # il dit lui-même son nom : on ne peut pas savoir
+    trouve = NOM.search(phrase)
+    if not trouve:
+        return None
+    return phrase[trouve.end():].strip(" ,.!?")
 
 
 def prochaine_fin_conversation():
@@ -102,7 +112,11 @@ def lancer():
     print("Calibrage du micro : reste silencieux 1 seconde...")
     oreille.calibrer()
     print("🎤 J'écoute ! Dis « Néo » suivi de ta demande.  (Ctrl+C pour arrêter)")
-    voix.parler("Je t'écoute, Florian.")
+    def dire(texte):
+        voix.parler(texte)
+        oreille.vider()      # le micro reste ouvert : on oublie sa propre voix captée pendant qu'il parlait
+
+    dire("Je t'écoute, Florian.")
 
     fin_conversation = 0   # heure jusqu'à laquelle on peut parler à Néo sans dire son nom
     try:
@@ -117,7 +131,7 @@ def lancer():
 
             print(f"\nToi : {phrase}")
             if not demande:   # juste "Néo" : on attend la suite
-                voix.parler("Oui ?")
+                dire("Oui ?")
                 demande = _ecouter(delai=8)
                 if not demande:
                     print("   (rien entendu, je retourne en veille)")
@@ -127,15 +141,16 @@ def lancer():
             commande = nettoyer_commande(demande)
             if commande in FIN_CONVERSATION:
                 fin_conversation = 0
-                voix.parler("D'accord.")
+                dire("D'accord.")
                 continue
             if commande in QUITTER:
-                voix.parler("À plus, Florian !")
+                dire("À plus, Florian !")
                 break
             if commande in PAUSE:
                 voix.parler("Je fais une pause. Appuie sur Entrée pour me réveiller.")
+                oreille.fermer()
                 input("   ⏸️  En pause, micro coupé. Appuie sur Entrée pour reprendre...")
-                voix.parler("Me revoilà !")
+                dire("Me revoilà !")
                 continue
 
             print("Néo : ", end="")
@@ -147,6 +162,9 @@ def lancer():
             voix.attendre_fin()          # le micro reste coupé tant que Néo parle
             parole_directe.activer(False)
             time.sleep(0.3)              # laisse s'éteindre l'écho de sa propre voix
+            oreille.vider()
             fin_conversation = prochaine_fin_conversation()
     except KeyboardInterrupt:
         print("\nNéo : À plus, Florian !")
+    finally:
+        oreille.fermer()

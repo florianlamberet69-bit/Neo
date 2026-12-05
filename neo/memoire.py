@@ -46,6 +46,20 @@ def messages_recents(historique):
     return recents
 
 
+def messages_pour_claude(historique):
+    """Les messages récents tels qu'envoyés à Claude : rôle et texte, plus la trace des outils utilisés."""
+    # Pour Claude : seulement le rôle et le texte, plus la trace des outils utilisés pour chaque réponse
+    # (sans elle, Néo croyait avoir inventé ses réponses passées et s'en excusait sans cesse)
+    messages = []
+    for m in messages_recents(historique):
+        contenu = m["content"]
+        if m["role"] == "assistant" and m.get("outils"):
+            contenu += "\n\n[Trace interne, invisible pour Florian — outils réellement utilisés pour cette réponse : " \
+                       + " ; ".join(m["outils"]) + "]"
+        messages.append({"role": m["role"], "content": contenu})
+    return messages
+
+
 # --- Souvenirs durables ---
 # Un souvenir : { id, texte, origine, rubrique, date, important, liens }
 # (les anciens n'ont pas de date ; id, important et liens sont ajoutés tout seuls)

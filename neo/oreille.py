@@ -1,4 +1,11 @@
-"""L'oreille de Néo : écoute le micro et transforme ta voix en texte (grâce à Google)."""
+"""L'oreille de Néo : écoute le micro et transforme ta voix en texte (grâce à Google).
+
+Le micro reste ouvert en continu et tout le son est mis en réserve : pendant que Google transcrit
+une phrase, la suite est gardée, rien n'est perdu (avant, on fermait et rouvrait le micro).
+"""
+import collections
+import threading
+
 import sounddevice as sd
 import speech_recognition as sr
 
@@ -7,33 +14,91 @@ from neo import config
 # Adresse sécurisée (https) : ta voix voyage chiffrée jusqu'à Google
 ADRESSE_GOOGLE = "https://www.google.com/speech-api/v2/recognize"
 
+TAUX = 16000          # 16 000 mesures du son par seconde : largement assez pour la voix
+PAQUET = 1024         # le micro livre le son par paquets de 1024 mesures (64 ms)
+RESERVE_MAX = 470     # ~30 secondes de son en réserve au maximum (les plus anciennes sont oubliées)
+
+
+class _Flux:
+    """Le micro, ouvert une seule fois : le son arrive en continu dans une réserve."""
+
+    def __init__(self):
+        self._micro = None
+        self._paquets = collections.deque(maxlen=RESERVE_MAX)
+        self._reste = b""
+        self._signal = threading.Condition()
+
+    def _recu(self, donnees, _mesures, _temps, _statut):
+        with self._signal:
+            self._paquets.append(bytes(donnees))
+            self._signal.notify()
+
+    def demarrer(self):
+        if self._micro is None:
+            self._micro = sd.RawInputStream(samplerate=TAUX, channels=1, dtype="int16",
+                                            blocksize=PAQUET, callback=self._recu)
+            self._micro.start()
+
+    def arreter(self):
+        if self._micro is not None:
+            try:
+                self._micro.stop()
+                self._micro.close()
+            finally:
+                self._micro = None
+        self.vider()
+
+    def vider(self):
+        """Oublie le son en réserve (ex. la voix de Néo captée pendant qu'il parlait)."""
+        with self._signal:
+            self._paquets.clear()
+            self._reste = b""
+
+    def lire(self, mesures):
+        """Renvoie exactement « mesures » mesures de son (attend qu'elles arrivent)."""
+        voulu = mesures * 2
+        with self._signal:
+            while len(self._reste) < voulu:
+                if not self._paquets and not self._signal.wait(timeout=3):
+                    raise OSError("le micro ne renvoie plus de son (débranché ?)")
+                while self._paquets:
+                    self._reste += self._paquets.popleft()
+            donnees, self._reste = self._reste[:voulu], self._reste[voulu:]
+        return donnees
+
+
+_flux = _Flux()
+
 
 class _Micro(sr.AudioSource):
-    """Adaptateur : relie le micro (lu par sounddevice) à SpeechRecognition."""
-    SAMPLE_RATE = 16000   # 16 000 mesures du son par seconde : largement assez pour la voix
+    """Adaptateur : relie la réserve du micro à SpeechRecognition."""
+    SAMPLE_RATE = TAUX
     SAMPLE_WIDTH = 2      # chaque mesure tient sur 2 octets
-    CHUNK = 1024          # on lit le son par petits paquets de 1024 mesures
+    CHUNK = PAQUET
 
     def __init__(self):
         self.stream = None
 
     def __enter__(self):
-        # On ouvre le micro seulement pendant l'écoute
-        self._flux = sd.RawInputStream(samplerate=self.SAMPLE_RATE, channels=1,
-                                       dtype="int16", blocksize=self.CHUNK)
-        self._flux.start()
+        _flux.demarrer()
         self.stream = self
         return self
 
     def read(self, taille):
-        donnees, _debordement = self._flux.read(taille)
-        return bytes(donnees)
+        return _flux.lire(taille)
 
     def __exit__(self, *details):
-        # On referme le micro dès que l'écoute est finie
-        self._flux.stop()
-        self._flux.close()
-        self.stream = None
+        self.stream = None   # le micro reste ouvert : la suite de ce que tu dis est gardée
+
+
+def vider():
+    """Oublie le son en réserve : à appeler après que Néo a parlé (sinon il entendrait sa propre voix)."""
+    _flux.vider()
+
+
+def fermer():
+    """Coupe vraiment le micro (quand on éteint l'écoute)."""
+    _flux.arreter()
 
 
 _reconnaisseur = sr.Recognizer()
@@ -44,13 +109,14 @@ _reconnaisseur.operation_timeout = 10   # Google a 10 s pour répondre, sinon on
 def calibrer():
     """Mesure le bruit de fond de la pièce pendant 1 seconde (à faire au démarrage, en silence)."""
     with _Micro() as micro:
+        _flux.vider()
         _reconnaisseur.adjust_for_ambient_noise(micro, duration=1)
 
 
 # Le « guetteur » : écoute pendant que Néo parle, pour entendre « stop ». Il a son propre seuil
 # (la voix de Néo dans les haut-parleurs ne doit pas dérégler l'oreille principale).
 _guetteur = sr.Recognizer()
-_guetteur.pause_threshold = 0.5
+_guetteur.pause_threshold = 0.4
 _guetteur.non_speaking_duration = 0.3
 _guetteur.operation_timeout = 5
 
@@ -107,4 +173,4 @@ def phrase_inachevee(texte):
 def guetter():
     """Écoute un court instant pendant que Néo parle ou réfléchit (pour « stop », « Néo, ... »)."""
     _guetteur.energy_threshold = max(_guetteur.energy_threshold, _reconnaisseur.energy_threshold * 1.3)
-    return _transcrire(_guetteur, 1.5, 4)
+    return _transcrire(_guetteur, 1.5, 2.5)

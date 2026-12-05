@@ -16,7 +16,7 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 from neo import (agenda, agents, assistant, cerveau, config, consommation, discussions, evenements, fiches,
                  fichiers_pc, memoire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
-from neo.mode_vocal import (FIN_CONVERSATION, PAUSE, QUITTER, comprendre, est_echo, est_stop, extraire_demande,
+from neo.mode_vocal import (FIN_CONVERSATION, PAUSE, QUITTER, appel_pendant_parole, comprendre, est_stop,
                             nettoyer_commande, prochaine_fin_conversation)
 
 HOTE, PORT = "127.0.0.1", 5000          # 127.0.0.1 = ton PC uniquement
@@ -637,7 +637,10 @@ def route_interrompre():
 
 
 def _guetter():
-    """Pendant que Néo réfléchit ou parle : écoute « stop » ou « Néo, ... ». Renvoie une nouvelle demande ou None."""
+    """Pendant que Néo réfléchit ou parle : écoute « stop » ou « Néo, ... ».
+
+    Renvoie None, ou ce que Florian demande en l'interrompant ("" s'il a seulement dit « Néo »).
+    """
     try:
         phrase = oreille.guetter()
     except sr.RequestError:
@@ -645,13 +648,13 @@ def _guetter():
         return None
     if not phrase or not _occupe.locked():
         return None
-    if est_echo(phrase, voix.texte_en_cours()):
-        return None                         # c'est sa propre voix qu'il entend
-    demande = extraire_demande(phrase)
-    if est_stop(phrase) or demande is not None:
+    dit = voix.texte_recent()               # sa propre voix, captée par le micro, est retirée
+    appel = appel_pendant_parole(phrase, dit)
+    if appel is not None and not est_stop(appel, dit):
         interrompre()
-        if demande and not est_stop(demande):
-            return demande                  # « Néo, plutôt la météo de demain » : on enchaîne
+        return appel                        # « Néo, plutôt la météo de demain » : on enchaîne
+    if est_stop(phrase, dit) or appel is not None:
+        interrompre()
     return None
 
 
@@ -661,23 +664,34 @@ def _boucle_ecoute():
     Après chaque réponse vocale, Néo reste "en conversation" (illimité par défaut, voir config.DUREE_CONVERSATION) :
     on peut enchaîner sans redire son nom. « C'est bon merci » le remet en veille.
     Pendant qu'il répond, on peut l'interrompre : « stop », « tais-toi », ou « Néo, ... » pour une autre demande.
+    Le micro reste ouvert en continu (rien n'est perdu entre deux phrases) ; on oublie seulement le son
+    capté pendant que Néo parlait.
     """
     fin_conversation = 0      # heure jusqu'à laquelle le nom de Néo est facultatif
     reponse_lancee = False    # une réponse vocale lancée par cette boucle est en cours
-    suivante = None           # une demande faite en interrompant Néo
+    suivante = None           # une demande faite en interrompant Néo ("" = il a juste dit « Néo »)
+
+    def dire(texte):
+        voix.parler(texte)
+        oreille.vider()                     # on ne garde pas sa propre voix
+
     try:
         evenements.emettre("etat", etat="calibrage")
         oreille.calibrer()
         while _micro_actif.is_set():
-            if _occupe.locked():            # Néo répond : on guette seulement « stop »
-                suivante = _guetter() or suivante
+            if _occupe.locked():            # Néo répond : on guette seulement « stop » ou son nom
+                appel = _guetter()
+                if appel is not None:
+                    suivante = appel
                 continue
             if reponse_lancee:
                 reponse_lancee = False
                 time.sleep(0.3)             # laisse s'éteindre l'écho de sa propre voix
+                if suivante is None:
+                    oreille.vider()         # (si tu l'as interrompu, on garde la suite de ta phrase)
                 fin_conversation = prochaine_fin_conversation()
             en_conversation = time.time() < fin_conversation
-            if suivante:
+            if suivante is not None:
                 demande, suivante = suivante, None
             else:
                 # Rappelé à chaque tour : une fenêtre ouverte (ou rechargée) entre-temps est vite à jour
@@ -693,18 +707,18 @@ def _boucle_ecoute():
                 demande = comprendre(phrase, en_conversation)
                 if demande is None:
                     continue                    # on n'a pas appelé Néo
-                if not demande:                 # juste "Néo" : on attend la suite
-                    voix.parler("Oui ?")
-                    try:
-                        demande = oreille.ecouter(delai=8)
-                    except sr.RequestError:
-                        demande = None
-                    if not demande:
-                        continue
+            if not demande:                     # juste "Néo" : on attend la suite
+                dire("Oui ?")
+                try:
+                    demande = oreille.ecouter(delai=8)
+                except sr.RequestError:
+                    demande = None
+                if not demande:
+                    continue
             commande = nettoyer_commande(demande)
             if commande in FIN_CONVERSATION:
                 fin_conversation = 0
-                voix.parler("D'accord.")
+                dire("D'accord.")
                 continue
             if commande in PAUSE | QUITTER:
                 voix.parler("Je coupe le micro.")
@@ -718,6 +732,7 @@ def _boucle_ecoute():
         evenements.emettre("erreur", message=f"Micro indisponible : {erreur}")
     finally:
         _micro_actif.clear()
+        oreille.fermer()
         evenements.emettre("micro", actif=False)
         if not _occupe.locked():
             evenements.emettre("etat", etat="veille")

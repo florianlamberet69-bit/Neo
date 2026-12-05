@@ -652,6 +652,16 @@ def _extrait_note(texte):
             "outil « lire_note » pour la lire en entier]")
 
 
+CHAMPS_RESUME = ("action", "lieu", "date", "recherche", "chemin", "titre", "cible", "texte", "fait", "id")
+
+
+def _resume_outil(bloc):
+    """« meteo (lieu=Paris, date=2026-12-06) » : la trace d'un outil utilisé, gardée dans l'historique."""
+    entree = bloc.input if isinstance(bloc.input, dict) else {}
+    details = ", ".join(f"{c}={str(entree[c])[:60]}" for c in CHAMPS_RESUME if entree.get(c) not in (None, ""))
+    return f"{bloc.name} ({details})" if details else bloc.name
+
+
 def repondre(conversation, souvenirs, vocal=False, automatique=None):
     """Envoie la conversation à Claude, exécute ses outils si besoin, et renvoie sa réponse.
     automatique = une tâche automatique (dict) : son IA, son assistant, et pas d'accès au PC."""
@@ -733,6 +743,7 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
     if interruptible:
         _interruption.clear()
     interrompu = False
+    outils_utilises = []                        # gardés avec la réponse : Néo saura qu'il a vraiment vérifié
 
     for _ in range(MAX_ETAPES):
         courant = []                            # le texte reçu pendant cette étape (gardé si on interrompt)
@@ -777,6 +788,9 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
             # On annonce ce que Néo a cherché sur le web (ex. "météo Paris demain")
             if bloc.type == "server_tool_use" and isinstance(bloc.input, dict) and bloc.input.get("query"):
                 evenements.emettre("recherche", requete=bloc.input["query"])
+                outils_utilises.append(f"recherche web « {bloc.input['query']} »")
+            if bloc.type == "tool_use":
+                outils_utilises.append(_resume_outil(bloc))
             if bloc.type == "text":
                 morceaux.append(bloc.text)
                 # On note les pages web citées dans ce morceau de texte
@@ -809,7 +823,7 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
 
     if interrompu:
         texte = "\n".join(t for t in textes if t.strip())
-        return (texte + " […]" if texte else "") + " (interrompu par Florian)"
+        return (texte + " […]" if texte else "") + " (interrompu par Florian)", outils_utilises
 
     # On annonce les sources web (5 maximum)
     if sources:
@@ -820,4 +834,4 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
     elif reponse.stop_reason == "max_tokens":
         evenements.emettre("avertissement", message="La réponse a été coupée car elle était trop longue.")
 
-    return "\n".join(t for t in textes if t.strip())
+    return "\n".join(t for t in textes if t.strip()), outils_utilises

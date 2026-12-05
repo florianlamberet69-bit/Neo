@@ -5,20 +5,29 @@ from neo import cerveau, evenements, memoire, reponses_rapides
 
 
 def _appeler(conversation, vocal=False, automatique=None):
-    """Appelle le cerveau. Renvoie (texte de la réponse, message d'erreur ou None)."""
+    """Appelle le cerveau. Renvoie (texte de la réponse, outils utilisés, message d'erreur ou None)."""
     try:
-        return cerveau.repondre(conversation, memoire.charger_souvenirs_details(),
-                                vocal=vocal, automatique=automatique), None
+        texte, outils = cerveau.repondre(conversation, memoire.charger_souvenirs_details(),
+                                         vocal=vocal, automatique=automatique)
+        return texte, outils, None
     except anthropic.AuthenticationError:
-        return "", "Ma clé API est absente ou invalide. Vérifie le fichier .env."
+        return "", [], "Ma clé API est absente ou invalide. Vérifie le fichier .env."
     except anthropic.RateLimitError:
-        return "", "Trop de demandes ou crédit épuisé. Attends un peu ou vérifie ton crédit."
+        return "", [], "Trop de demandes ou crédit épuisé. Attends un peu ou vérifie ton crédit."
     except anthropic.APIConnectionError:
-        return "", "Impossible de joindre Claude. Vérifie ta connexion internet."
+        return "", [], "Impossible de joindre Claude. Vérifie ta connexion internet."
     except anthropic.APIStatusError as e:
-        return "", f"Erreur de l'API Claude ({e.status_code}) : {e.message}"
+        return "", [], f"Erreur de l'API Claude ({e.status_code}) : {e.message}"
     except ValueError:
-        return "", "La réponse de Claude était mal formée. Réessaie."
+        return "", [], "La réponse de Claude était mal formée. Réessaie."
+
+
+def _reponse(texte, outils):
+    """Le message de Néo à garder dans l'historique, avec la liste des outils qu'il a vraiment utilisés."""
+    message = {"role": "assistant", "content": texte}
+    if outils:
+        message["outils"] = outils
+    return message
 
 
 def demander(historique, question, vocal=False):
@@ -32,9 +41,9 @@ def demander(historique, question, vocal=False):
         historique.append({"role": "assistant", "content": rapide})
         memoire.sauver_historique(historique)
         return rapide, None
-    texte, erreur = _appeler(memoire.messages_recents(historique), vocal=vocal)
+    texte, outils, erreur = _appeler(memoire.messages_pour_claude(historique), vocal=vocal)
     if texte:
-        historique.append({"role": "assistant", "content": texte})
+        historique.append(_reponse(texte, outils))
         memoire.sauver_historique(historique)
     else:
         historique.pop()   # pas de réponse : on retire la question pour garder un historique propre
@@ -45,9 +54,9 @@ def executer_tache(historique, tache):
     """Exécute une tâche automatique. Le résultat rejoint la conversation (pour pouvoir en reparler).
     Renvoie (texte, erreur)."""
     demande = f"[Tâche automatique « {tache['nom']} »] {tache['consigne']}"
-    texte, erreur = _appeler(memoire.messages_recents(historique) + [{"role": "user", "content": demande}],
-                             automatique=tache)
+    texte, outils, erreur = _appeler(memoire.messages_pour_claude(historique) + [{"role": "user", "content": demande}],
+                                     automatique=tache)
     if texte:
-        historique.extend([{"role": "user", "content": demande}, {"role": "assistant", "content": texte}])
+        historique.extend([{"role": "user", "content": demande}, _reponse(texte, outils)])
         memoire.sauver_historique(historique)
     return texte, erreur

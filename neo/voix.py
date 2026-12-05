@@ -4,6 +4,7 @@
 - Néo peut être interrompu à tout moment (interrompre()) : il se tait aussitôt.
 """
 import asyncio
+import collections
 import ctypes
 import hashlib
 import os
@@ -47,6 +48,7 @@ def _nettoyer(texte):
 
 _generation = 0
 _en_cours = ""                # la phrase que Néo est en train de dire (pour reconnaître son propre écho)
+_recents = collections.deque(maxlen=10)   # (moment, phrase) : ce qu'il vient de dire
 
 
 def interrompre():
@@ -61,6 +63,12 @@ def _perime(generation):
 
 def texte_en_cours():
     return _en_cours
+
+
+def texte_recent(secondes=8):
+    """Ce que Néo dit ou vient de dire : le micro a pu capter ces mots dans les haut-parleurs."""
+    maintenant = time.monotonic()
+    return " ".join([t for m, t in _recents if maintenant - m <= secondes] + [_en_cours])
 
 
 def parle():
@@ -193,6 +201,7 @@ def _dire_maintenant(texte, chemin, temporaire, generation):
             _parler_windows(texte, generation)
     finally:
         _en_cours = ""
+        _recents.append((time.monotonic(), texte))
 
 
 def parler(texte):
