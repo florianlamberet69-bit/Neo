@@ -143,7 +143,6 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 #agenda-ajout input { min-width: 0; }
 
 /* Positions et tailles de départ */
-#p-memoire       { width: 300px; }
 #p-recherches    { width: 380px; height: 300px; }
 #p-radar         { left: 18px; bottom: 18px; width: 210px; height: 250px; }
 #p-conversation  { left: calc(100% - 358px); top: 18px; width: 340px; height: 380px; }
@@ -157,7 +156,7 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 /* La couleur de chaque fenêtre (et du tiret de son onglet) */
 #p-conversation { --accent: var(--cyan); }
 #p-meteo, #p-agenda, [data-fenetre="p-agenda"] { --accent: var(--vert); }
-#p-radar, #p-memoire, [data-fenetre="p-memoire"] { --accent: var(--violet); }
+#p-radar, #carte-memoire { --accent: var(--violet); }
 #p-recherches, [data-fenetre="p-recherches"] { --accent: var(--or); }
 #p-notes, [data-fenetre="p-notes"] { --accent: var(--magenta); }
 #p-projets, [data-fenetre="p-projets"] { --accent: var(--orange); }
@@ -296,17 +295,17 @@ a { color: var(--or); }
 
 /* ---------- Zone de saisie ---------- */
 form { display: flex; gap: 8px; margin-top: 12px; }
-input { flex: 1; padding: 12px 14px; font: inherit; color: var(--texte); outline: none;
+input, #saisie { flex: 1; padding: 12px 14px; font: inherit; color: var(--texte); outline: none;
         background: rgba(0, 10, 16, 0.8); border: 1px solid var(--cyan-doux); }
-input:focus { border-color: var(--cyan); box-shadow: 0 0 12px var(--cyan-doux); }
-input::placeholder { color: rgba(201, 246, 255, 0.4); }
+input:focus, #saisie:focus { border-color: var(--cyan); box-shadow: 0 0 12px var(--cyan-doux); }
+input::placeholder, #saisie::placeholder { color: rgba(201, 246, 255, 0.4); }
 button { padding: 0 18px; font: inherit; font-size: 18px; cursor: pointer; border: none;
          color: var(--fond); background: var(--cyan); box-shadow: 0 0 14px var(--cyan-doux); }
 button:hover { background: var(--or); box-shadow: 0 0 14px var(--or-doux); }
 
 /* La zone d'écriture de la Discussion, plus fine */
 #formulaire { margin-top: 8px; }
-#saisie { padding: 6px 10px; font-size: 14px; }
+#saisie { padding: 6px 10px; font-size: 14px; resize: none; max-height: 40vh; overflow-y: auto; font-family: inherit; line-height: 1.4; }
 #formulaire button { padding: 0 12px; font-size: 15px; }
 
 /* Fenêtre rapetissée : on cache sa zone d'écriture (elle revient quand on agrandit) */
@@ -609,11 +608,6 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .icone-meteo .or { stroke: var(--or); filter: drop-shadow(0 0 3px var(--or)); }
 .icone-meteo .nuage { fill: rgba(1, 4, 9, 0.9); }    /* le nuage cache le soleil qui est derrière */
 .icone-meteo .rayons { transform-origin: 12px 12px; animation: tourne 20s linear infinite; }
-
-/* ---------- Bouton de la carte de la mémoire ---------- */
-#carte-memoire { width: 100%; margin-top: 10px; padding: 6px; font-size: 12px; letter-spacing: 3px;
-                 color: var(--or); background: transparent; border: 1px solid var(--or-doux); box-shadow: none; }
-#carte-memoire:hover { background: rgba(255, 198, 92, 0.1); }
 
 /* ---------- Fenêtre de la carte de la mémoire ---------- */
 #carte { flex: 1; display: block; width: 100%; min-height: 0; position: relative; z-index: 1; }

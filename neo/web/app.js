@@ -227,12 +227,26 @@ async function chargerEtatMicro() {
   afficherMicro(etatMicro.actif);
 }
 
+// --- Zone d'écriture : plusieurs lignes, sans limite de longueur (on peut coller un long texte) ---
+function ajusterSaisie() {            // la zone grandit avec le texte (jusqu'à 40 % de l'écran, puis elle défile)
+  saisie.style.height = "auto";
+  saisie.style.height = saisie.scrollHeight + 2 + "px";
+}
+saisie.addEventListener("input", ajusterSaisie);
+saisie.addEventListener("keydown", (e) => {   // Entrée = envoyer, Maj+Entrée = nouvelle ligne
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    formulaire.requestSubmit();
+  }
+});
+
 // --- Envoi d'un message ---
 formulaire.addEventListener("submit", async (e) => {
   e.preventDefault();                 // empêche la page de se recharger
   const texte = saisie.value.trim();
   if (!texte) return;
   saisie.value = "";
+  ajusterSaisie();
   const reponse = await fetch("/message", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -401,7 +401,7 @@ majMeteoMobile();
 ecranEtroit.addEventListener("change", majMeteoMobile);
 let premierPlan = 10;
 
-const onglets = document.querySelectorAll(".onglet");
+const onglets = document.querySelectorAll(".onglet[data-fenetre]");   // « Système neuronal » ouvre sa propre fenêtre
 
 // Le petit bouton ◐ dans le titre d'une fenêtre : règle l'opacité de cette fenêtre seulement (retenue).
 // Double-clic sur ◐ : la fenêtre reprend le réglage général (bouton ◐ de l'en-tête).
@@ -668,6 +668,7 @@ document.getElementById("plein-ecran").addEventListener("click", () => {
 
 // --- 9. Carte de la mémoire (nouvelle fenêtre) ---
 function ouvrirCarte() {
+  document.body.classList.remove("menu-ouvert");   // téléphone : le menu se referme
   window.open("/memoire.html", "carte-memoire-neo", "width=1100,height=750");
 }
 document.getElementById("carte-memoire").addEventListener("click", ouvrirCarte);

@@ -20,7 +20,6 @@ from neo.mode_vocal import PAUSE, QUITTER, extraire_demande
 HOTE, PORT = "127.0.0.1", 5000          # 127.0.0.1 = ton PC uniquement
 ADRESSE = f"http://{HOTE}:{PORT}"
 DOSSIER_WEB = Path(__file__).parent / "web"
-TAILLE_MAX = 4000                        # longueur maximale d'un message
 TAILLE_NOTE = 2000                       # longueur maximale d'une note
 
 app = Flask(__name__, static_folder=None)
@@ -563,8 +562,8 @@ def flux():
 @app.post("/message")
 def message():
     texte = (request.get_json(silent=True) or {}).get("texte")
-    if not isinstance(texte, str) or not texte.strip() or len(texte) > TAILLE_MAX:
-        return jsonify(erreur="Message vide ou trop long."), 400
+    if not isinstance(texte, str) or not texte.strip():
+        return jsonify(erreur="Message vide."), 400
     if not _occupe.acquire(blocking=False):
         return jsonify(erreur="Néo réfléchit déjà, patiente un instant."), 409
     threading.Thread(target=_traiter, args=(texte.strip(),), daemon=True).start()

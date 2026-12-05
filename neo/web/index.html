@@ -167,7 +167,7 @@
 
     <!-- Les onglets : juste des noms en colonne. Un clic ouvre la fenêtre au milieu -->
     <nav id="menu">
-      <button class="onglet" type="button" data-fenetre="p-memoire">Mémoire</button>
+      <button class="onglet" type="button" id="carte-memoire" title="Ouvrir le système neuronal">Système neuronal</button>
       <button class="onglet" type="button" data-fenetre="p-agenda">Agenda</button>
       <button class="onglet" type="button" data-fenetre="p-notes">Notes</button>
       <button class="onglet seulement-mobile" type="button" data-fenetre="p-meteo">Météo</button>
@@ -213,10 +213,6 @@
     </nav>
 
     <!-- Les fenêtres des onglets : cachées tant qu'on ne les ouvre pas -->
-    <section class="panneau fenetre tiroir" id="p-memoire">
-      <h2>◈ Mémoire</h2>
-      <button id="carte-memoire" type="button">⤢ SYSTÈME NEURONAL</button>
-    </section>
     <section class="panneau fenetre tiroir" id="p-recherches">
       <h2>◈ Recherches web</h2>
       <ul id="recherches"></ul>
@@ -278,7 +274,7 @@
       </form>
       <div id="conversation"></div>
       <form id="formulaire">
-        <input id="saisie" autocomplete="off" maxlength="4000" placeholder="Parle à Néo...">
+        <textarea id="saisie" rows="1" autocomplete="off" placeholder="Parle à Néo... (Maj+Entrée : nouvelle ligne)"></textarea>
         <button type="submit">⏎</button>
       </form>
     </section>
