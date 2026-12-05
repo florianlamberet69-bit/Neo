@@ -20,7 +20,6 @@ from neo.mode_vocal import PAUSE, QUITTER, extraire_demande
 HOTE, PORT = "127.0.0.1", 5000          # 127.0.0.1 = ton PC uniquement
 ADRESSE = f"http://{HOTE}:{PORT}"
 DOSSIER_WEB = Path(__file__).parent / "web"
-TAILLE_NOTE = 2000                       # longueur maximale d'une note
 
 app = Flask(__name__, static_folder=None)
 app.json.sort_keys = False               # garde l'ordre des sous-onglets et des totaux
@@ -85,10 +84,10 @@ def souvenirs():
 
 
 def _donnees_souvenir():
-    """Le texte et la rubrique envoyés par la page (texte None s'il est vide ou trop long)."""
+    """Le texte et la rubrique envoyés par la page (texte None s'il est vide)."""
     donnees = request.get_json(silent=True) or {}
     texte = donnees.get("texte")
-    texte = texte.strip() if isinstance(texte, str) and texte.strip() and len(texte) <= TAILLE_NOTE else None
+    texte = texte.strip() if isinstance(texte, str) and texte.strip() else None
     rubrique = donnees.get("rubrique")
     return donnees, texte, rubrique if isinstance(rubrique, str) else None
 
@@ -97,7 +96,7 @@ def _donnees_souvenir():
 def ajouter_souvenir():
     _, texte, rubrique = _donnees_souvenir()
     if texte is None:
-        return jsonify(erreur="Souvenir vide ou trop long."), 400
+        return jsonify(erreur="Souvenir vide."), 400
     nouveau = memoire.ajouter_souvenir(texte, "florian", rubrique)
     evenements.emettre("souvenir_ajoute", fait=texte, origine="florian")
     return jsonify(nouveau)
@@ -107,7 +106,7 @@ def ajouter_souvenir():
 def modifier_souvenir(identifiant):
     donnees, texte, rubrique = _donnees_souvenir()
     if "texte" in donnees and texte is None:
-        return jsonify(erreur="Souvenir vide ou trop long."), 400
+        return jsonify(erreur="Souvenir vide."), 400
     important = donnees.get("important")
     s = memoire.modifier_souvenir(identifiant, texte, rubrique,
                                   important if isinstance(important, bool) else None)
@@ -148,9 +147,9 @@ def lire_souvenir(identifiant):
 # --- Le bloc-notes ---
 
 def _texte_note():
-    """Récupère le texte envoyé par la page (ou None s'il est vide ou trop long)."""
+    """Récupère le texte envoyé par la page (ou None s'il est vide)."""
     texte = (request.get_json(silent=True) or {}).get("texte")
-    if not isinstance(texte, str) or not texte.strip() or len(texte) > TAILLE_NOTE:
+    if not isinstance(texte, str) or not texte.strip():
         return None
     return texte.strip()
 
@@ -164,7 +163,7 @@ def notes():
 def ajouter_note():
     texte = _texte_note()
     if texte is None:
-        return jsonify(erreur="Note vide ou trop longue."), 400
+        return jsonify(erreur="Note vide."), 400
     memoire.ajouter_note(texte, "florian")
     evenements.emettre("notes_modifiees")
     return jsonify(ok=True)
@@ -174,7 +173,7 @@ def ajouter_note():
 def modifier_note(identifiant):
     texte = _texte_note()
     if texte is None:
-        return jsonify(erreur="Note vide ou trop longue."), 400
+        return jsonify(erreur="Note vide."), 400
     if not memoire.modifier_note(identifiant, texte):
         return jsonify(erreur="Note introuvable."), 404
     evenements.emettre("notes_modifiees")

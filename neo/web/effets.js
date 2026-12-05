@@ -672,3 +672,41 @@ function ouvrirCarte() {
   window.open("/memoire.html", "carte-memoire-neo", "width=1100,height=750");
 }
 document.getElementById("carte-memoire").addEventListener("click", ouvrirCarte);
+
+// --- 10. Liseuse : lire un long texte en grand, au milieu de l'écran ---
+// Double-clic sur un message (Discussion) ou bouton ⤢ d'une note. Échap, ✕ ou clic à côté pour fermer.
+const liseuse = document.createElement("div");
+liseuse.id = "liseuse";
+liseuse.hidden = true;
+liseuse.innerHTML = '<div class="liseuse-cadre"><div class="liseuse-barre"><span class="liseuse-titre"></span>'
+  + '<button type="button" class="liseuse-copier" title="Copier tout le texte">Copier</button>'
+  + '<button type="button" class="liseuse-fermer" title="Fermer (Échap)">✕</button></div>'
+  + '<div class="liseuse-texte"></div></div>';
+document.body.append(liseuse);
+const liseuseTexte = liseuse.querySelector(".liseuse-texte");
+
+function ouvrirLiseuse(titre, texte) {
+  liseuse.querySelector(".liseuse-titre").textContent = titre;
+  liseuseTexte.textContent = texte;
+  liseuse.hidden = false;
+  liseuseTexte.scrollTop = 0;
+}
+const fermerLiseuse = () => { liseuse.hidden = true; };
+
+liseuse.addEventListener("click", (e) => { if (e.target === liseuse) fermerLiseuse(); });
+liseuse.querySelector(".liseuse-fermer").addEventListener("click", fermerLiseuse);
+liseuse.querySelector(".liseuse-copier").addEventListener("click", async (e) => {
+  await navigator.clipboard.writeText(liseuseTexte.textContent);
+  e.target.textContent = "Copié ✓";
+  setTimeout(() => { e.target.textContent = "Copier"; }, 1500);
+});
+addEventListener("keydown", (e) => {          // Échap ferme d'abord la liseuse (avant les fenêtres)
+  if (e.key === "Escape" && !liseuse.hidden) { e.stopImmediatePropagation(); fermerLiseuse(); }
+}, true);
+document.addEventListener("dblclick", (e) => {
+  const bulle = e.target.closest(".bulle");
+  if (!bulle) return;
+  window.getSelection()?.removeAllRanges();   // le double-clic ne laisse pas un mot sélectionné
+  const titre = bulle.classList.contains("toi") ? "Toi" : bulle.classList.contains("neo") ? "Néo" : "Message";
+  ouvrirLiseuse(titre, bulle.textContent);
+});

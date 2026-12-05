@@ -37,9 +37,19 @@ function afficherNote(n) {
   supprimer.addEventListener("click", () => {
     if (confirm("Supprimer cette note ?")) envoyerNote(`/notes/${n.id}/supprimer`);
   });
-  bloc.append(supprimer, texte,
+  const lire = creerElement("button", "note-lire", "⤢");      // lire la note en grand (liseuse, effets.js)
+  lire.type = "button";
+  lire.title = "Lire en grand";
+  lire.addEventListener("click", () => ouvrirLiseuse("Note · " + dateCourte(n.date), n.texte));
+  bloc.append(supprimer, lire, texte,
               creerElement("div", "note-infos", `${n.auteur === "neo" ? "NÉO" : "TOI"} · ${dateCourte(n.date)}`));
   return bloc;
+}
+
+// Une zone d'écriture grandit avec son texte (la limite de hauteur est dans style.css, ensuite elle défile)
+function agrandirZone(z) {
+  z.style.height = "auto";
+  z.style.height = z.scrollHeight + 2 + "px";
 }
 
 // Modifier une note : son texte devient une zone d'écriture
@@ -47,8 +57,9 @@ function modifierNote(n, zone) {
   const editeur = document.createElement("textarea");
   editeur.className = "note-editeur";
   editeur.value = n.texte;
-  editeur.maxLength = 2000;
   zone.replaceWith(editeur);
+  agrandirZone(editeur);
+  editeur.addEventListener("input", () => agrandirZone(editeur));
   editeur.focus();
   let fini = false;
   const terminer = (garder) => {
@@ -70,7 +81,15 @@ document.getElementById("notes-ajout").addEventListener("submit", (e) => {
   const texte = champNote.value.trim();
   if (!texte) return;
   champNote.value = "";
+  agrandirZone(champNote);
   envoyerNote("/notes", { texte });
+});
+champNote.addEventListener("input", () => agrandirZone(champNote));
+champNote.addEventListener("keydown", (e) => {   // Entrée = ajouter, Maj+Entrée = nouvelle ligne
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    document.getElementById("notes-ajout").requestSubmit();
+  }
 });
 
 chargerNotes();
