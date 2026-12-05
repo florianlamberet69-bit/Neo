@@ -116,6 +116,13 @@ async function chargerMeteo(lat, lon, nom) {
         : fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=fr`)
             .then((r) => r.json()).catch(() => ({})),   // le nom de la ville est un bonus
   ]);
+  if (!nom) {   // ta vraie position : on la prête à Néo (gardée en mémoire seulement, jamais sur le disque)
+    fetch("/position", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lat: Number(lat), lon: Number(lon), ville: lieu.city || lieu.locality || "" }),
+    }).catch(() => {});
+  }
   afficherMeteo(m, lieu.city || lieu.locality || "Ta position");
 }
 

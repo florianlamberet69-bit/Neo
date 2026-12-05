@@ -21,6 +21,8 @@ def afficher(nom, d):
         print(f"\n   (📅 agenda, {action} : {d['texte']})")
     elif nom == "rappel":
         print(f"\n   (⏰ RAPPEL : {d['texte']})")
+    elif nom == "meteo_consultee":
+        print(f"\n   (🌦️ météo consultée : {d['lieu']})")
     elif nom == "fin_reponse":
         print()
     elif nom == "sources":

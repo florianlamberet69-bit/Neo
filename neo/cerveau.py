@@ -3,7 +3,7 @@ from datetime import datetime
 
 import anthropic
 
-from neo import agenda, config, evenements, memoire, personnalite
+from neo import agenda, config, evenements, memoire, meteo, personnalite
 
 # La fiche "rubrique", commune aux outils memoriser et classer
 _RUBRIQUE = {
@@ -138,6 +138,24 @@ OUTILS = [
         "eager_input_streaming": True,
         "input_schema": {"type": "object", "properties": {"id": _ID_RDV}, "required": ["id"]},
     },
+    {
+        "name": "meteo",
+        "description": (
+            "Donne la météo précise (Météo-France quand c'est possible) : maintenant, les 8 prochains jours, "
+            "ou un jour heure par heure avec gel, rosée, pluie en mm, vent, direction et rafales. "
+            "Utilise-le pour toute question de météo, plutôt que la recherche web. "
+            "Sans lieu, c'est la position actuelle de Florian."
+        ),
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "lieu": {"type": "string", "description": "Une ville, ex. « Lyon ». Vide = position actuelle de Florian."},
+                "date": {"type": "string", "description": "Un jour AAAA-MM-JJ pour le détail heure par heure. "
+                                                          "Vide = résumé des 8 prochains jours."},
+            },
+        },
+    },
 ]
 
 # Outil "serveur" : la recherche web est faite directement chez Anthropic
@@ -183,6 +201,32 @@ def _outil_agenda(bloc, resultat):
     action = {"ajouter_evenement": "ajoute", "modifier_evenement": "modifie", "supprimer_evenement": "supprime"}
     evenements.emettre("agenda_" + action[bloc.name], texte=agenda.decrire(rdv))
     return {**resultat, "content": f"C'est fait : {agenda.decrire(rdv)}"}
+
+
+def _outil_meteo(bloc, resultat):
+    """Exécute l'outil météo."""
+    lieu, jour = _lire_texte(bloc, "lieu"), _lire_texte(bloc, "date")
+    if jour and not agenda.FORMAT_DATE.match(jour):
+        return {**resultat, "is_error": True, "content": "La date doit être au format AAAA-MM-JJ."}
+    try:
+        if lieu:
+            trouve = meteo.trouver_lieu(lieu)
+            if trouve is None:
+                return {**resultat, "is_error": True, "content": f"Je ne trouve pas le lieu « {lieu} »."}
+            lat, lon, nom = trouve
+        elif meteo.position_actuelle:
+            lat, lon, ville = meteo.position_actuelle
+            nom = f"{ville or 'ville inconnue'} (position actuelle de Florian)"
+        else:
+            return {**resultat, "is_error": True,
+                    "content": "La position de Florian est inconnue (fenêtre Météo fermée) : demande-lui sa ville."}
+        texte = meteo.resume(lat, lon, nom, jour)
+    except (OSError, ValueError, KeyError) as erreur:      # pas d'internet, réponse inattendue...
+        return {**resultat, "is_error": True, "content": f"Météo indisponible : {erreur}"}
+    if texte is None:
+        return {**resultat, "is_error": True, "content": "Pas de prévision pour cette date (8 jours maximum)."}
+    evenements.emettre("meteo_consultee", lieu=nom)
+    return {**resultat, "content": texte}
 
 
 def _executer_outil(bloc):
@@ -245,6 +289,9 @@ def _executer_outil(bloc):
 
     if bloc.name in ("ajouter_evenement", "modifier_evenement", "supprimer_evenement"):
         return _outil_agenda(bloc, resultat)
+
+    if bloc.name == "meteo":
+        return _outil_meteo(bloc, resultat)
 
     return {**resultat, "is_error": True, "content": f"Outil inconnu : {bloc.name}"}
 

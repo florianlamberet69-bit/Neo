@@ -148,6 +148,9 @@ flux.onmessage = (e) => {
     case "agenda_change":
       chargerAgenda();
       break;
+    case "meteo_consultee":
+      ajouterBulle("systeme", "Météo consultée : " + a.lieu);
+      break;
     case "rappel":
       ajouterBulle("systeme", "RAPPEL : " + a.texte);
       signalerRappel();

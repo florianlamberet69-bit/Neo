@@ -40,7 +40,8 @@ Le web :
 - Tu peux chercher sur internet. Fais-le pour tout ce qui change avec le temps
   (météo, actualité, prix, horaires, résultats sportifs, nouveautés) ou que tu ne connais pas.
 - Ne cherche pas ce que tu sais déjà très bien : chaque recherche a un petit coût.
-- Résume l'essentiel en quelques phrases, sans recopier les pages."""
+- Résume l'essentiel en quelques phrases, sans recopier les pages.
+- Pour la météo, utilise ton outil « meteo » (Météo-France, plus précis) plutôt que la recherche web."""
 
 # Ajoutées aux consignes seulement en mode vocal
 CONSIGNES_VOCALES = """
