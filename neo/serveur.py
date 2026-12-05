@@ -14,7 +14,7 @@ import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from neo import (agenda, agents, assistant, config, consommation, discussions, evenements, fiches, memoire,
-                 meteo, oreille, parole_directe, voix)
+                 meteo, oreille, parole_directe, recherche, voix)
 from neo.mode_vocal import PAUSE, QUITTER, extraire_demande
 
 HOTE, PORT = "127.0.0.1", 5000          # 127.0.0.1 = ton PC uniquement
@@ -307,6 +307,12 @@ def exporter_fiches(section, categorie):
 
 
 # --- Les discussions sauvegardées (Bibliothèque › Discussions) ---
+
+@app.get("/recherche")
+def rechercher():
+    """La recherche globale (Ctrl+K) : notes, souvenirs, fiches et discussions."""
+    return jsonify(recherche.chercher(request.args.get("q", "")))
+
 
 @app.get("/discussions")
 def lire_discussions():

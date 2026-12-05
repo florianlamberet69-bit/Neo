@@ -43,6 +43,7 @@ function afficherNote(n) {
   lire.addEventListener("click", () => ouvrirLiseuse("Note · " + dateCourte(n.date), n.texte, {
     // dans la liseuse, le cadre d'écriture modifie la note
     cibles: [{
+      cle: "note-" + n.id,              // le même brouillon que depuis la recherche
       libelle: "la note",
       valeur: n.texte,
       enregistrer: async (nouveau, poster) => (nouveau && await poster(`/notes/${n.id}`, { texte: nouveau }) ? nouveau : null),

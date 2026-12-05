@@ -760,7 +760,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .liseuse-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .liseuse-actions button { padding: 6px 14px; font-size: 12px; letter-spacing: 2px; }
 .liseuse-actions button[hidden] { display: none; }
-.liseuse-note, .liseuse-neo { color: var(--cyan); background: transparent; border: 1px solid var(--cyan-doux); box-shadow: none; }
+.liseuse-note, .liseuse-neo, .liseuse-annuler { color: var(--cyan); background: transparent; border: 1px solid var(--cyan-doux); box-shadow: none; }
 @media (max-width: 900px) {          /* petit écran : le cadre d'écriture passe sous le texte */
   .liseuse-corps { flex-direction: column; }
   .liseuse-ecriture { border-left: none; border-top: 1px solid var(--cyan-doux); }
@@ -771,3 +771,61 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
                   color: var(--texte); background: transparent; box-shadow: none; }
 .bouton-liseuse.seul { right: 4px; }
 .bouton-liseuse:hover { opacity: 1; color: var(--accent, var(--cyan)); background: transparent; box-shadow: none; }
+
+/* ---------- Textes mis en forme (réponses de Néo : titres, listes, code, tableaux…) ---------- */
+.bulle { position: relative; }
+.bulle-copier { position: absolute; top: 4px; right: 4px; padding: 1px 6px; font-size: 13px; line-height: 1.3;
+                color: var(--texte); background: rgba(0, 10, 16, 0.6); border: 1px solid var(--cyan-doux); box-shadow: none;
+                opacity: 0; transition: opacity 0.15s; }
+.bulle:hover .bulle-copier, .bulle-copier:focus { opacity: 0.8; }
+.bulle-copier:hover { opacity: 1; color: var(--fond); background: var(--cyan); }
+.neo .bulle-contenu, .liseuse-texte.mis-en-forme { white-space: normal; }
+:is(.neo .bulle-contenu, .mis-en-forme) > :first-child { margin-top: 0; }
+:is(.neo .bulle-contenu, .mis-en-forme) > :last-child { margin-bottom: 0; }
+:is(.neo .bulle-contenu, .mis-en-forme) p { margin: 0 0 0.6em; }
+:is(.neo .bulle-contenu, .mis-en-forme) :is(h3, h4, h5, h6) { margin: 0.9em 0 0.4em; color: var(--cyan); font-weight: 600; letter-spacing: 0.5px; }
+:is(.neo .bulle-contenu, .mis-en-forme) h3 { font-size: 1.2em; }
+:is(.neo .bulle-contenu, .mis-en-forme) h4 { font-size: 1.08em; }
+:is(.neo .bulle-contenu, .mis-en-forme) :is(h5, h6) { font-size: 1em; }
+:is(.neo .bulle-contenu, .mis-en-forme) :is(ul, ol) { margin: 0.3em 0 0.7em; padding-left: 1.4em; }
+:is(.neo .bulle-contenu, .mis-en-forme) li { margin: 0.2em 0; }
+:is(.neo .bulle-contenu, .mis-en-forme) strong { color: #ffffff; font-weight: 600; }
+:is(.neo .bulle-contenu, .mis-en-forme) a { color: var(--cyan); }
+:is(.neo .bulle-contenu, .mis-en-forme) code { padding: 1px 5px; font-family: Consolas, monospace; font-size: 0.9em;
+                                                background: rgba(0, 229, 255, 0.1); border-radius: 3px; }
+:is(.neo .bulle-contenu, .mis-en-forme) pre { margin: 0.5em 0 0.8em; padding: 10px 12px; overflow-x: auto; white-space: pre;
+                                               background: rgba(0, 0, 0, 0.45); border: 1px solid var(--cyan-doux); }
+:is(.neo .bulle-contenu, .mis-en-forme) pre code { padding: 0; background: none; }
+:is(.neo .bulle-contenu, .mis-en-forme) blockquote { margin: 0.5em 0; padding: 4px 12px; border-left: 3px solid var(--or); opacity: 0.9; }
+:is(.neo .bulle-contenu, .mis-en-forme) hr { margin: 0.9em 0; border: none; border-top: 1px solid var(--cyan-doux); }
+:is(.neo .bulle-contenu, .mis-en-forme) table { margin: 0.5em 0 0.8em; border-collapse: collapse; font-size: 0.92em; display: block; overflow-x: auto; }
+:is(.neo .bulle-contenu, .mis-en-forme) :is(th, td) { padding: 4px 10px; border: 1px solid var(--cyan-doux); text-align: left; vertical-align: top; }
+:is(.neo .bulle-contenu, .mis-en-forme) th { color: var(--cyan); background: rgba(0, 229, 255, 0.08); }
+.liseuse-message { margin: 0 0 22px; padding: 4px 0 4px 14px; border-left: 2px solid var(--cyan); }
+.liseuse-message.toi { border-color: var(--or); }
+.liseuse-message.systeme { border-color: var(--violet); opacity: 0.8; font-size: 0.9em; }
+.liseuse-qui { margin-bottom: 6px; font-family: "Bahnschrift", sans-serif; font-size: 12px; letter-spacing: 3px; color: var(--cyan); }
+.liseuse-message.toi .liseuse-qui { color: var(--or); }
+
+/* ---------- Recherche globale (Ctrl+K) ---------- */
+#recherche-globale { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: center; align-items: flex-start;
+                     padding-top: 10vh; background: rgba(0, 4, 8, 0.65); backdrop-filter: blur(3px); }
+#recherche-globale[hidden] { display: none; }
+.recherche-cadre { display: flex; flex-direction: column; width: min(760px, 94vw); max-height: 78vh;
+                   background: rgba(2, 14, 22, 0.97); border: 1px solid var(--cyan-doux); box-shadow: 0 0 30px var(--cyan-doux);
+                   animation: ouverture 0.15s ease-out; }
+.recherche-champ { flex: none; margin: 14px 14px 6px; padding: 12px 14px; font-size: 17px; font-family: "Segoe UI", sans-serif; }
+.recherche-info { padding: 0 16px 8px; font-size: 11px; letter-spacing: 1px; opacity: 0.6; }
+.recherche-resultats { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 10px; }
+.recherche-resultat { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; width: 100%; margin: 2px 0; padding: 8px 10px;
+                      text-align: left; font-size: 14px; color: var(--texte); background: transparent; box-shadow: none;
+                      border-left: 2px solid transparent; }
+.recherche-resultat:hover, .recherche-resultat.choisi { color: var(--texte); background: rgba(0, 229, 255, 0.08); box-shadow: none;
+                                                         border-left-color: var(--cyan); }
+.recherche-type { grid-row: span 2; align-self: start; padding: 2px 6px; font-size: 10px; letter-spacing: 2px; border: 1px solid; }
+.recherche-type.note { color: var(--magenta, var(--or)); }
+.recherche-type.souvenir { color: var(--violet); }
+.recherche-type.fiche { color: var(--or); }
+.recherche-type.discussion { color: var(--cyan); }
+.recherche-titre { font-family: "Segoe UI", sans-serif; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recherche-extrait { font-family: "Segoe UI", sans-serif; font-size: 12px; opacity: 0.7; overflow-wrap: anywhere; }

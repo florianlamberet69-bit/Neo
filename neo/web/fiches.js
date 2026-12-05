@@ -261,6 +261,7 @@
     element.append(boutonLiseuse(titre, () => texteComplet(cat, f, titre), "", () => ({
       cibles: cat.champs.filter((champ) => champ.type === "long").map((champ) => ({
         libelle: champ.libelle,
+        cle: `fiche-${f.id}-${champ.cle}`,   // le même brouillon que depuis la recherche
         valeur: f[champ.cle] || "",
         enregistrer: async (nouveau, poster) => {
           if (!await poster(`/fiches/${section}/${categorie}/${f.id}`, { [champ.cle]: nouveau })) return null;

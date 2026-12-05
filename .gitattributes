@@ -1,0 +1,12 @@
+# Fins de ligne : toujours LF (dans le dépôt et sur le PC), pour éviter les avertissements CRLF/LF
+* text=auto eol=lf
+
+# Fichiers binaires : jamais modifiés
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.wav binary
+*.mp3 binary

@@ -126,8 +126,7 @@
       bouton("", "REPRENDRE", async () => {
         if (await envoyer(`/discussions/${d.id}/reprendre`)) ajouterBulle("systeme", `Discussion reprise : « ${d.titre} »`);
       }, "La remettre dans la fenêtre Communication pour continuer"),
-      bouton("", "⤢ LIRE EN GRAND", () => ouvrirLiseuse(d.titre, d.messages.map((m) =>
-        (m.role === "user" ? "TOI" : "NÉO") + " ›\n" + m.content).join("\n\n────────\n\n")), "Toute la discussion dans la liseuse"),
+      bouton("", "⤢ LIRE EN GRAND", () => ouvrirDiscussionLiseuse(d), "Toute la discussion dans la liseuse"),
       bouton("", "RENOMMER / CLASSER", () => { edition = !edition; afficher(); }),
       bouton("disc-supprimer", "SUPPRIMER", async () => {
         if (confirm(`Supprimer définitivement « ${d.titre} » ?`) && await envoyer(`/discussions/${d.id}/supprimer`)) {
@@ -152,7 +151,8 @@
     const messages = creerElement("div", "fiches-liste disc-messages");
     for (const m of d.messages) {
       const auto = m.role === "user" && m.content.startsWith("[Tâche automatique");
-      const b = creerElement("div", "bulle " + (auto ? "systeme" : m.role === "user" ? "toi" : "neo"), m.content);
+      const b = creerElement("div", "bulle " + (auto ? "systeme" : m.role === "user" ? "toi" : "neo"));
+      remplirBulle(b, m.content);
       messages.append(b);
     }
     morceaux.push(messages);

@@ -121,6 +121,20 @@ OUTILS = [
         },
     },
     {
+        "name": "lire_note",
+        "description": ("Lit une note du bloc-notes en entier. Les notes longues ne sont montrées qu'en extrait "
+                        "dans le bloc-notes : utilise cet outil quand tu as besoin de tout leur contenu."),
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string",
+                       "description": "L'identifiant de la note, entre crochets dans le bloc-notes (ex. a1b2c3d4)."},
+            },
+            "required": ["id"],
+        },
+    },
+    {
         "name": "ajouter_evenement",
         "description": "Ajoute un rendez-vous ou un événement dans l'agenda de Florian.",
         "eager_input_streaming": True,
@@ -488,6 +502,14 @@ def _executer_outil(bloc, automatique=False):
         evenements.emettre("note_supprimee", texte=note["texte"])
         return {**resultat, "content": "Note supprimée."}
 
+    if bloc.name == "lire_note":
+        identifiant = (_lire_texte(bloc, "id") or "").strip("[] ")
+        note = next((n for n in memoire.charger_notes() if n.get("id") == identifiant), None)
+        if note is None:
+            return {**resultat, "is_error": True,
+                    "content": "Note introuvable : vérifie l'identifiant entre crochets dans le bloc-notes."}
+        return {**resultat, "content": note["texte"]}
+
     if bloc.name in ("ajouter_evenement", "modifier_evenement", "supprimer_evenement"):
         return _outil_agenda(bloc, resultat)
 
@@ -513,6 +535,17 @@ def _executer_outil(bloc, automatique=False):
         return {**resultat, "content": texte}
 
     return {**resultat, "is_error": True, "content": f"Outil inconnu : {bloc.name}"}
+
+
+EXTRAIT_NOTE = 600   # au-delà, une note n'est montrée qu'en extrait (Néo la lit en entier avec « lire_note »)
+
+
+def _extrait_note(texte):
+    """Une note courte telle quelle ; une note longue coupée, pour ne pas alourdir chaque message."""
+    if len(texte) <= EXTRAIT_NOTE:
+        return texte
+    return (texte[:EXTRAIT_NOTE].rstrip() + f"… [note longue de {len(texte)} caractères, "
+            "outil « lire_note » pour la lire en entier]")
 
 
 def repondre(conversation, souvenirs, vocal=False, automatique=None):
@@ -542,7 +575,7 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
     notes = memoire.charger_notes()[-50:]   # les 50 notes les plus récentes
     if notes:
         systeme += "\n\nLe bloc-notes partagé avec Florian :\n" + "\n".join(
-            f"- [{n['id']}] {n['texte']}" for n in notes)
+            f"- [{n['id']}] {_extrait_note(n['texte'])}" for n in notes)
     rdv = agenda.a_venir(60)
     if rdv:
         systeme += "\n\nL'agenda de Florian (60 prochains jours) :\n" + "\n".join(

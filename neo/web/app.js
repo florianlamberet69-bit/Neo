@@ -25,11 +25,11 @@ const ETATS = {
 };
 
 // Ajoute une bulle dans la conversation.
-// textContent = affiché comme du TEXTE, jamais exécuté comme du code (sécurité)
+// Le texte est toujours échappé : jamais exécuté comme du code (sécurité). Néo est mis en forme (texte.js).
 function ajouterBulle(auteur, texte) {
   const bulle = document.createElement("div");
   bulle.className = "bulle " + auteur;
-  bulle.textContent = texte;
+  remplirBulle(bulle, texte);
   conversation.appendChild(bulle);
   conversation.scrollTop = conversation.scrollHeight;
   return bulle;
@@ -87,8 +87,7 @@ flux.onmessage = (e) => {
     case "texte":
       if (sousTitres) break;      // en vocal, le texte arrivera avec la voix
       if (!bulleNeo) bulleNeo = ajouterBulle("neo", "");
-      bulleNeo.textContent += a.morceau;
-      conversation.scrollTop = conversation.scrollHeight;
+      completerBulle(bulleNeo, a.morceau);
       break;
     case "etat":
       changerEtat(a.etat);
@@ -96,8 +95,7 @@ flux.onmessage = (e) => {
       break;
     case "parole_phrase":         // Néo commence à dire une phrase → on l'affiche
       if (!bulleNeo) bulleNeo = ajouterBulle("neo", "");
-      bulleNeo.textContent += (bulleNeo.textContent ? " " : "") + a.texte;
-      conversation.scrollTop = conversation.scrollHeight;
+      completerBulle(bulleNeo, (bulleNeo.brut ? " " : "") + a.texte);
       break;
     case "recherche_debut":
       ajouterBulle("systeme", "🔎 Recherche sur le web...");
@@ -244,7 +242,7 @@ saisie.addEventListener("keydown", (e) => {   // Entrée = envoyer, Maj+Entrée 
 formulaire.addEventListener("submit", async (e) => {
   e.preventDefault();                 // empêche la page de se recharger
   const texte = saisie.value.trim();
-  if (!texte) return;
+  if (!texte || !confirmerLongTexte(texte)) return;
   saisie.value = "";
   ajusterSaisie();
   const reponse = await fetch("/message", {

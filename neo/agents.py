@@ -98,7 +98,7 @@ def charger():
 
 # --- Les assistants ---
 
-def _texte(valeur, taille):
+def _texte(valeur, taille):   # taille None = pas de limite
     return valeur.strip()[:taille] if isinstance(valeur, str) and valeur.strip() else None
 
 
@@ -137,7 +137,7 @@ def _verifier_assistant(champs, complet):
     if not isinstance(champs, dict):
         return None, "Données invalides."
     propres = {}
-    for cle, taille, obligatoire in (("nom", 40, True), ("description", 120, False), ("consignes", 4000, True)):
+    for cle, taille, obligatoire in (("nom", 40, True), ("description", 120, False), ("consignes", None, True)):
         if cle in champs or complet:
             v = _texte(champs.get(cle), taille)
             if v is None and obligatoire:
@@ -244,7 +244,7 @@ def _verifier_tache(champs, complet):
         return None, "Données invalides."
     donnees = _tout()
     propres = {}
-    for cle, taille in (("nom", 60), ("consigne", 4000)):
+    for cle, taille in (("nom", 60), ("consigne", None)):
         if cle in champs or complet:
             v = _texte(champs.get(cle), taille)
             if v is None:

@@ -113,7 +113,7 @@
     const nom = creerElement("input"); nom.maxLength = 40; nom.value = a?.nom || "";
     const description = creerElement("input"); description.maxLength = 120; description.value = a?.description || "";
     const teinte = liste(donnees.couleurs.map((c) => [c, c]), a?.couleur || "violet");
-    const consignes = creerElement("textarea"); consignes.maxLength = 4000; consignes.value = a?.consignes || "";
+    const consignes = creerElement("textarea"); consignes.value = a?.consignes || "";
     consignes.placeholder = "Ex. : Tu es mon coach sportif. Tu me proposes des séances adaptées...";
     consignes.style.minHeight = "140px";
     const grille = creerElement("div", "fiches-grille");
@@ -179,7 +179,7 @@
     const t = editionTache === "nouveau" ? null : editionTache;
     const form = creerElement("form", "fiches-form");
     const nom = creerElement("input"); nom.maxLength = 60; nom.value = t?.nom || "";
-    const consigne = creerElement("textarea"); consigne.maxLength = 4000; consigne.value = t?.consigne || "";
+    const consigne = creerElement("textarea"); consigne.value = t?.consigne || "";
     consigne.placeholder = "Ex. : Fais-moi la liste des tâches en retard et propose un ordre pour les rattraper.";
     const frequence = liste([["quotidien", "Chaque jour"], ["hebdomadaire", "Chaque semaine"], ["mensuel", "Chaque mois"]], t?.frequence);
     const jour = creerElement("select");

@@ -675,11 +675,13 @@ document.getElementById("carte-memoire").addEventListener("click", ouvrirCarte);
 
 // --- 10. Liseuse : lire un long texte en grand, au milieu de l'écran, et écrire à côté ---
 // ouvrirLiseuse(titre, texte, options)
-//   options.cibles : ce qu'on peut modifier depuis la liseuse (une note, un champ d'une fiche…)
-//                    [{ libelle, valeur, enregistrer: async (texte, poster) => nouveau texte à afficher, ou null }]
-//   options.suivre : fonction qui redonne le texte à jour (la Discussion en direct)
-// Sans cible, le cadre d'écriture est un brouillon : on peut l'envoyer à Néo ou en faire une note.
-// Ouverture : double-clic sur un message, boutons ⤢, bouton LISEUSE de la Discussion. Échap, ✕ ou clic à côté pour fermer.
+//   options.markdown : le texte est mis en forme (titres, listes, gras… : les réponses de Néo)
+//   options.cibles   : ce qu'on peut modifier depuis la liseuse (une note, un champ d'une fiche…)
+//                      [{ libelle, valeur, cle, enregistrer: async (texte, poster) => nouveau texte à afficher, ou null }]
+//   options.suivre   : fonction qui redonne { texte, html } à jour (la Discussion en direct)
+//   options.cle      : nom du brouillon (sans cible) ; par défaut, un brouillon commun à toutes les liseuses
+// Ce que tu écris est gardé tout seul (brouillon) : tu le retrouves en rouvrant, même après un redémarrage.
+// Ouverture : double-clic sur un message, boutons ⤢, bouton LISEUSE de la Discussion, recherche (Ctrl+K).
 const liseuse = document.createElement("div");
 liseuse.id = "liseuse";
 liseuse.hidden = true;
@@ -700,6 +702,7 @@ liseuse.innerHTML = `
         </div>
         <textarea class="liseuse-zone" spellcheck="true"></textarea>
         <div class="liseuse-actions">
+          <button type="button" class="liseuse-annuler" title="Revenir au texte enregistré">ANNULER</button>
           <button type="button" class="liseuse-enregistrer" title="Enregistrer la modification (Ctrl+Entrée)">ENREGISTRER</button>
           <button type="button" class="liseuse-neo" title="Envoyer ce texte à Néo">ENVOYER À NÉO</button>
           <button type="button" class="liseuse-note" title="Garder ce texte dans une nouvelle note">EN NOTE</button>
@@ -712,40 +715,64 @@ const partieLiseuse = (classe) => liseuse.querySelector("." + classe);
 const liseuseTexte = partieLiseuse("liseuse-texte"), ecriture = partieLiseuse("liseuse-ecriture");
 const zoneEcriture = partieLiseuse("liseuse-zone"), choixCible = partieLiseuse("liseuse-cible");
 const infoEcriture = partieLiseuse("liseuse-info");
-let lecture = { cibles: [], suivre: null, modifie: false, index: 0 };
+let lecture = { cibles: [], suivre: null, cle: "", index: 0, brut: "" };
 
-// Change le texte lu (en restant en bas si on y était : la Discussion en direct)
-function afficherTexteLiseuse(texte) {
+// --- Les brouillons, gardés dans le navigateur ---
+const cleBrouillon = () => "brouillon:" + (lecture.cibles[lecture.index]?.cle || lecture.cle);
+const lireBrouillon = () => localStorage.getItem(cleBrouillon());
+function garderBrouillon() {
+  const c = lecture.cibles[lecture.index];
+  const texte = zoneEcriture.value;
+  // rien à garder : vide, ou identique au texte enregistré
+  if (!texte.trim() || (c && texte === c.valeur)) localStorage.removeItem(cleBrouillon());
+  else localStorage.setItem(cleBrouillon(), texte);
+}
+const oublierBrouillon = () => localStorage.removeItem(cleBrouillon());
+
+// Le texte lu : mis en forme (html) ou brut, en restant en bas si on y était (Discussion en direct)
+function afficherTexteLiseuse(texte, html) {
   const enBas = liseuseTexte.scrollHeight - liseuseTexte.scrollTop - liseuseTexte.clientHeight < 40;
-  liseuseTexte.textContent = texte;
+  lecture.brut = texte;
+  liseuseTexte.classList.toggle("mis-en-forme", html !== undefined);
+  if (html !== undefined) liseuseTexte.innerHTML = html;
+  else liseuseTexte.textContent = texte;
   if (lecture.suivre && enBas) liseuseTexte.scrollTop = liseuseTexte.scrollHeight;
 }
 
 function ouvrirLiseuse(titre, texte, options = {}) {
-  if (!liseuse.hidden && !fermerLiseuse()) return;      // un brouillon pas enregistré : on demande d'abord
-  lecture = { cibles: options.cibles || [], suivre: options.suivre || null, modifie: false, index: 0 };
+  fermerLiseuse();
+  lecture = {
+    cibles: (options.cibles || []).map((c, i) => ({ cle: `${titre}#${i}`, ...c })),
+    suivre: options.suivre || null,
+    cle: options.cle || (options.suivre ? "discussion" : "commun"),
+    index: 0, brut: "", markdown: Boolean(options.markdown),
+  };
   partieLiseuse("liseuse-titre").textContent = titre;
-  liseuseTexte.textContent = texte;
+  if (lecture.suivre) { const t = lecture.suivre(); afficherTexteLiseuse(t.texte, t.html); }
+  else afficherTexteLiseuse(texte, lecture.markdown ? rendreMarkdown(texte) : undefined);
   choixCible.replaceChildren(...lecture.cibles.map((c, i) => new Option("Modifier : " + c.libelle, i)));
   choixCible.hidden = lecture.cibles.length < 2;
   partieLiseuse("liseuse-enregistrer").hidden = !lecture.cibles.length;
+  partieLiseuse("liseuse-annuler").hidden = !lecture.cibles.length;
   partieLiseuse("liseuse-neo").textContent = lecture.suivre ? "ENVOYER" : "ENVOYER À NÉO";
   zoneEcriture.placeholder = lecture.cibles.length ? ""
     : lecture.suivre ? "Écris à Néo... (Ctrl+Entrée : envoyer)"
-    : "Brouillon : écris ici, puis envoie-le à Néo ou garde-le en note.";
+    : "Brouillon : écris ici (il est gardé tout seul), puis envoie-le à Néo ou garde-le en note.";
   remplirZone();
   liseuse.hidden = false;
   liseuseTexte.scrollTop = lecture.suivre ? liseuseTexte.scrollHeight : 0;
-  // Le cadre d'écriture : toujours ouvert pour la Discussion, sinon comme tu l'as laissé la dernière fois
-  montrerEcriture(Boolean(lecture.suivre || localStorage.getItem("liseuse-ecrire")));
+  // Le cadre d'écriture : ouvert pour la Discussion ou s'il y a un brouillon, sinon comme tu l'as laissé
+  montrerEcriture(Boolean(lecture.suivre || lireBrouillon() || localStorage.getItem("liseuse-ecrire")));
 }
 
-// Le cadre d'écriture reçoit le texte de ce qu'on modifie (ou reste vide pour un brouillon)
+// Le cadre d'écriture reçoit le brouillon s'il y en a un, sinon le texte de ce qu'on modifie
 function remplirZone() {
   const c = lecture.cibles[lecture.index];
-  zoneEcriture.value = c ? c.valeur : "";
-  lecture.modifie = false;
-  infoEcriture.textContent = c && lecture.cibles.length === 1 ? "Modifier : " + c.libelle : "";
+  const brouillon = lireBrouillon();
+  zoneEcriture.value = brouillon ?? (c ? c.valeur : "");
+  if (brouillon !== null && c) infoEcriture.textContent = "Brouillon récupéré : pas encore enregistré";
+  else if (brouillon !== null) infoEcriture.textContent = "Brouillon récupéré";
+  else infoEcriture.textContent = c && lecture.cibles.length === 1 ? "Modifier : " + c.libelle : "";
 }
 
 function montrerEcriture(oui) {
@@ -755,13 +782,12 @@ function montrerEcriture(oui) {
   if (oui) zoneEcriture.focus();
 }
 
-// Fermer : si un texte n'est pas enregistré, on demande avant de le perdre
+// Fermer : ce qui est écrit reste dans le brouillon, rien n'est perdu
 function fermerLiseuse() {
-  if (lecture.modifie && zoneEcriture.value.trim() && !confirm("Fermer sans enregistrer ce que tu as écrit ?")) return false;
+  if (liseuse.hidden) return;
+  garderBrouillon();
   liseuse.hidden = true;
   lecture.suivre = null;
-  lecture.modifie = false;
-  return true;
 }
 
 // Envoie au serveur ; en cas de refus, le message s'affiche au-dessus du cadre d'écriture
@@ -784,20 +810,22 @@ async function enregistrerLiseuse() {
   const nouveau = await c.enregistrer(texte, posterLiseuse);
   if (nouveau === null || nouveau === undefined) return;
   c.valeur = texte;
-  lecture.modifie = false;
-  afficherTexteLiseuse(nouveau);
+  zoneEcriture.value = texte;
+  oublierBrouillon();
+  afficherTexteLiseuse(nouveau, lecture.markdown ? rendreMarkdown(nouveau) : undefined);
   infoEcriture.textContent = "Enregistré ✓";
 }
 
 // Brouillon envoyé (à Néo ou en note) : on vide le cadre, sauf si on modifiait une note ou une fiche
 function brouillonEnvoye(message) {
-  if (!lecture.cibles.length) { zoneEcriture.value = ""; lecture.modifie = false; }
+  if (!lecture.cibles.length) { zoneEcriture.value = ""; oublierBrouillon(); }
   infoEcriture.textContent = message;
   zoneEcriture.focus();
 }
 async function envoyerANeo() {
   const texte = zoneEcriture.value.trim();
-  if (texte && await posterLiseuse("/message", { texte })) brouillonEnvoye("Envoyé à Néo ✓");
+  if (!texte || !confirmerLongTexte(texte)) return;
+  if (await posterLiseuse("/message", { texte })) brouillonEnvoye("Envoyé à Néo ✓");
 }
 async function garderEnNote() {
   const texte = zoneEcriture.value.trim();
@@ -805,6 +833,12 @@ async function garderEnNote() {
 }
 
 partieLiseuse("liseuse-enregistrer").addEventListener("click", enregistrerLiseuse);
+partieLiseuse("liseuse-annuler").addEventListener("click", () => {
+  const c = lecture.cibles[lecture.index];
+  if (!c || (zoneEcriture.value !== c.valeur && !confirm("Revenir au texte enregistré (tes changements seront perdus) ?"))) return;
+  oublierBrouillon();
+  remplirZone();
+});
 partieLiseuse("liseuse-neo").addEventListener("click", envoyerANeo);
 partieLiseuse("liseuse-note").addEventListener("click", garderEnNote);
 partieLiseuse("liseuse-bouton-ecrire").addEventListener("click", () => {
@@ -813,16 +847,15 @@ partieLiseuse("liseuse-bouton-ecrire").addEventListener("click", () => {
   montrerEcriture(oui);
 });
 choixCible.addEventListener("change", () => {
-  if (lecture.modifie && !confirm("Abandonner tes changements non enregistrés ?")) {
-    choixCible.value = lecture.index;
-    return;
-  }
+  garderBrouillon();                 // le texte du champ précédent reste dans son brouillon
   lecture.index = Number(choixCible.value);
   remplirZone();
 });
+let minuterieBrouillon = 0;
 zoneEcriture.addEventListener("input", () => {
-  lecture.modifie = true;
-  if (lecture.cibles.length) infoEcriture.textContent = "Pas encore enregistré";
+  clearTimeout(minuterieBrouillon);
+  minuterieBrouillon = setTimeout(garderBrouillon, 400);   // gardé dès que tu t'arrêtes d'écrire
+  if (lecture.cibles.length) infoEcriture.textContent = "Pas encore enregistré (brouillon gardé)";
 });
 zoneEcriture.addEventListener("keydown", (e) => {   // Ctrl+Entrée : enregistrer (ou envoyer, dans la Discussion)
   if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
@@ -830,11 +863,12 @@ zoneEcriture.addEventListener("keydown", (e) => {   // Ctrl+Entrée : enregistre
   if (lecture.cibles.length) enregistrerLiseuse();
   else if (lecture.suivre) envoyerANeo();
 });
+addEventListener("beforeunload", () => { if (!liseuse.hidden) garderBrouillon(); });
 
 liseuse.addEventListener("click", (e) => { if (e.target === liseuse) fermerLiseuse(); });
 partieLiseuse("liseuse-fermer").addEventListener("click", fermerLiseuse);
 partieLiseuse("liseuse-copier").addEventListener("click", async (e) => {
-  await navigator.clipboard.writeText(liseuseTexte.textContent);
+  await navigator.clipboard.writeText(lecture.brut);
   e.target.textContent = "COPIÉ ✓";
   setTimeout(() => { e.target.textContent = "COPIER"; }, 1500);
 });
@@ -843,23 +877,36 @@ addEventListener("keydown", (e) => {          // Échap ferme d'abord la liseuse
 }, true);
 document.addEventListener("dblclick", (e) => {
   const bulle = e.target.closest(".bulle");
-  if (!bulle) return;
+  if (!bulle || e.target.closest("#liseuse")) return;
   window.getSelection()?.removeAllRanges();   // le double-clic ne laisse pas un mot sélectionné
-  const titre = bulle.classList.contains("toi") ? "Toi" : bulle.classList.contains("neo") ? "Néo" : "Message";
-  ouvrirLiseuse(titre, bulle.textContent);
+  const neo = bulle.classList.contains("neo");
+  ouvrirLiseuse(bulle.classList.contains("toi") ? "Toi" : neo ? "Néo" : "Message", texteBulle(bulle), { markdown: neo });
 });
 
 // --- Mode liseuse de la Discussion : toute la conversation en grand, mise à jour en direct, et on écrit à Néo à côté ---
 const filConversation = document.getElementById("conversation");
-function texteConversation() {
-  return [...filConversation.querySelectorAll(".bulle")].map((b) =>
-    (b.classList.contains("toi") ? "TOI ›\n" : b.classList.contains("neo") ? "NÉO ›\n" : "· ") + b.textContent,
+function contenuConversation() {
+  const bulles = [...filConversation.querySelectorAll(".bulle")];
+  const texte = bulles.map((b) =>
+    (b.classList.contains("toi") ? "TOI ›\n" : b.classList.contains("neo") ? "NÉO ›\n" : "· ") + texteBulle(b),
   ).join("\n\n");
+  const html = bulles.map((b) => {
+    const qui = b.classList.contains("toi") ? "toi" : b.classList.contains("neo") ? "neo" : "systeme";
+    const corps = qui === "neo" ? rendreMarkdown(texteBulle(b)) : "<p>" + echapperHtml(texteBulle(b)).replace(/\n/g, "<br>") + "</p>";
+    const entete = qui === "toi" ? "TOI ›" : qui === "neo" ? "NÉO ›" : "";
+    return `<section class="liseuse-message ${qui}">${entete ? `<div class="liseuse-qui">${entete}</div>` : ""}${corps}</section>`;
+  }).join("");
+  return { texte, html };
 }
 document.getElementById("conv-liseuse").addEventListener("click", () =>
-  ouvrirLiseuse("Discussion avec Néo", texteConversation(), { suivre: texteConversation }));
+  ouvrirLiseuse("Discussion avec Néo", "", { suivre: contenuConversation }));
+let majDiscussionPrevue = 0;
 new MutationObserver(() => {
-  if (!liseuse.hidden && lecture.suivre) afficherTexteLiseuse(lecture.suivre());
+  if (liseuse.hidden || !lecture.suivre || majDiscussionPrevue) return;
+  majDiscussionPrevue = requestAnimationFrame(() => {      // au plus une mise à jour par image
+    majDiscussionPrevue = 0;
+    if (!liseuse.hidden && lecture.suivre) { const t = lecture.suivre(); afficherTexteLiseuse(t.texte, t.html); }
+  });
 }).observe(filConversation, { childList: true, subtree: true, characterData: true });
 
 // Un petit bouton ⤢ « Lire en grand » pour les cartes (fiches, agents, discussions…).
@@ -877,3 +924,143 @@ function boutonLiseuse(titre, texte, classe = "", options = {}) {
   });
   return b;
 }
+
+// --- 11. Recherche globale (Ctrl+K, ou « Rechercher » dans le menu) : notes, souvenirs, fiches, discussions ---
+const recherche = document.createElement("div");
+recherche.id = "recherche-globale";
+recherche.hidden = true;
+recherche.innerHTML = `
+  <div class="recherche-cadre">
+    <input class="recherche-champ" type="search" placeholder="Chercher dans les notes, souvenirs, fiches, discussions...">
+    <div class="recherche-info">Écris au moins 2 lettres · ↑ ↓ pour choisir · Entrée pour ouvrir · Échap pour fermer</div>
+    <div class="recherche-resultats"></div>
+  </div>`;
+document.body.append(recherche);
+const champRecherche = recherche.querySelector(".recherche-champ");
+const resultatsRecherche = recherche.querySelector(".recherche-resultats");
+const infoRecherche = recherche.querySelector(".recherche-info");
+let trouves = [], choisi = 0, numeroRecherche = 0;
+const ETIQUETTES = { note: "NOTE", souvenir: "SOUVENIR", fiche: "FICHE", discussion: "DISCUSSION" };
+
+function ouvrirRecherche() {
+  recherche.hidden = false;
+  champRecherche.select();
+  champRecherche.focus();
+}
+const fermerRecherche = () => { recherche.hidden = true; };
+
+let minuterieRecherche = 0;
+champRecherche.addEventListener("input", () => {
+  clearTimeout(minuterieRecherche);
+  minuterieRecherche = setTimeout(lancerRecherche, 200);    // on attend que tu t'arrêtes de taper
+});
+async function lancerRecherche() {
+  const q = champRecherche.value.trim();
+  const numero = ++numeroRecherche;
+  if (q.length < 2) { trouves = []; afficherResultats(); return; }
+  const reponse = await fetch("/recherche?q=" + encodeURIComponent(q));
+  if (numero !== numeroRecherche) return;                   // une recherche plus récente est partie
+  trouves = reponse.ok ? await reponse.json() : [];
+  choisi = 0;
+  afficherResultats();
+  infoRecherche.textContent = trouves.length ? `${trouves.length} résultat(s)` : "Rien trouvé.";
+}
+
+function afficherResultats() {
+  resultatsRecherche.replaceChildren(...trouves.map((r, i) => {
+    const ligne = document.createElement("button");
+    ligne.type = "button";
+    ligne.className = "recherche-resultat" + (i === choisi ? " choisi" : "");
+    const etiquette = document.createElement("span");
+    etiquette.className = "recherche-type " + r.type;
+    etiquette.textContent = ETIQUETTES[r.type] || r.type;
+    const titre = document.createElement("span");
+    titre.className = "recherche-titre";
+    titre.textContent = r.titre;
+    const extrait = document.createElement("span");
+    extrait.className = "recherche-extrait";
+    extrait.textContent = r.extrait;
+    ligne.append(etiquette, titre, extrait);
+    ligne.addEventListener("click", () => ouvrirResultat(r));
+    ligne.addEventListener("mousemove", () => { if (choisi !== i) { choisi = i; marquerChoisi(); } });
+    return ligne;
+  }));
+}
+function marquerChoisi() {
+  [...resultatsRecherche.children].forEach((l, i) => l.classList.toggle("choisi", i === choisi));
+  resultatsRecherche.children[choisi]?.scrollIntoView({ block: "nearest" });
+}
+
+champRecherche.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (!trouves.length) return;
+    choisi = (choisi + (e.key === "ArrowDown" ? 1 : -1) + trouves.length) % trouves.length;
+    marquerChoisi();
+  } else if (e.key === "Enter" && trouves[choisi]) {
+    e.preventDefault();
+    ouvrirResultat(trouves[choisi]);
+  }
+});
+
+// Un résultat s'ouvre dans la liseuse, avec de quoi le modifier à côté quand c'est possible
+async function ouvrirResultat(r) {
+  fermerRecherche();
+  if (r.type === "note") {
+    ouvrirLiseuse("Note", r.texte, { cibles: [{
+      libelle: "la note", valeur: r.texte, cle: "note-" + r.id,
+      enregistrer: async (t, poster) => (t && await poster(`/notes/${r.id}`, { texte: t }) ? t : null),
+    }] });
+  } else if (r.type === "souvenir") {
+    ouvrirLiseuse(r.titre, r.texte, { cibles: [{
+      libelle: "le souvenir", valeur: r.texte, cle: "souvenir-" + r.id,
+      enregistrer: async (t, poster) => (t && await poster(`/souvenirs/${r.id}`, { texte: t }) ? t : null),
+    }] });
+  } else if (r.type === "fiche") {
+    let texte = r.texte;
+    ouvrirLiseuse(r.titre, texte, { cibles: r.longs.map((champ) => ({
+      libelle: champ.libelle, valeur: champ.valeur || "", cle: `fiche-${r.id}-${champ.cle}`,
+      enregistrer: async (t, poster) => {
+        if (!await poster(`/fiches/${r.section}/${r.categorie}/${r.id}`, { [champ.cle]: t })) return null;
+        // le texte lu : on remplace l'ancien contenu du champ par le nouveau
+        const ancien = `${champ.libelle} : ${champ.valeur || ""}`;
+        texte = texte.includes(ancien) && champ.valeur ? texte.replace(ancien, `${champ.libelle} : ${t}`) : texte + `\n${champ.libelle} : ${t}`;
+        champ.valeur = t;
+        return texte;
+      },
+    })) });
+  } else if (r.type === "discussion") {
+    const reponse = await fetch(`/discussions/${r.id}`);
+    if (!reponse.ok) return;
+    ouvrirDiscussionLiseuse(await reponse.json());
+  }
+}
+
+// Une discussion rangée, en entier dans la liseuse (les réponses de Néo mises en forme)
+function ouvrirDiscussionLiseuse(d) {
+  const messages = d.messages.filter((m) => typeof m.content === "string");
+  const texte = messages.map((m) => (m.role === "user" ? "TOI ›\n" : "NÉO ›\n") + m.content).join("\n\n");
+  const html = messages.map((m) => {
+    const qui = m.role === "user" ? "toi" : "neo";
+    const corps = qui === "neo" ? rendreMarkdown(m.content) : "<p>" + echapperHtml(m.content).replace(/\n/g, "<br>") + "</p>";
+    return `<section class="liseuse-message ${qui}"><div class="liseuse-qui">${qui === "toi" ? "TOI ›" : "NÉO ›"}</div>${corps}</section>`;
+  }).join("");
+  ouvrirLiseuse(d.titre, texte, { cle: "discussion-" + d.id });
+  afficherTexteLiseuse(texte, html);
+}
+
+recherche.addEventListener("click", (e) => { if (e.target === recherche) fermerRecherche(); });
+addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {   // Ctrl+K : ouvrir la recherche, où que tu sois
+    e.preventDefault();
+    fermerLiseuse();
+    ouvrirRecherche();
+  } else if (e.key === "Escape" && !recherche.hidden) {
+    e.stopImmediatePropagation();
+    fermerRecherche();
+  }
+}, true);
+document.getElementById("ouvrir-recherche").addEventListener("click", () => {
+  document.body.classList.remove("menu-ouvert");   // téléphone : le menu se referme
+  ouvrirRecherche();
+});
