@@ -65,6 +65,9 @@ VITESSE_VOIX = "+15%"
 # (plus grand = tu peux faire des pauses, mais Néo attend un peu plus avant de répondre)
 # (Néo prépare déjà sa réponse dès ta première petite pause : attendre plus longtemps ne le ralentit presque pas)
 SILENCE_FIN_PHRASE = 2.0
+# Pendant ta phrase, un son plus faible que SILENCE_RELATIF × le volume de ta voix compte comme du silence
+# (le bruit de la pièce, la télé au loin) : sinon, avec du bruit de fond, ta phrase ne finissait jamais.
+SILENCE_RELATIF = 0.25
 # Anticipation : dès que tu marques une petite pause (SILENCE_ANTICIPATION secondes), Néo transcrit ce que
 # tu as dit et commence à préparer sa réponse, sans rien dire ni rien faire. Si c'était bien la fin de ta
 # phrase, il répond aussitôt ; si tu reprends la parole, il jette ce brouillon.

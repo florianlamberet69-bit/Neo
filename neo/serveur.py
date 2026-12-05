@@ -880,7 +880,7 @@ def _analyser_ebauche(phrase, confiance, alternatives, force, en_conversation):
         confiance = min(confiance or 1, 0.84)
     phrase = version_avec_nom(phrase, alternatives)
     sans_nom = extraire_demande(phrase) is None
-    if en_conversation and sans_nom and not _question_en_attente() and profil_voix.trop_lointaine(force):
+    if en_conversation and sans_nom and profil_voix.trop_lointaine(force, indulgent=_question_en_attente()):
         return None
     demande = retirer_stop_debut(comprendre(phrase, en_conversation))
     if not demande:
@@ -1110,8 +1110,8 @@ def _boucle_ecoute():
                     phrase = avec_nom
                 if extraire_demande(phrase) is not None:
                     profil_voix.apprendre(force)  # tu as dit « Néo » : c'est ta voix, on retient son volume
-                elif en_conversation and not _question_en_attente() and profil_voix.trop_lointaine(force):
-                    # (jamais quand Néo vient de te poser une question : c'est sûrement ta réponse)
+                elif en_conversation and profil_voix.trop_lointaine(force, indulgent=_question_en_attente()):
+                    # (plus indulgent quand Néo vient de te poser une question : c'est sûrement ta réponse)
                     # Voix bien plus faible que la tienne : la télé, ou quelqu'un plus loin dans la pièce
                     evenements.emettre("entendu_ignore", texte=phrase)
                     journal_vocal.noter("IGNORÉ : voix plus faible que la tienne")

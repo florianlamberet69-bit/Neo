@@ -263,6 +263,7 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
 
         # 2) On enregistre jusqu'à un vrai silence, en préparant une ébauche à chaque petite pause
         debut, en_pause, compte, ebauche = ecoule, 0, 0, None
+        voix_forte = []                        # le volume de ta voix dans cette phrase
         while True:
             ecoule += duree_paquet
             if duree_max and ecoule - debut > duree_max:
@@ -271,7 +272,14 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
             paquets.append(bloc)
             compte += 1
             energie = audioop.rms(bloc, 2)
-            if energie > r.energy_threshold:
+            # Le silence se juge aussi par rapport à ta voix : un bruit de fond bien plus faible que toi
+            # (télé, ventilateur) ne doit pas empêcher ta phrase de se terminer
+            seuil = r.energy_threshold
+            if len(voix_forte) >= 5:
+                tries = sorted(voix_forte)
+                seuil = max(seuil, tries[len(tries) * 7 // 10] * config.SILENCE_RELATIF)
+            if energie > seuil:
+                voix_forte.append(energie)
                 en_pause = 0
                 if ebauche is not None:        # tu reprends : l'ébauche ne vaut plus rien
                     ebauche.valide = False

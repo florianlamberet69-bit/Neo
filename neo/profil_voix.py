@@ -47,9 +47,10 @@ def reference():
         return tries[len(tries) // 2]
 
 
-def trop_lointaine(niveau):
-    """True si cette voix est nettement plus faible que la tienne d'habitude (sans doute pas toi)."""
+def trop_lointaine(niveau, indulgent=False):
+    """True si cette voix est nettement plus faible que la tienne d'habitude (sans doute pas toi).
+    indulgent : Néo vient de te poser une question, on n'écarte que les sons vraiment très faibles."""
     ref = reference()
     if not config.VOIX_PRIORITAIRE or ref is None or not niveau:
         return False
-    return niveau < ref * config.VOIX_RATIO_MIN
+    return niveau < ref * (0.12 if indulgent else config.VOIX_RATIO_MIN)
