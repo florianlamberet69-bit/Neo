@@ -19,7 +19,8 @@ from neo import (agenda, agents, assistant, cerveau, config, consommation, discu
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
 from neo.mode_vocal import (PAUSE, QUITTER, appel_pendant_parole, comprendre, est_fin_conversation, est_stop,
-                            extraire_demande, nettoyer_commande, prochaine_fin_conversation, retirer_stop_debut,
+                            est_salutation, extraire_demande, nettoyer_commande, prochaine_fin_conversation,
+                            retirer_stop_debut,
                             version_avec_nom)
 
 HOTE, PORT = "127.0.0.1", 5000          # 127.0.0.1 = ton PC uniquement
@@ -880,15 +881,14 @@ def _analyser_ebauche(phrase, confiance, alternatives, force, en_conversation):
         confiance = min(confiance or 1, 0.84)
     phrase = version_avec_nom(phrase, alternatives)
     sans_nom = extraire_demande(phrase) is None
-    if en_conversation and sans_nom and profil_voix.trop_lointaine(force, indulgent=_question_en_attente()):
+    if sans_nom and profil_voix.trop_lointaine(force, indulgent=_question_en_attente()):
         return None
     demande = retirer_stop_debut(comprendre(phrase, en_conversation))
     if not demande:
         return None                         # pas pour Néo, ou juste « Néo »
     if MODE_DISCRET.search(demande) or MODE_NORMAL.search(demande):
         return None
-    if (en_conversation and sans_nom and confiance is not None
-            and confiance < config.CONFIANCE_MIN_CONVERSATION):
+    if sans_nom and confiance is not None and confiance < config.CONFIANCE_MIN_CONVERSATION:
         return None
     if (oreille.phrase_inachevee(phrase) or est_fin_conversation(demande, _question_en_attente())
             or nettoyer_commande(demande) in PAUSE | QUITTER or est_stop(demande)
@@ -1110,7 +1110,8 @@ def _boucle_ecoute():
                     phrase = avec_nom
                 if extraire_demande(phrase) is not None:
                     profil_voix.apprendre(force)  # tu as dit « Néo » : c'est ta voix, on retient son volume
-                elif en_conversation and profil_voix.trop_lointaine(force, indulgent=_question_en_attente()):
+                elif ((en_conversation or est_salutation(phrase))
+                      and profil_voix.trop_lointaine(force, indulgent=_question_en_attente())):
                     # (plus indulgent quand Néo vient de te poser une question : c'est sûrement ta réponse)
                     # Voix bien plus faible que la tienne : la télé, ou quelqu'un plus loin dans la pièce
                     evenements.emettre("entendu_ignore", texte=phrase)
@@ -1124,7 +1125,7 @@ def _boucle_ecoute():
                 if sans_stop != demande:
                     journal_vocal.noter(f"« stop » retiré du début : {sans_stop}")
                     demande = sans_stop
-                if (en_conversation and extraire_demande(phrase) is None and confiance is not None
+                if (extraire_demande(phrase) is None and confiance is not None
                         and confiance < config.CONFIANCE_MIN_CONVERSATION):
                     # Google n'est pas sûr, et on n'a pas dit « Néo » : sans doute la télé ou une discussion à côté
                     evenements.emettre("entendu_ignore", texte=phrase)

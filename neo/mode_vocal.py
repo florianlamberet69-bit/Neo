@@ -157,13 +157,28 @@ def est_fin_conversation(phrase, question_en_attente=False):
     return not question_en_attente and bool(_FIN_SIMPLE.match(commande))
 
 
+# Une salutation seule (« bonjour », « salut ça va ? », « coucou, tu es là ? ») ouvre la conversation,
+# même sans dire « Néo »
+_SALUT = r"(?:bonjour|bonsoir|salut|coucou|hello|hey|hé|yo|rebonjour|re-bonjour|bonne journée|bonne soirée)"
+_SALUT_SUITE = (r"(?:ça va|ca va|comment ça va|comment ca va|comment vas[- ]tu|comment tu vas|tu vas bien"
+                r"|tu es là|t'es là|es[- ]tu là|t'es réveillé|tu m'entends|ça roule|quoi de neuf)")
+SALUTATION = re.compile(rf"^(?:{_SALUT}[\s,!.]*)+(?:{_SALUT_SUITE})?[\s,!.?]*$", re.IGNORECASE)
+
+
+def est_salutation(phrase):
+    """True pour « bonjour », « salut ça va ? », « coucou tu es là »... (sans le nom de Néo)."""
+    texte = re.sub(r"\s+", " ", (phrase or "").replace("’", "'")).strip()
+    return len(texte.split()) <= 7 and bool(SALUTATION.match(texte))
+
+
 def comprendre(phrase, en_conversation):
     """Renvoie la demande contenue dans la phrase, ou None si elle ne s'adresse pas à Néo.
 
     En conversation, toute phrase est pour Néo (son nom devient facultatif).
+    Hors conversation, il faut son nom… ou une simple salutation (« bonjour », « salut ça va ? »).
     """
     demande = extraire_demande(phrase)
-    if demande is None and en_conversation:
+    if demande is None and (en_conversation or est_salutation(phrase)):
         demande = phrase.strip(" ,")
     return demande
 
