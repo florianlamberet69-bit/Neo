@@ -91,6 +91,63 @@ def retirer_stop_debut(demande):
     return " ".join(mots[1:]).lstrip(" ,.!")
 
 
+# --- Tu parles par-dessus Néo (sans casque) : le micro entend SA voix et la TIENNE, mélangées ---
+# On compare chaque mot entendu à ce qu'il est en train de dire : les mots qui ne viennent pas de lui sont à toi.
+_MOTS_OUTILS = {"le", "la", "les", "un", "une", "des", "de", "du", "et", "ou", "au", "aux", "en", "il", "elle",
+                "ils", "elles", "on", "je", "tu", "ce", "ça", "ca", "est", "pas", "ne", "que", "qui", "se", "sa",
+                "son", "ses", "mon", "ma", "mes", "ton", "ta", "tes", "y", "à", "a", "c", "d", "j", "l", "m", "n",
+                "s", "t", "qu", "nous", "vous", "lui", "leur", "sur", "dans", "par", "pour", "avec", "plus"}
+# Des mots qui, venant de toi, signalent presque toujours que tu veux autre chose
+_SIGNAUX_COUPURE = {"quel", "quelle", "quels", "quelles", "comment", "pourquoi", "combien", "quand", "où",
+                    "non", "attends", "attend", "plutôt", "plutot", "mais", "parle", "dis", "raconte", "change",
+                    "explique", "montre", "cherche", "ouais", "ok", "okay", "bon", "merci", "autre", "arrête",
+                    "stop", "écoute", "ecoute", "dismoi", "passe"}
+
+
+def _son(mot):
+    """Une écriture approximative du son (« œil » = « oeil », « phare » ≈ « fare »)."""
+    return mot.replace("œ", "oe").replace("ph", "f").replace("qu", "k")
+
+
+def _vient_de_neo(mot, mots_neo):
+    """Ce mot a-t-il pu être prononcé par Néo (même mal transcrit : « pharafinit » pour « phare finit ») ?"""
+    if mot in mots_neo:
+        return True
+    mot = _son(mot)
+    mots_neo = {_son(m) for m in mots_neo}
+    if mot in mots_neo:
+        return True
+    return len(mot) >= 4 and any(abs(len(mot) - len(m)) <= 4 and difflib.SequenceMatcher(None, mot, m).ratio() >= 0.75
+                                 for m in mots_neo)
+
+
+def paroles_par_dessus(phrase, deja_dit=""):
+    """Pendant que Néo parle : True si, dans ce que le micro a entendu, il y a clairement des mots à TOI
+    (pas juste sa propre voix mal transcrite)."""
+    mots_neo = set(_mots(deja_dit))
+    contenu = [m for m in _mots(phrase) if m not in _MOTS_OUTILS]
+    a_toi = [m for m in contenu if not _vient_de_neo(m, mots_neo)]
+    if len(a_toi) >= 3 and len(a_toi) >= 0.65 * len(contenu):
+        return True
+    return len(a_toi) >= 2 and any(m in _SIGNAUX_COUPURE for m in a_toi)
+
+
+_AMORCES = {"non", "oui", "ouais", "ok", "okay", "bon", "mais", "euh", "hé", "eh", "oh", "attends", "attend", "stop",
+            "arrête", "arrete", "chut", "pardon", "néo", "neo", "léo", "leo", "écoute", "ecoute", "dis", "alors"}
+
+
+def demande_apres_stop(phrase, deja_dit=""):
+    """« Non attends, parle-moi plutôt de la météo » → « parle-moi plutôt de la météo » : le « stop » sert juste
+    à le couper, la vraie demande suit. Renvoie None si ce n'était qu'un « stop » (ou sa propre voix)."""
+    morceaux = (phrase or "").split()
+    while morceaux and (_mots(morceaux[0]) or [""])[0] in _AMORCES | MOTS_STOP:
+        morceaux.pop(0)
+    reste = " ".join(morceaux).strip(" ,.!?")
+    mots_neo = set(_mots(deja_dit))
+    a_toi = [m for m in _mots(reste) if m not in _MOTS_OUTILS and not _vient_de_neo(m, mots_neo)]
+    return reste if len(a_toi) >= 2 else None
+
+
 def appel_pendant_parole(phrase, deja_dit=""):
     """Pendant que Néo parle : renvoie ce qui suit « Néo » si tu l'appelles ("" s'il n'y a que le nom),
     ou None si son nom n'a pas été prononcé par toi."""

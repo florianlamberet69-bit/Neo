@@ -19,7 +19,6 @@ _panne_jusqua = 0.0
 _verrou = threading.Lock()
 _precedent = (0.0, "")            # (moment, texte) : la phrase d'avant, pour garder la même intonation
 _abonnement = (0.0, None)         # (moment, réponse) : gardé une minute
-_liste = (0.0, None)              # (moment, voix) : gardé dix minutes
 _echec_liste = (0.0, "")          # (moment, message) : un échec est gardé une minute (pas de nouvel essai à chaque phrase)
 _FORMAT_ID = re.compile(r"^[A-Za-z0-9]{10,40}$")
 
@@ -69,66 +68,123 @@ def _appel(chemin, donnees=None, parametres=None, delai=15):
         return reponse.read()
 
 
-# --- Le choix de la voix (parmi celles de ta bibliothèque ElevenLabs) ---
+# --- Le choix de la voix ---
 
 def voix_id():
-    """L'identifiant de la voix ElevenLabs choisie (sinon la 1re voix française de ta bibliothèque)."""
+    """L'identifiant de la voix ElevenLabs choisie (sinon la voix française de conversation la plus en vogue)."""
     reglages = memoire._lire(config.FICHIER_REGLAGES)
     choisi = reglages.get("eleven_voix") if isinstance(reglages, dict) else None
     if isinstance(choisi, str) and _FORMAT_ID.match(choisi):
         return choisi
     try:
-        voix = liste_voix()
+        voix = voix_francaises(usage="conversation")["voix"]
     except RuntimeError:
         return None
     return voix[0]["id"] if voix else None
 
 
-def choisir(identifiant):
+def voix_choisie_infos():
+    """Nom et détails de la voix choisie (gardés au moment du choix), pour l'interface."""
+    reglages = memoire._lire(config.FICHIER_REGLAGES)
+    infos = reglages.get("eleven_voix_infos") if isinstance(reglages, dict) else None
+    return infos if isinstance(infos, dict) and infos.get("id") == voix_id() else None
+
+
+def choisir(identifiant, nom=None, details=None):
     if not isinstance(identifiant, str) or not _FORMAT_ID.match(identifiant):
         return False
     reglages = memoire._lire(config.FICHIER_REGLAGES)
     reglages = reglages if isinstance(reglages, dict) else {}
     reglages["eleven_voix"] = identifiant
+    reglages["eleven_voix_infos"] = {"id": identifiant, "nom": str(nom or "Voix choisie à la main")[:40],
+                                     "details": str(details or "")[:120]}
     memoire._ecrire(config.FICHIER_REGLAGES, reglages)
     return True
 
 
-def _francaise(v):
-    etiquettes = v.get("labels") or {}
-    langues = [l.get("language") for l in v.get("verified_languages") or [] if isinstance(l, dict)]
-    return etiquettes.get("language") == "fr" or "fr" in langues or "french" in str(etiquettes.get("accent", "")).lower()
+# --- Les voix françaises de la bibliothèque partagée d'ElevenLabs (utilisables directement, sans les ajouter) ---
+
+_GENRES = {"female": "Femme", "male": "Homme", "neutral": "Neutre"}
+_AGES = {"young": "jeune", "middle_aged": "adulte", "old": ("âgé", "âgée")}
+_ACCENTS = {"standard": "accent standard", "parisian": "accent parisien", "quebecois": "accent québécois",
+            "canadian": "accent québécois", "belgian": "accent belge", "swiss": "accent suisse",
+            "southern": "accent du Sud", "african": "accent africain", "marseille": "accent marseillais"}
+_USAGES = {"conversational": "conversation", "narrative_story": "narration", "social_media": "réseaux sociaux",
+           "entertainment_tv": "divertissement", "advertisement": "publicité", "characters_animation": "personnages",
+           "informative_educational": "pédagogie", "meditation": "méditation"}
+# (masculin, féminin) : accordé au genre de la voix
+_STYLES = {"warm": ("chaleureux", "chaleureuse"), "calm": "calme", "deep": "grave", "wise": ("posé", "posée"),
+           "casual": ("décontracté", "décontractée"), "pleasant": "agréable", "professional": "pro",
+           "soft": ("doux", "douce"), "upbeat": ("enjoué", "enjouée"), "confident": ("assuré", "assurée"),
+           "cute": ("mignon", "mignonne"), "energetic": "dynamique", "playful": ("joueur", "joueuse"),
+           "friendly": ("amical", "amicale"), "smooth": ("velouté", "veloutée"), "crisp": ("net", "nette"),
+           "husky": ("voilé", "voilée"), "sassy": ("piquant", "piquante"), "chill": ("détendu", "détendue"),
+           "seductive": ("séduisant", "séduisante"), "mature": "mature", "intense": "intense"}
+_MOTS_VIDES = {"et", "ou", "de", "du", "des", "la", "le", "les", "un", "une", "avec", "voix", "qui", "est", "a", "en"}
 
 
-def liste_voix():
-    """Les voix de ta bibliothèque ElevenLabs, les françaises d'abord. Lève RuntimeError en cas de panne."""
-    global _liste, _echec_liste
-    if _liste[1] is not None and time.monotonic() - _liste[0] < 600:
-        return _liste[1]
-    if not cle():
-        return []
+def _accord(valeur, genre):
+    if isinstance(valeur, tuple):
+        return valeur[1] if genre == "female" else valeur[0]
+    return valeur
+# La recherche d'ElevenLabs comprend l'anglais : on traduit les mots courants
+_RECHERCHE = {"chaleureuse": "warm", "chaleureux": "warm", "calme": "calm", "jeune": "young", "grave": "deep",
+              "douce": "soft", "doux": "soft", "drole": "funny", "drôle": "funny", "dynamique": "energetic",
+              "joyeuse": "cheerful", "joyeux": "cheerful", "naturelle": "natural", "naturel": "natural",
+              "amicale": "friendly", "amical": "friendly", "rieuse": "cheerful", "enjouée": "upbeat",
+              "posée": "calm", "posé": "calm", "sensuelle": "seductive", "conteur": "storyteller",
+              "conteuse": "storyteller", "parisienne": "parisian", "parisien": "parisian", "québécoise": "quebecois"}
+_cache_fr = {}
+
+
+def _vers_anglais(recherche):
+    mots = re.findall(r"[\wÀ-ÿ'-]+", (recherche or "").lower())[:8]
+    return " ".join(_RECHERCHE.get(m, m) for m in mots if m not in _MOTS_VIDES)
+
+
+def voix_francaises(genre=None, usage=None, recherche=None, page=0):
+    """Une page de voix françaises (prix normal seulement). Lève RuntimeError en cas de panne."""
+    global _echec_liste
+    cle_cache = (genre, usage, recherche, page)
+    if cle_cache in _cache_fr and time.monotonic() - _cache_fr[cle_cache][0] < 600:
+        return _cache_fr[cle_cache][1]
     if _echec_liste[1] and time.monotonic() - _echec_liste[0] < 60:
         raise RuntimeError(_echec_liste[1])
+    parametres = {"language": "fr", "page_size": 30, "page": int(page), "sort": "trending"}
+    if genre in ("female", "male"):
+        parametres["gender"] = genre
+    if usage == "conversation":
+        parametres["use_cases"] = "conversational"
+    if recherche:
+        parametres["search"] = _vers_anglais(recherche)
     try:
-        brut = json.loads(_appel("/v2/voices", parametres={"page_size": 100, "sort": "name"}, delai=10))
+        brut = json.loads(_appel("/v1/shared-voices", parametres=parametres, delai=10))
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
         permission = _permission_manquante(e)
-        message = (f"ta clé n'a pas la permission « {permission} » : ajoute-la sur elevenlabs.io "
-                   "(Developers → API Keys → modifier la clé)" if permission else f"liste des voix ElevenLabs : {e}")
+        message = (f"ta clé n'a pas la permission « {permission} »" if permission
+                   else f"voix françaises ElevenLabs : {e}")
         _echec_liste = (time.monotonic(), message)
         raise RuntimeError(message) from e
     voix = []
     for v in brut.get("voices") or []:
         if not isinstance(v, dict) or not _FORMAT_ID.match(str(v.get("voice_id", ""))):
             continue
-        etiquettes = v.get("labels") or {}
-        details = [etiquettes.get(c) for c in ("gender", "age", "accent", "descriptive") if etiquettes.get(c)]
-        voix.append({"id": v["voice_id"], "nom": str(v.get("name", "?"))[:60], "francaise": _francaise(v),
-                     "description": ", ".join(str(d) for d in details)[:80],
+        if (v.get("rate") or 1) > 1:
+            continue                         # voix facturée 2 ou 3 fois plus cher : on l'écarte
+        nom, _, sous_titre = str(v.get("name", "?")).replace("–", "-").replace("—", "-").partition(" - ")
+        g = v.get("gender")
+        details = [_GENRES.get(g), _accord(_AGES.get(v.get("age")), g),
+                   _ACCENTS.get(v.get("accent"), v.get("accent") if v.get("accent") else None),
+                   _accord(_STYLES.get(v.get("descriptive")), g), _USAGES.get(v.get("use_case"))]
+        voix.append({"id": v["voice_id"], "nom": nom.strip()[:30], "sous_titre": sous_titre.strip()[:60],
+                     "details": " · ".join(d for d in details if d),
+                     "populaire": int(v.get("cloned_by_count") or 0),
                      "extrait": v.get("preview_url") if str(v.get("preview_url", "")).startswith("https://") else None})
-    voix.sort(key=lambda v: (not v["francaise"], v["nom"].lower()))
-    _liste = (time.monotonic(), voix)
-    return voix
+    resultat = {"voix": voix, "encore": bool(brut.get("has_more"))}
+    if len(_cache_fr) > 50:
+        _cache_fr.clear()
+    _cache_fr[cle_cache] = (time.monotonic(), resultat)
+    return resultat
 
 
 # --- La parole ---

@@ -19,8 +19,9 @@ from neo import (agenda, agents, assistant, cerveau, config, consommation, deepg
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
 from neo.mode_vocal import (PAUSE, QUITTER, appel_pendant_parole, comprendre, est_fin_conversation, est_stop,
-                            est_salutation, extraire_demande, nettoyer_commande, prochaine_fin_conversation,
-                            retirer_stop_debut,
+                            demande_apres_stop, est_salutation, extraire_demande, nettoyer_commande,
+                            paroles_par_dessus,
+                            prochaine_fin_conversation, retirer_stop_debut,
                             version_avec_nom)
 
 HOTE, PORT = "127.0.0.1", 5000          # 127.0.0.1 = ton PC uniquement
@@ -539,22 +540,29 @@ def changer_voix():
 
 @app.get("/voix/eleven")
 def voix_eleven():
-    """Les voix de ta bibliothèque ElevenLabs, celle choisie, et le quota du mois."""
+    """Les voix françaises d'ElevenLabs (filtres : genre, usage, recherche, page), celle choisie, et le quota."""
     if not elevenlabs.cle():
-        return jsonify(active=False, voix=[], choisie=None, abonnement=None)
+        return jsonify(active=False, voix=[], encore=False, choisie=None, abonnement=None)
+    genre = request.args.get("genre") if request.args.get("genre") in ("female", "male") else None
+    usage = "conversation" if request.args.get("usage") == "conversation" else None
+    recherche = (request.args.get("recherche") or "").strip()[:60] or None
     try:
-        liste = elevenlabs.liste_voix()
-        erreur = None
+        page = max(0, min(50, int(request.args.get("page", 0))))
+    except ValueError:
+        page = 0
+    try:
+        resultat, erreur = elevenlabs.voix_francaises(genre, usage, recherche, page), None
     except RuntimeError as e:
-        liste, erreur = [], str(e)[:200]
-    return jsonify(active=True, voix=liste, choisie=elevenlabs.voix_id(),
-                   abonnement=elevenlabs.abonnement(), erreur=erreur)
+        resultat, erreur = {"voix": [], "encore": False}, str(e)[:200]
+    return jsonify(active=True, voix=resultat["voix"], encore=resultat["encore"], erreur=erreur,
+                   choisie=elevenlabs.voix_id(), choisie_infos=elevenlabs.voix_choisie_infos(),
+                   abonnement=elevenlabs.abonnement())
 
 
 @app.post("/voix/eleven")
 def choisir_voix_eleven():
     d = request.get_json(silent=True)
-    if not isinstance(d, dict) or not elevenlabs.choisir(d.get("id")):
+    if not isinstance(d, dict) or not elevenlabs.choisir(d.get("id"), d.get("nom"), d.get("details")):
         return jsonify(erreur="Voix inconnue."), 400
     voix.choisir_voix("eleven")
     evenements.emettre("voix_modifiee")
@@ -911,6 +919,11 @@ def _guetter():
         interrompre()
         return ("appel", appel)             # « Néo, plutôt la météo de demain » : on enchaîne
     if appel is not None or any(est_stop(v, dit) for v in versions):
+        demande = demande_apres_stop(versions[0], dit) if appel is None else None
+        if demande:                         # « non attends, parle-moi plutôt de la météo »
+            journal_vocal.noter(f"COUPÉ : stop, puis « {demande} »")
+            interrompre(annonce=False)
+            return ("coupe", demande)
         journal_vocal.noter("COUPÉ : stop")
         interrompre()
         return None
@@ -919,13 +932,18 @@ def _guetter():
         if reste and est_fin_conversation(reste, question_en_attente=False):
             interrompre(annonce=False)
             return ("fin", "")
+    if parle and not en_pause and paroles_par_dessus(versions[0], dit):
+        # Tu lui parles par-dessus (« non, plutôt la météo de demain ») : il se tait et passe à ta demande
+        journal_vocal.noter(f"COUPÉ : tu as parlé par-dessus Néo (« {versions[0]} »)")
+        interrompre(annonce=False)
+        return ("coupe", versions[0])
     if en_pause:
         # Il s'est arrêté parce que tu parlais : s'il reste des mots qui ne sont pas les siens, c'était toi
         reste = " ".join(m for m in versions[0].split() if m.lower().strip(".,!?") not in dit.lower())
         if len(reste.split()) >= 2:
-            journal_vocal.noter(f"COUPÉ : tu as parlé pendant la pause (« {reste} »)")
+            journal_vocal.noter(f"COUPÉ : tu as parlé pendant la pause (« {versions[0]} »)")
             interrompre(annonce=False)
-            return ("appel", "")            # « Oui ? » : il t'écoute
+            return ("coupe", versions[0])   # il passe directement à ce que tu viens de dire
         if len(reste.split()) < 2:
             # Il n'a entendu (presque) que ses propres mots : fausse alerte, il reprend tout de suite
             _detecteur.fausse_alerte()
@@ -1085,6 +1103,7 @@ def _boucle_ecoute():
     reponse_lancee = False    # une réponse vocale lancée par cette boucle est en cours
     suivante = None           # une demande faite en interrompant Néo ("" = il a juste dit « Néo »)
     est_une_suite = False     # « suivante » = ta phrase précédente + sa suite
+    note_coupure = None       # tu l'as coupé en parlant par-dessus : prévenir Claude
     derniere_demande = ""
 
     anticipation = _Anticipation()          # Néo réfléchit pendant tes petites pauses
@@ -1105,6 +1124,12 @@ def _boucle_ecoute():
                 if guette and guette[0] == "suite":
                     base = suivante if est_une_suite and suivante else derniere_demande
                     suivante, est_une_suite = f"{base} {guette[1]}".strip(), True
+                elif guette and guette[0] == "coupe":
+                    # Ta phrase est peut-être plus longue que le petit morceau entendu : on écoute la suite
+                    suivante, est_une_suite = guette[1], True
+                    note_coupure = ("Florian t'a coupé la parole pendant ta réponse pour dire ça (le micro a pu "
+                                    "capter au début quelques mots de ta propre voix : ignore-les). Ne reprends pas "
+                                    "ta réponse interrompue : réponds directement à ce qu'il vient de dire")
                 elif guette and guette[0] == "fin":
                     _fin_demandee.set()     # appliqué dès qu'il a fini de se taire
                     evenements.emettre("info", message="Conversation terminée : redis « Néo » pour me parler.")
@@ -1231,7 +1256,8 @@ def _boucle_ecoute():
                 derniere_demande = demande
                 note = _note_transcription(confiance, alternatives,
                                            sans_nom=en_conversation and extraire_demande(phrase) is None) \
-                    if phrase_entendue else None
+                    if phrase_entendue else note_coupure
+                note_coupure = None
                 threading.Thread(target=_traiter, args=(demande, not _discret.is_set(), note),
                                  daemon=True).start()
                 reponse_lancee = True

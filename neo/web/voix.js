@@ -2,6 +2,22 @@
 const carteVoix = document.getElementById("carte-voix");
 const panneauVoix = document.getElementById("panneau-voix");
 let extraitEnCours = null;           // l'extrait audio qui joue (un seul à la fois)
+// ElevenLabs : les filtres choisis et le nombre de pages affichées (gardés quand le panneau se rafraîchit)
+const filtresEleven = { genre: "", usage: "conversation", recherche: "", pages: 1 };
+
+async function lireEleven() {
+  const resultat = { voix: [], encore: false };
+  for (let page = 0; page < filtresEleven.pages; page++) {
+    const params = new URLSearchParams({ page });
+    if (filtresEleven.genre) params.set("genre", filtresEleven.genre);
+    if (filtresEleven.usage) params.set("usage", filtresEleven.usage);
+    if (filtresEleven.recherche) params.set("recherche", filtresEleven.recherche);
+    const d = await (await fetch("/voix/eleven?" + params)).json();
+    Object.assign(resultat, d, { voix: resultat.voix.concat(d.voix) });
+    if (!d.encore) break;
+  }
+  return resultat;
+}
 
 function minutesTexte(m) {
   return m.toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " min";
@@ -19,7 +35,7 @@ async function chargerVoix() {
   const eleven = donnees.voix.find((v) => v.id === "eleven");
   let donneesEleven = null;
   if (eleven && eleven.disponible && !panneauVoix.hidden) {
-    try { donneesEleven = await (await fetch("/voix/eleven")).json(); } catch { /* on réessaiera */ }
+    try { donneesEleven = await lireEleven(); } catch { /* on réessaiera */ }
   }
   const actuelle = donnees.voix.find((v) => v.actif);
   const euros = dg.dollars_mois * donnees.taux;
@@ -131,77 +147,118 @@ async function chargerVoix() {
 }
 
 function afficherEleven(d, titre, info) {
-  titre("ELEVENLABS");
+  titre("ELEVENLABS · VOIX FRANÇAISES");
+  const el = (balise, classe, texte) => {
+    const x = document.createElement(balise);
+    if (classe) x.className = classe;
+    if (texte !== undefined) x.textContent = texte;
+    return x;
+  };
+
+  // Le quota du mois, en barre
   const ab = d.abonnement;
   if (ab && ab.quota) {
-    const reste = Math.max(0, ab.quota - ab.utilises);
-    info("Ce mois-ci : " + ab.utilises.toLocaleString("fr-FR") + " / " + ab.quota.toLocaleString("fr-FR")
-      + " caractères (reste " + reste.toLocaleString("fr-FR") + ")");
+    const part = Math.min(1, ab.utilises / ab.quota);
+    const bloc = el("div", "eleven-quota");
+    const barre = el("div", "eleven-barre");
+    const rempli = el("div", "eleven-rempli" + (part > 0.85 ? " presque" : ""));
+    rempli.style.width = (part * 100).toFixed(1) + "%";
+    barre.append(rempli);
+    let texte = ab.utilises.toLocaleString("fr-FR") + " / " + ab.quota.toLocaleString("fr-FR") + " caractères ce mois-ci";
+    if (ab.renouvellement) {
+      texte += " · renouvelé le " + new Date(ab.renouvellement * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
+    }
+    bloc.append(barre, el("div", "voix-info", texte));
+    panneauVoix.append(bloc);
+  } else if (ab && ab.erreur) {
+    info(ab.erreur);
   }
-  if (ab && ab.erreur) info(ab.erreur);
+
+  // La voix actuelle
+  const infos = d.choisie_infos;
+  const actuelle = el("div", "eleven-actuelle");
+  actuelle.append(el("span", "eleven-etiquette", "Voix actuelle"),
+    el("span", "voix-nom", infos ? infos.nom : (d.choisie ? "une voix non française : choisis-en une ci-dessous" : "aucune")));
+  if (infos && infos.details) actuelle.append(el("span", "voix-desc", infos.details));
+  panneauVoix.append(actuelle);
+
+  // Les filtres : genre, usage, recherche
+  const filtres = el("div", "eleven-filtres");
+  const puce = (libelle, actif, changer) => {
+    const b = el("button", "eleven-puce" + (actif ? " actif" : ""), libelle);
+    b.type = "button";
+    b.addEventListener("click", (e) => { e.stopPropagation(); changer(); filtresEleven.pages = 1; chargerVoix(); });
+    filtres.append(b);
+  };
+  puce("Toutes", !filtresEleven.genre, () => { filtresEleven.genre = ""; });
+  puce("Femmes", filtresEleven.genre === "female", () => { filtresEleven.genre = "female"; });
+  puce("Hommes", filtresEleven.genre === "male", () => { filtresEleven.genre = "male"; });
+  filtres.append(el("span", "eleven-separe", "|"));
+  puce("Conversation", filtresEleven.usage === "conversation", () => { filtresEleven.usage = "conversation"; });
+  puce("Tous usages", !filtresEleven.usage, () => { filtresEleven.usage = ""; });
+  panneauVoix.append(filtres);
+
+  const recherche = el("form", "eleven-recherche");
+  const champ = el("input", "voix-id");
+  champ.type = "search";
+  champ.placeholder = "Chercher : chaleureuse, jeune, drôle, grave…";
+  champ.value = filtresEleven.recherche;
+  const go = el("button", "voix-conseil", "Chercher");
+  go.type = "submit";
+  recherche.append(champ, go);
+  recherche.addEventListener("submit", (e) => {
+    e.preventDefault();
+    filtresEleven.recherche = champ.value.trim();
+    filtresEleven.pages = 1;
+    chargerVoix();
+  });
+  panneauVoix.append(recherche);
+
   if (d.erreur) {
     info("ElevenLabs : " + d.erreur + ".");
-    // Sans la permission de lire tes voix, on peut quand même en choisir une par son identifiant
-    info("Ou colle ici l'identifiant d'une voix (bouton « ID » sur la page de la voix, sur elevenlabs.io) :");
-    const rangee = document.createElement("div");
-    rangee.className = "voix-rangee";
-    const champ = document.createElement("input");
-    champ.type = "text";
-    champ.className = "voix-id";
-    champ.placeholder = "ex. 21m00Tcm4TlvDq8ikWAM";
-    champ.value = d.choisie || "";
-    const ok = document.createElement("button");
-    ok.type = "button";
-    ok.className = "voix-conseil";
-    ok.textContent = "Choisir";
-    ok.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      const r = await fetch("/voix/eleven", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: champ.value.trim() }),
-      });
-      if (r.ok) ajouterBulle("systeme", "Néo parle maintenant avec cette voix ElevenLabs.");
-      else ajouterBulle("erreur", "Identifiant de voix invalide.");
-      chargerVoix();
-    });
-    rangee.append(champ, ok);
-    panneauVoix.append(rangee);
     return;
   }
-  if (!d.voix.length) { info("Aucune voix dans ta bibliothèque ElevenLabs."); return; }
-  info("Ajoute d'autres voix depuis la « Voice Library » du site ElevenLabs : elles apparaîtront ici.");
-  for (const v of d.voix.slice(0, 40)) {
-    const rangee = document.createElement("div");
+  if (!d.voix.length) {
+    info("Aucune voix française ne correspond. Essaie un autre mot ou « Tous usages ».");
+    return;
+  }
+
+  // Les voix (extraits en français, gratuits)
+  const liste = el("div", "eleven-liste");
+  for (const v of d.voix) {
     const choisie = v.id === d.choisie;
-    rangee.className = "voix-rangee" + (choisie ? " actif" : "");
-    const ecouter = document.createElement("button");
+    const rangee = el("div", "voix-rangee" + (choisie ? " actif" : ""));
+    const ecouter = el("button", "voix-ecouter", "▶");
     ecouter.type = "button";
-    ecouter.className = "voix-ecouter";
-    ecouter.textContent = "▶";
-    ecouter.title = "Écouter l'extrait d'ElevenLabs (gratuit)";
+    ecouter.title = "Écouter un extrait (gratuit)";
     ecouter.disabled = !v.extrait;
     ecouter.addEventListener("click", (e) => { e.stopPropagation(); jouerExtrait(v.extrait, ecouter); });
-    const choisir = document.createElement("button");
+    const choisir = el("button", "voix-choisir");
     choisir.type = "button";
-    choisir.className = "voix-choisir";
-    const nom = document.createElement("span");
-    nom.className = "voix-nom";
-    nom.textContent = (choisie ? "● " : "") + v.nom + (v.francaise ? " 🇫🇷" : "");
-    const desc = document.createElement("span");
-    desc.className = "voix-desc";
-    desc.textContent = v.description;
-    choisir.append(nom, desc);
-    choisir.title = "Néo parlera avec cette voix";
+    const titreVoix = el("span", "voix-nom", (choisie ? "● " : "") + v.nom);
+    if (v.sous_titre) titreVoix.append(el("span", "eleven-sous-titre", " · " + v.sous_titre));
+    choisir.append(titreVoix, el("span", "voix-desc", v.details));
+    choisir.title = choisie ? "Voix actuelle" : "Néo parlera avec cette voix";
+    choisir.disabled = choisie;
     choisir.addEventListener("click", async (e) => {
       e.stopPropagation();
       const r = await fetch("/voix/eleven", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: v.id }),
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: v.id, nom: v.nom, details: v.details }),
       });
-      if (r.ok) ajouterBulle("systeme", "Néo parle maintenant avec la voix ElevenLabs " + v.nom + ".");
+      if (r.ok) ajouterBulle("systeme", "Néo parle maintenant avec la voix " + v.nom + " (ElevenLabs).");
       else ajouterBulle("erreur", "Impossible de choisir cette voix.");
       chargerVoix();
     });
     rangee.append(ecouter, choisir);
-    panneauVoix.append(rangee);
+    liste.append(rangee);
+  }
+  panneauVoix.append(liste);
+  if (d.encore) {
+    const plus = el("button", "voix-conseil", "Plus de voix");
+    plus.type = "button";
+    plus.addEventListener("click", (e) => { e.stopPropagation(); filtresEleven.pages += 1; chargerVoix(); });
+    panneauVoix.append(plus);
   }
 }
 
@@ -266,5 +323,5 @@ panneauVoix.addEventListener("click", (e) => e.stopPropagation());
 document.addEventListener("click", () => { panneauVoix.hidden = true; });
 
 // Mises à jour : le compteur toutes les 30 s (un changement de voix demandé à Néo arrive par app.js)
-setInterval(chargerVoix, 30000);
+setInterval(() => { if (panneauVoix.hidden) chargerVoix(); }, 30000);
 chargerVoix();
