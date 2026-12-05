@@ -260,7 +260,8 @@ main.focus:not(.parle) .fenetre:not(.active):not(#p-conversation), main.focus:no
 #noyau.conversation .halo { animation: onde 1.4s ease-out infinite; }
 #noyau.ecoute .oeil,
 #noyau.conversation .oeil { animation: cligne 6s infinite, pulse-oeil 1.2s ease-in-out infinite; }
-#noyau.conversation .halo { animation-duration: 0.9s; }   /* plus vif : pas besoin de dire « Néo » */
+#noyau.conversation .halo { animation-duration: 0.9s; }
+#noyau.parole, #noyau.reflexion { cursor: pointer; }   /* un clic coupe Néo */   /* plus vif : pas besoin de dire « Néo » */
 #noyau.parole .levre-bas { animation: parle 0.32s ease-in-out infinite alternate; }
 #noyau.parole .interieur { animation: bouche-ouverte 0.32s ease-in-out infinite alternate; }
 

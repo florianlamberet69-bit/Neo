@@ -1,60 +1,164 @@
-"""La voix de Néo : transforme du texte en parole (voix Edge, ou voix Windows en secours)."""
+"""La voix de Néo : transforme du texte en parole (voix Edge, ou voix Windows en secours).
+
+- Les phrases courtes sont gardées en mémoire (dossier data/voix_cache) : redites instantanément.
+- Néo peut être interrompu à tout moment (interrompre()) : il se tait aussitôt.
+"""
 import asyncio
 import ctypes
+import hashlib
 import os
 import queue
 import re
 import subprocess
 import tempfile
 import threading
+import time
 
 import edge_tts
 
 from neo import config, evenements
 
+DOSSIER_CACHE = config.DOSSIER_DATA / "voix_cache"
+CACHE_LONGUEUR_MAX = 160      # au-delà, la phrase n'est pas gardée (les longues réponses changent toujours)
+CACHE_FICHIERS_MAX = 600      # au-delà, on efface les plus anciens
+
+# Le « vocabulaire » de Néo : préparé au démarrage pour être dit sans aucun délai
+VOCABULAIRE = [
+    "Oui ?", "D'accord.", "C'est fait.", "C'est noté.", "Tout de suite.", "Je m'en occupe.", "Voilà.",
+    "Je regarde ça.", "Je cherche.", "Un instant.", "Tu confirmes ?", "Avec plaisir !", "Pas de souci.",
+    "Je coupe le micro.", "Je t'écoute, Florian.", "Me revoilà !", "À plus, Florian !", "Bonne nuit, Florian !",
+    "Je t'écoute.", "Je me tais.", "Pardon, je t'écoute.", "Je n'ai pas compris, tu peux répéter ?",
+    "Le son est coupé.", "Le son est remis.", "Je monte le son.", "Je baisse le son.",
+    "Morceau suivant.", "Morceau précédent.", "Pause.", "Je relance la musique.", "Session verrouillée.",
+    "Bonjour Florian !", "Salut Florian !", "Bonsoir Florian !", "De rien !", "Ça va bien, merci ! Et toi ?",
+]
+
 
 def _nettoyer(texte):
     """Retire ce qui se lit mal à voix haute : adresses web, symboles de mise en forme, puces."""
+    texte = re.sub(r"\[([^\]]+)\]\(https?://[^)\s]+\)", r"\1", texte)   # [titre](adresse) → titre
     texte = re.sub(r"https?://\S+", "", texte)
     texte = re.sub(r"[*_#`>|]", "", texte)
     texte = re.sub(r"^\s*[-•]\s+", "", texte, flags=re.MULTILINE)
     return texte.strip()
 
 
-def _jouer_mp3(chemin):
-    """Joue un fichier MP3 avec le lecteur intégré à Windows, et attend la fin."""
-    winmm = ctypes.windll.winmm
-    for commande in (f'open "{chemin}" type mpegvideo alias voix_neo',
-                     "play voix_neo wait",
-                     "close voix_neo"):
-        erreur = winmm.mciSendStringW(commande, None, 0, None)
-        if erreur:
-            winmm.mciSendStringW("close voix_neo", None, 0, None)
-            raise RuntimeError(f"lecture audio impossible (code {erreur})")
+# --- Interruption : chaque phrase porte un numéro de "génération" ; interrompre() passe à la suivante ---
+
+_generation = 0
+_en_cours = ""                # la phrase que Néo est en train de dire (pour reconnaître son propre écho)
+
+
+def interrompre():
+    """Néo se tait tout de suite : la phrase en cours s'arrête et celles en attente sont jetées."""
+    global _generation
+    _generation += 1
+
+
+def _perime(generation):
+    return generation != _generation
+
+
+def texte_en_cours():
+    return _en_cours
+
+
+def parle():
+    """True si Néo est en train de parler ou a encore des phrases à dire."""
+    return bool(_en_cours) or _a_fabriquer.unfinished_tasks > 0 or _a_jouer.unfinished_tasks > 0
+
+
+# --- Fabrication de l'audio (avec cache) ---
+
+_ecritures = 0
+
+
+def _ranger_cache():
+    """Garde le cache à une taille raisonnable : on efface les fichiers les moins récemment utilisés."""
+    try:
+        fichiers = sorted(DOSSIER_CACHE.glob("*.mp3"), key=lambda f: f.stat().st_mtime)
+        for f in fichiers[:max(0, len(fichiers) - CACHE_FICHIERS_MAX)]:
+            f.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _vers_mp3(texte, destination):
+    asyncio.run(edge_tts.Communicate(texte, config.VOIX_EDGE, rate=config.VITESSE_VOIX).save(destination))
 
 
 def _fabriquer_mp3(texte):
-    """Fabrique l'audio d'une phrase avec Edge et renvoie le chemin du fichier MP3 temporaire."""
+    """Fabrique l'audio d'une phrase. Renvoie (chemin du MP3, temporaire ?) : un fichier temporaire est à effacer."""
+    global _ecritures
+    if len(texte) <= CACHE_LONGUEUR_MAX:
+        cle = hashlib.sha1(f"{config.VOIX_EDGE}|{config.VITESSE_VOIX}|{texte}".encode("utf-8")).hexdigest()
+        chemin = DOSSIER_CACHE / f"{cle}.mp3"
+        if chemin.exists() and chemin.stat().st_size > 0:
+            try:
+                os.utime(chemin)              # « utilisé récemment » : il ne sera pas effacé
+            except OSError:
+                pass
+            return str(chemin), False
     fichier = tempfile.NamedTemporaryFile(suffix=".mp3", delete=False)
     fichier.close()
     try:
-        asyncio.run(edge_tts.Communicate(texte, config.VOIX_EDGE, rate=config.VITESSE_VOIX).save(fichier.name))
+        _vers_mp3(texte, fichier.name)
     except Exception:
         os.remove(fichier.name)
         raise
-    return fichier.name
+    if len(texte) <= CACHE_LONGUEUR_MAX:
+        try:
+            DOSSIER_CACHE.mkdir(parents=True, exist_ok=True)
+            os.replace(fichier.name, chemin)
+            _ecritures += 1
+            if _ecritures % 50 == 0:
+                _ranger_cache()
+            return str(chemin), False
+        except OSError:
+            pass                              # fichier occupé : on garde la version temporaire
+    return fichier.name, True
 
 
-def _parler_edge(texte):
-    """Fabrique la voix avec Edge, la joue, puis supprime le fichier temporaire."""
-    chemin = _fabriquer_mp3(texte)
+def preparer(phrases):
+    """Fabrique à l'avance l'audio de ces phrases (en arrière-plan), pour les dire sans délai."""
+    def travail():
+        for phrase in phrases:
+            phrase = _nettoyer(phrase)
+            if phrase and len(phrase) <= CACHE_LONGUEUR_MAX:
+                try:
+                    _fabriquer_mp3(phrase)
+                except Exception:
+                    return                    # pas d'internet : on réessaiera une autre fois
+    threading.Thread(target=travail, daemon=True).start()
+
+
+# --- Lecture (interruptible) ---
+
+def _jouer_mp3(chemin, generation):
+    """Joue un fichier MP3 avec le lecteur intégré à Windows, jusqu'à la fin ou jusqu'à une interruption."""
+    winmm = ctypes.windll.winmm
+    alias = f"voix_neo_{threading.get_ident()}"
+    etat = ctypes.create_unicode_buffer(32)
+    erreur = winmm.mciSendStringW(f'open "{chemin}" type mpegvideo alias {alias}', None, 0, None)
+    if erreur:
+        raise RuntimeError(f"lecture audio impossible (code {erreur})")
     try:
-        _jouer_mp3(chemin)
+        erreur = winmm.mciSendStringW(f"play {alias}", None, 0, None)
+        if erreur:
+            raise RuntimeError(f"lecture audio impossible (code {erreur})")
+        while True:
+            if _perime(generation):
+                winmm.mciSendStringW(f"stop {alias}", None, 0, None)
+                break
+            winmm.mciSendStringW(f"status {alias} mode", etat, 32, None)
+            if etat.value not in ("playing", "seeking", "not ready"):
+                break                         # "stopped" : la phrase est finie
+            time.sleep(0.03)
     finally:
-        os.remove(chemin)
+        winmm.mciSendStringW(f"close {alias}", None, 0, None)
 
 
-def _parler_windows(texte):
+def _parler_windows(texte, generation):
     """Fait parler la voix intégrée à Windows (fonctionne sans internet)."""
     script = (
         "[Console]::InputEncoding = [Text.Encoding]::UTF8; "
@@ -63,23 +167,49 @@ def _parler_windows(texte):
         f"$s.SelectVoice('{config.VOIX_SECOURS}'); "
         "$s.Speak([Console]::In.ReadToEnd())"
     )
-    subprocess.run(["powershell", "-NoProfile", "-Command", script],
-                   input=texte, text=True, encoding="utf-8", check=True)
+    processus = subprocess.Popen(["powershell", "-NoProfile", "-Command", script],
+                                 stdin=subprocess.PIPE, text=True, encoding="utf-8")
+    processus.stdin.write(texte)
+    processus.stdin.close()
+    while processus.poll() is None:
+        if _perime(generation):
+            processus.kill()
+            break
+        time.sleep(0.05)
+
+
+def _dire_maintenant(texte, chemin, temporaire, generation):
+    """Joue une phrase déjà fabriquée (ou la voix Windows si chemin est None)."""
+    global _en_cours
+    _en_cours = texte
+    try:
+        if chemin:
+            try:
+                _jouer_mp3(chemin, generation)
+            finally:
+                if temporaire:
+                    os.remove(chemin)
+        else:
+            _parler_windows(texte, generation)
+    finally:
+        _en_cours = ""
 
 
 def parler(texte):
-    """Dit le texte à voix haute : voix Edge si possible, sinon voix Windows."""
+    """Dit le texte à voix haute tout de suite (et attend la fin) : voix Edge si possible, sinon Windows."""
     texte = _nettoyer(texte)
     if not texte:
         return
+    generation = _generation
     try:
-        _parler_edge(texte)
+        chemin, temporaire = _fabriquer_mp3(texte)
     except Exception as erreur:
         print(f"   (voix Edge indisponible : {erreur} → voix Windows)")
-        try:
-            _parler_windows(texte)
-        except Exception as erreur_secours:
-            print(f"   (voix Windows indisponible aussi : {erreur_secours})")
+        chemin, temporaire = None, False
+    try:
+        _dire_maintenant(texte, chemin, temporaire, generation)
+    except Exception as erreur:
+        print(f"   (lecture impossible : {erreur})")
 
 
 # --- Parole "à la chaîne" : une phrase est fabriquée pendant que la précédente est jouée ---
@@ -93,14 +223,18 @@ _demarre = False
 def _fabricant():
     """Ouvrier n°1 : transforme chaque phrase en audio, sans attendre que la précédente soit jouée."""
     while True:
-        texte, sous_titre = _a_fabriquer.get()
+        texte, affiche, sous_titre, generation = _a_fabriquer.get()
         try:
-            try:
-                chemin = _fabriquer_mp3(texte)
-            except Exception as erreur:
-                print(f"   (voix Edge indisponible : {erreur} → voix Windows)")
-                chemin = None                     # le lecteur utilisera la voix Windows
-            _a_jouer.put((chemin, texte, sous_titre))
+            if _perime(generation):
+                continue                          # Néo a été interrompu : on jette la phrase
+            chemin, temporaire = None, False
+            if texte:
+                try:
+                    chemin, temporaire = _fabriquer_mp3(texte)
+                except Exception as erreur:
+                    print(f"   (voix Edge indisponible : {erreur} → voix Windows)")
+                    # chemin None : le lecteur utilisera la voix Windows
+            _a_jouer.put((chemin, temporaire, texte, affiche, sous_titre, generation))
         finally:
             _a_fabriquer.task_done()
 
@@ -108,18 +242,18 @@ def _fabricant():
 def _lecteur():
     """Ouvrier n°2 : joue les audios prêts, dans l'ordre, et annonce le sous-titre."""
     while True:
-        chemin, texte, sous_titre = _a_jouer.get()
+        chemin, temporaire, texte, affiche, sous_titre, generation = _a_jouer.get()
         try:
+            if _perime(generation):
+                if chemin and temporaire:
+                    os.remove(chemin)
+                continue
             evenements.emettre("etat", etat="parole")
             if sous_titre:
-                evenements.emettre("parole_phrase", texte=texte)
-            if chemin:
-                try:
-                    _jouer_mp3(chemin)
-                finally:
-                    os.remove(chemin)
-            else:
-                _parler_windows(texte)
+                # Le sous-titre garde les liens (cliquables), même s'ils ne sont pas lus à voix haute
+                evenements.emettre("parole_phrase", texte=affiche)
+            if texte:
+                _dire_maintenant(texte, chemin, temporaire, generation)
         except Exception as erreur:
             print(f"   (lecture impossible : {erreur})")
         finally:
@@ -129,18 +263,19 @@ def _lecteur():
 def dire(phrase, sous_titre=True):
     """Ajoute une phrase à la chaîne. sous_titre=False : dite mais pas affichée (ex. "Je regarde ça.")."""
     global _demarre
-    phrase = _nettoyer(phrase)
-    if not phrase:
+    affiche = (phrase or "").strip()
+    phrase = _nettoyer(affiche)
+    if not phrase and not (sous_titre and affiche):
         return
     with _demarrage:
         if not _demarre:
             threading.Thread(target=_fabricant, daemon=True).start()
             threading.Thread(target=_lecteur, daemon=True).start()
             _demarre = True
-    _a_fabriquer.put((phrase, sous_titre))
+    _a_fabriquer.put((phrase, affiche, sous_titre, _generation))
 
 
 def attendre_fin():
-    """Attend que toutes les phrases aient été fabriquées ET jouées."""
+    """Attend que toutes les phrases aient été fabriquées ET jouées (ou jetées après une interruption)."""
     _a_fabriquer.join()
     _a_jouer.join()

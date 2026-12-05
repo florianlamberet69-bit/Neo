@@ -1,10 +1,11 @@
 """Le cerveau de Néo : discute avec Claude et lui donne des outils (mémoire, recherche web)."""
+import threading
 from datetime import datetime
 
 import anthropic
 
 from neo import (agenda, agents, config, consommation, discussions, evenements, fiches, fichiers_pc, memoire,
-                 meteo, pc, personnalite)
+                 meteo, pc, personnalite, reponses_rapides, routage)
 
 # La fiche "rubrique", commune aux outils memoriser et classer
 _RUBRIQUE = {
@@ -197,10 +198,13 @@ OUTILS = [
         "name": "fichiers",
         "description": (
             "Les fichiers du PC de Florian (son dossier personnel : Bureau, Documents, Téléchargements, OneDrive...). "
-            "chercher = trouver un fichier ou dossier par des mots de son nom ; lister = voir le contenu d'un dossier ; "
-            "lire = lire le texte d'un document (txt, Word, PDF, Excel, LibreOffice...) pour le résumer ou répondre ; "
-            "ouvrir = l'ouvrir à l'écran avec son application habituelle (ou un dossier dans l'explorateur) ; "
-            "montrer = l'afficher sélectionné dans l'explorateur. Lecture seule : rien n'est modifié ni supprimé."
+            "chercher = trouver un fichier ou dossier par des mots de son nom (dans_contenu=true : par des mots "
+            "écrits DANS les documents) ; lister = voir le contenu d'un dossier ; lire = lire un document (txt, "
+            "Word, PDF, Excel, LibreOffice) et aussi voir une image ou un PDF scanné ; ouvrir = l'ouvrir à l'écran "
+            "avec son application habituelle (ou un dossier dans l'explorateur) ; montrer = l'afficher sélectionné "
+            "dans l'explorateur. Ranger (avec confirmation de Florian, l'outil te dira quand) : creer (fichier "
+            ".txt/.md/.csv/.docx avec un contenu), creer_dossier, renommer, deplacer et copier (plusieurs fichiers "
+            "d'un coup vers un dossier). Rien n'est jamais supprimé ni écrasé."
         ),
         "eager_input_streaming": True,
         "input_schema": {
@@ -215,6 +219,40 @@ OUTILS = [
                               "description": "Pour chercher : un ou plusieurs mots du nom (ex. « facture edf »)."},
                 "debut": {"type": "integer", "minimum": 0,
                           "description": "Pour lire la suite d'un long document : position indiquée par l'outil."},
+                "dans_contenu": {"type": "boolean",
+                                 "description": "Pour chercher : true = chercher les mots dans le texte des documents."},
+                "chemins": {"type": "array", "items": {"type": "string"},
+                            "description": "Pour deplacer/copier : les chemins complets des fichiers ou dossiers."},
+                "destination": {"type": "string",
+                                "description": "Pour deplacer/copier/creer/creer_dossier : le dossier d'arrivée."},
+                "nom": {"type": "string",
+                        "description": "Pour creer/creer_dossier/renommer : le nouveau nom (ex. « Résumé contrat.docx »)."},
+                "contenu": {"type": "string", "description": "Pour creer : le texte du nouveau fichier."},
+                "confirme": {"type": "boolean",
+                             "description": "true seulement si Florian vient de répondre oui à ta demande de confirmation."},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "reponses_rapides",
+        "description": (
+            "Mémorise une réponse que Néo dira ensuite INSTANTANÉMENT (sans réfléchir) quand Florian pose "
+            "la même question. Pour des informations fixes : un code, une adresse, un numéro, une habitude "
+            "(« Quel est le code du portail ? » → « C'est 1234. »). Jamais pour ce qui change (météo, "
+            "actualité, heure). ajouter = nouvelle réponse (remplace l'ancienne si la question existe) ; "
+            "lister ; supprimer."
+        ),
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["ajouter", "lister", "supprimer"]},
+                "questions": {"type": "array", "items": {"type": "string"},
+                              "description": ("La question telle que Florian la pose, et 2 à 4 variantes "
+                                              "naturelles (« c'est quoi le code du portail », ...).")},
+                "reponse": {"type": "string", "description": "La réponse à dire, courte et naturelle, à l'oral."},
+                "id": {"type": "string", "description": "Pour supprimer : l'identifiant donné par « lister »."},
             },
             "required": ["action"],
         },
@@ -308,7 +346,14 @@ RECHERCHE_WEB = {
 }
 
 # Sécurité : nombre maximum d'allers-retours avec les outils pour une seule réponse
-MAX_ETAPES = 5
+MAX_ETAPES = 6
+
+# « Stop ! » : Florian peut interrompre la réponse en cours (pas les tâches automatiques)
+_interruption = threading.Event()
+
+
+def interrompre():
+    _interruption.set()
 
 
 def _lire_texte(bloc, champ):
@@ -561,14 +606,36 @@ def _executer_outil(bloc, automatique=False):
         evenements.emettre("pc_action", texte=texte.splitlines()[0] if entree.get("action") != "infos" else "infos lues")
         return {**resultat, "content": texte}
 
+    if bloc.name == "reponses_rapides":
+        entree = bloc.input if isinstance(bloc.input, dict) else {}
+        action = entree.get("action")
+        if action == "lister":
+            return {**resultat, "content": reponses_rapides.decrire()}
+        if action == "supprimer":
+            if reponses_rapides.supprimer(str(entree.get("id", "")).strip("[] ")):
+                return {**resultat, "content": "Réponse oubliée."}
+            return {**resultat, "is_error": True, "content": "Identifiant introuvable. " + reponses_rapides.decrire()}
+        if action == "ajouter":
+            questions = entree.get("questions")
+            fiche = reponses_rapides.ajouter(questions if isinstance(questions, list) else [], entree.get("reponse"))
+            if fiche is None:
+                return {**resultat, "is_error": True, "content": "Il faut au moins une question et une réponse."}
+            evenements.emettre("info", message=f"Réponse instantanée mémorisée : « {fiche['questions'][0]} »")
+            return {**resultat, "content": "C'est mémorisé : la prochaine fois, je répondrai instantanément."}
+        return {**resultat, "is_error": True, "content": "Action inconnue : ajouter, lister ou supprimer."}
+
     if bloc.name == "fichiers":
         entree = bloc.input if isinstance(bloc.input, dict) else {}
         action = entree.get("action")
-        texte, erreur = fichiers_pc.executer(action, entree.get("chemin"), entree.get("recherche"), entree.get("debut"))
+        texte, erreur = fichiers_pc.executer(
+            action, entree.get("chemin"), entree.get("recherche"), entree.get("debut"),
+            dans_contenu=entree.get("dans_contenu") is True, chemins=entree.get("chemins"),
+            destination=entree.get("destination"), nom=entree.get("nom"), contenu=entree.get("contenu"),
+            confirme=entree.get("confirme") is True)
         if erreur:
             return {**resultat, "is_error": True, "content": erreur}
-        if action in ("ouvrir", "montrer"):
-            evenements.emettre("pc_action", texte=texte)
+        if action in ("ouvrir", "montrer", "creer", "creer_dossier", "renommer", "deplacer", "copier"):
+            evenements.emettre("pc_action", texte=texte.splitlines()[0])
         return {**resultat, "content": texte}
 
     return {**resultat, "is_error": True, "content": f"Outil inconnu : {bloc.name}"}
@@ -649,6 +716,9 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
     # L'IA choisie dans l'interface, et ses réglages
     modele = automatique.get("modele") if automatique and automatique.get("modele") in config.MODELES \
         else consommation.modele_actuel()
+    # Une petite demande (« monte le son », « ouvre Spotify »...) : l'IA rapide suffit, et répond plus vite
+    if automatique is None and routage.est_simple(_question_en_cours):
+        modele = routage.modele_rapide(modele)
     outils = [o for o in OUTILS if automatique is None or o["name"] not in OUTILS_INTERDITS_AUTO]
     reglages = {}
     recherche_web = RECHERCHE_WEB
@@ -659,7 +729,13 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
         # Si Claude refuse une demande, un autre modèle prend le relais
         reglages = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
 
+    interruptible = automatique is None
+    if interruptible:
+        _interruption.clear()
+    interrompu = False
+
     for _ in range(MAX_ETAPES):
+        courant = []                            # le texte reçu pendant cette étape (gardé si on interrompt)
         # "stream" = la réponse arrive morceau par morceau, comme quelqu'un qui tape
         with client.beta.messages.stream(
             model=modele,
@@ -671,8 +747,12 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
             **reglages,
         ) as stream:
             for evenement in stream:
+                if interruptible and _interruption.is_set():
+                    interrompu = True           # quitter le « with » coupe la connexion : Claude s'arrête
+                    break
                 # Un morceau de texte arrive → on l'annonce
                 if evenement.type == "text":
+                    courant.append(evenement.text)
                     evenements.emettre("texte", morceau=evenement.text)
                 # Claude lance une recherche web → on l'annonce
                 # (on vérifie le nom : d'autres outils serveur peuvent tourner en coulisses)
@@ -680,7 +760,12 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
                       and evenement.content_block.type == "server_tool_use"
                       and getattr(evenement.content_block, "name", None) == "web_search"):
                     evenements.emettre("recherche_debut")
-            reponse = stream.get_final_message()
+            if not interrompu:
+                reponse = stream.get_final_message()
+
+        if interrompu:
+            textes.append("".join(courant))
+            break
 
         # On compte les tokens (au nom du modèle qui a vraiment répondu, en cas de relais)
         servi = getattr(reponse, "model", None)
@@ -710,6 +795,10 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
         if reponse.stop_reason != "tool_use":
             break
 
+        if interruptible and _interruption.is_set():
+            interrompu = True
+            break
+
         # Claude a demandé un outil : on lui rend sa demande + le résultat, et il continue
         messages.append({"role": "assistant", "content": reponse.content})
         messages.append({"role": "user", "content": [
@@ -717,6 +806,10 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
         ]})
 
     evenements.emettre("fin_reponse")
+
+    if interrompu:
+        texte = "\n".join(t for t in textes if t.strip())
+        return (texte + " […]" if texte else "") + " (interrompu par Florian)"
 
     # On annonce les sources web (5 maximum)
     if sources:

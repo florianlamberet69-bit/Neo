@@ -23,6 +23,32 @@ FIN_CONVERSATION = {"c'est bon merci", "c'est bon", "merci c'est bon", "merci c'
                     "laisse tomber", "non merci", "fin de la conversation", "à plus", "merci"}
 
 
+# « Stop » : pour interrompre Néo pendant qu'il parle (phrase courte contenant l'un de ces mots)
+MOTS_STOP = {"stop", "arrête", "arrete", "arrêtes", "tais", "taistoi", "chut", "suffit", "silence", "attends",
+             "stoppe", "pause"}
+
+
+def _mots(phrase):
+    return re.findall(r"[a-zàâäçéèêëîïôöûùüÿœ]+", (phrase or "").lower().replace("-", ""))
+
+
+def est_stop(phrase):
+    """True pour « stop », « tais-toi », « arrête Néo », « ça suffit »... (phrase de 4 mots au plus)."""
+    mots = _mots(phrase)
+    return 0 < len(mots) <= 4 and any(m in MOTS_STOP for m in mots)
+
+
+def est_echo(phrase, en_train_de_dire):
+    """True si le micro a sans doute entendu Néo lui-même (ses mots d'arrêt sont dans ce qu'il dit)."""
+    dits = set(_mots(en_train_de_dire))
+    entendus = _mots(phrase)
+    if not dits or not entendus:
+        return False
+    if any(m in MOTS_STOP and m in dits for m in entendus):
+        return True
+    return sum(m in dits for m in entendus) / len(entendus) >= 0.8 and len(entendus) >= 3
+
+
 def prochaine_fin_conversation():
     """Heure jusqu'à laquelle Néo reste en conversation après une réponse (inf = illimité, 0 = jamais)."""
     duree = config.DUREE_CONVERSATION

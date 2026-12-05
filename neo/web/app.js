@@ -192,6 +192,14 @@ flux.onmessage = (e) => {
     case "sources":
       ajouterSources(a.liste);
       break;
+    case "info":
+      ajouterBulle("systeme", a.message);
+      break;
+    case "interruption":
+      ajouterBulle("systeme", "⏹ Interrompu.");
+      bulleNeo = null;
+      sousTitres = false;
+      break;
     case "avertissement":
       ajouterBulle("systeme", a.message);
       break;
@@ -204,12 +212,36 @@ flux.onmessage = (e) => {
   }
 };
 
+// --- Couper Néo : clic sur son visage, ou Échap, pendant qu'il réfléchit ou parle ---
+function neoOccupe() {
+  return noyau.classList.contains("parole") || noyau.classList.contains("reflexion");
+}
+
+async function interrompreNeo() {
+  if (!neoOccupe()) return false;
+  await fetch("/interrompre", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  return true;
+}
+
+noyau.addEventListener("click", interrompreNeo);
+addEventListener("keydown", (e) => {     // Échap : d'abord couper Néo s'il parle (sinon, les fenêtres)
+  if (e.key === "Escape" && neoOccupe()) {
+    e.stopImmediatePropagation();
+    interrompreNeo();
+  }
+}, true);
+
 // --- Bouton micro ---
 function afficherMicro(actif) {
   microActif = actif;
   boutonMicro.classList.toggle("actif", actif);
   document.getElementById("micro-etat").textContent = actif ? "ON" : "OFF";
-  boutonMicro.title = actif ? "Micro allumé : dis « Néo » puis ta demande" : "Micro éteint : clique pour l'allumer";
+  boutonMicro.title = actif ? "Micro allumé : dis « Néo » puis ta demande (« stop » pour le couper)"
+                            : "Micro éteint : clique pour l'allumer";
 }
 
 boutonMicro.addEventListener("click", async () => {

@@ -65,7 +65,7 @@ if (!calme) dessinerParticules();
 // --- 3. Onde sonore sous le noyau ---
 const onde = document.getElementById("onde");
 const octx = onde.getContext("2d");
-const AMPLEUR = { veille: 3, ecoute: 8, reflexion: 5, parole: 20, calibrage: 5 };
+const AMPLEUR = { veille: 3, ecoute: 8, conversation: 10, reflexion: 5, parole: 20, calibrage: 5 };
 let ampleur = 3, t = 0;
 
 function dessinerOnde() {
@@ -150,6 +150,7 @@ new ResizeObserver(() => {
 // Comment Néo "pense" selon son état : nombre d'influx par seconde, vitesse, couleur
 const REGLAGES_RESEAU = {
   veille: { influx: 5, vitesse: 0.6, rotation: 0.12 }, ecoute: { influx: 9, vitesse: 0.9, rotation: 0.18 },
+  conversation: { influx: 11, vitesse: 1.0, rotation: 0.2 },
   reflexion: { influx: 28, vitesse: 1.8, rotation: 0.45 }, parole: { influx: 14, vitesse: 1.2, rotation: 0.25, or: true },
 };
 

@@ -21,6 +21,11 @@ MODELES = {
 PRIX_RECHERCHE_WEB = 10 / 1000       # 10 $ pour 1 000 recherches
 TAUX_EURO_SECOURS = 0.93             # 1 $ en euros, si le taux du jour est introuvable
 
+# Les petites demandes (« monte le son », « ouvre Spotify », « bonjour »...) vont à l'IA rapide,
+# qui répond plus vite et coûte moins cher. False = toujours l'IA choisie dans l'interface
+ROUTAGE_RAPIDE = True
+MODELE_RAPIDE = "claude-haiku-5-5"
+
 # Niveau de réflexion : "low" = rapide et économique, "high" = plus approfondi
 EFFORT = "low"
 
@@ -58,7 +63,10 @@ VOIX_EDGE = "fr-FR-YvetteNeural"
 VITESSE_VOIX = "+15%"
 # Écoute : combien de secondes de silence signifient "j'ai fini de parler"
 # (plus grand = tu peux faire des pauses, mais Néo attend un peu plus avant de répondre)
-SILENCE_FIN_PHRASE = 0.8
+SILENCE_FIN_PHRASE = 1.3
+# Si ta phrase s'arrête sur un mot qui annonce une suite (« et », « de », « parce que », « euh »...),
+# Néo attend que tu reprennes, jusqu'à ce nombre de secondes, puis recolle les morceaux
+DELAI_SUITE_PHRASE = 4
 # Mode conversation : après une réponse, Néo continue d'écouter sans qu'on redise son nom,
 # jusqu'à ce que tu dises « c'est bon merci » (None = illimité, 30 = 30 s de silence max, 0 = désactivé)
 DUREE_CONVERSATION = None

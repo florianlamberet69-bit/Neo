@@ -1,7 +1,7 @@
 """Ce que les modes texte et voix ont en commun : poser une question à Néo et gérer l'historique."""
 import anthropic
 
-from neo import cerveau, memoire
+from neo import cerveau, evenements, memoire, reponses_rapides
 
 
 def _appeler(conversation, vocal=False, automatique=None):
@@ -24,6 +24,14 @@ def _appeler(conversation, vocal=False, automatique=None):
 def demander(historique, question, vocal=False):
     """Pose la question à Néo. Renvoie (texte de la réponse, message d'erreur ou None)."""
     historique.append({"role": "user", "content": question})
+    # Une réponse instantanée (commande simple, heure, réponse mémorisée) : pas besoin d'appeler Claude
+    rapide = reponses_rapides.trouver(question)
+    if rapide:
+        evenements.emettre("texte", morceau=rapide)
+        evenements.emettre("fin_reponse")
+        historique.append({"role": "assistant", "content": rapide})
+        memoire.sauver_historique(historique)
+        return rapide, None
     texte, erreur = _appeler(memoire.messages_recents(historique), vocal=vocal)
     if texte:
         historique.append({"role": "assistant", "content": texte})
