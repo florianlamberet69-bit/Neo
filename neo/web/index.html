@@ -14,8 +14,9 @@
   </div>
 
   <header>
-    <div class="logo">◢ N É O ◣</div>
-    <div id="statut">SYSTÈME EN LIGNE</div>
+    <div class="logo">◢ N É O ◣ <span id="statut" title="Système en ligne"></span></div>
+    <!-- Les IA : tokens et coût du mois. Un clic = Néo passe sur cette IA -->
+    <div id="ia-cartes"></div>
     <div class="entete-droite">
       <span id="horloge"></span>
       <button id="texte-moins" class="bouton-entete" type="button" title="Texte plus petit">A−</button>
@@ -28,59 +29,120 @@
   <main>
     <section id="centre">
       <div id="noyau" class="veille">
-        <div class="anneau a1"></div>
-        <div class="anneau a2"></div>
-        <div class="anneau a3"></div>
+        <canvas id="reseau"></canvas>   <!-- le réseau neuronal en 3D, partie arrière (effets.js) -->
         <div class="halo"></div>
-        <svg class="tete" viewBox="0 0 200 240" role="img" aria-label="Visage holographique de Néo">
-          <defs>
-            <clipPath id="forme-tete">
-              <polygon points="100,8 140,20 166,50 176,98 170,140 154,180 130,210 100,230 70,210 46,180 30,140 24,98 34,50 60,20"/>
-            </clipPath>
-          </defs>
-          <!-- Le contour du visage -->
-          <polygon class="contour" points="100,8 140,20 166,50 176,98 170,140 154,180 130,210 100,230 70,210 46,180 30,140 24,98 34,50 60,20"/>
-          <!-- Les facettes : le maillage "fil de fer" -->
-          <g class="facettes">
-            <polyline points="60,20 100,44 140,20"/>
-            <line x1="100" y1="8" x2="100" y2="88"/>
-            <polyline points="34,50 100,44 166,50"/>
-            <polyline points="24,98 54,84 100,88 146,84 176,98"/>
-            <polyline points="34,50 54,84 60,20"/>
-            <polyline points="166,50 146,84 140,20"/>
-            <polyline points="30,140 62,120 100,124 138,120 170,140"/>
-            <polyline points="54,84 62,120 46,180"/>
-            <polyline points="146,84 138,120 154,180"/>
-            <polyline points="62,120 80,160 100,124 120,160 138,120"/>
-            <polyline points="46,180 80,160 70,210"/>
-            <polyline points="154,180 120,160 130,210"/>
-            <polyline points="80,160 100,196 120,160"/>
-            <polyline points="70,210 100,196 130,210"/>
-            <line x1="100" y1="196" x2="100" y2="230"/>
-          </g>
-          <!-- Les yeux -->
-          <polygon class="oeil" points="56,100 86,92 92,104 62,110"/>
-          <polygon class="oeil" points="144,100 114,92 108,104 138,110"/>
-          <!-- Le nez -->
-          <polyline class="nez" points="100,104 94,138 106,138"/>
-          <!-- La bouche : 5 barres -->
-          <g class="bouche">
-            <rect x="81" y="170" width="6" height="5"/>
-            <rect x="89" y="170" width="6" height="5"/>
-            <rect x="97" y="170" width="6" height="5"/>
-            <rect x="105" y="170" width="6" height="5"/>
-            <rect x="113" y="170" width="6" height="5"/>
-          </g>
-          <!-- La ligne de scan, limitée à la forme du visage -->
-          <g clip-path="url(#forme-tete)">
-            <rect class="scan" x="0" y="0" width="200" height="3"/>
-          </g>
-        </svg>
+        <div class="tete" role="img" aria-label="Visage holographique de Néo">
+          <div class="tete-3d">
+          <!-- Couche 1 (tout au fond) : le col du casque -->
+          <svg class="couche couche-fond" viewBox="0 0 200 240" aria-hidden="true">
+            <defs>
+              <!-- Les dégradés, partagés par toutes les couches -->
+              <linearGradient id="grad-visage" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" class="stop-etat" stop-opacity="0.22"/>
+                <stop offset="1" stop-color="#b45cff" stop-opacity="0.14"/>
+              </linearGradient>
+              <linearGradient id="grad-contour" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" class="stop-etat"/>
+                <stop offset="1" stop-color="#b45cff"/>
+              </linearGradient>
+              <linearGradient id="grad-plaque" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#3a1670" stop-opacity="0.92"/>
+                <stop offset="1" stop-color="#12052a" stop-opacity="0.92"/>
+              </linearGradient>
+              <radialGradient id="grad-lumiere" cx="0.5" cy="0.45" r="0.5">
+                <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
+                <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+              </radialGradient>
+              <radialGradient id="grad-coeur" cx="0.5" cy="0.5" r="0.5">
+                <stop offset="0" stop-color="#fff3c4"/>
+                <stop offset="1" stop-color="#ffc65c"/>
+              </radialGradient>
+              <pattern id="trame-holo" width="4" height="4" patternUnits="userSpaceOnUse">
+                <rect width="4" height="1" class="trame"/>
+              </pattern>
+              <clipPath id="forme-tete"><path d="M100,30 C139,30 165,58 165,104 C165,142 156,170 138,188 C125,199 113,203 100,203 C87,203 75,199 62,188 C44,170 35,142 35,104 C35,58 61,30 100,30 Z"/></clipPath>
+              <clipPath id="forme-oeil-g"><path d="M60,105 L68,99 L90,100 L93,105 L86,110 L64,110 Z"/></clipPath>
+              <clipPath id="forme-oeil-d"><path d="M140,105 L132,99 L110,100 L107,105 L114,110 L136,110 Z"/></clipPath>
+            </defs>
+            <path class="plaque" d="M72,194 L68,240 L132,240 L128,194 Z"/>
+            <path class="aretes" d="M70,212 H130 M69,226 H131"/>
+          </svg>
+
+          <!-- Couche 2 : le visage, avec sa trame d'hologramme et la ligne de scan -->
+          <svg class="couche couche-visage" viewBox="0 0 200 240" aria-hidden="true">
+            <path class="contour" d="M100,30 C139,30 165,58 165,104 C165,142 156,170 138,188 C125,199 113,203 100,203 C87,203 75,199 62,188 C44,170 35,142 35,104 C35,58 61,30 100,30 Z"/>
+            <path d="M100,30 C139,30 165,58 165,104 C165,142 156,170 138,188 C125,199 113,203 100,203 C87,203 75,199 62,188 C44,170 35,142 35,104 C35,58 61,30 100,30 Z" fill="url(#trame-holo)"/>
+            <ellipse cx="100" cy="122" rx="54" ry="66" fill="url(#grad-lumiere)"/>
+            <path class="jonctions" d="M56,140 L70,150 L86,150 M144,140 L130,150 L114,150 M64,176 C80,189 120,189 136,176 M100,186 V201"/>
+            <g clip-path="url(#forme-tete)"><rect class="scan" x="0" y="0" width="200" height="3"/></g>
+          </svg>
+
+          <!-- Couche 3 : les traits (front, sourcils, yeux, nez, bouche) -->
+          <svg class="couche couche-traits" viewBox="0 0 200 240" aria-hidden="true">
+            <g class="circuits">
+              <path d="M78,66 H90 L94,70 M122,66 H110 L106,70 M100,58 V64"/>
+              <circle cx="94" cy="70" r="1.3"/><circle cx="106" cy="70" r="1.3"/>
+            </g>
+            <circle class="energie" cx="100" cy="72" r="2.6"/>
+            <path class="sourcil" d="M60,92 L90,89"/>
+            <path class="sourcil" d="M140,92 L110,89"/>
+            <g class="oeil">
+              <path class="oeil-fond" d="M60,105 L68,99 L90,100 L93,105 L86,110 L64,110 Z"/>
+              <g clip-path="url(#forme-oeil-g)"><g class="regard">
+                <circle class="iris" cx="77" cy="104.5" r="5.8"/>
+                <circle class="iris-gradue" cx="77" cy="104.5" r="3.9"/>
+                <circle cx="77" cy="104.5" r="2.2" fill="url(#grad-coeur)"/>
+                <circle class="reflet" cx="79" cy="102.5" r="0.9"/>
+              </g></g>
+            </g>
+            <g class="oeil">
+              <path class="oeil-fond" d="M140,105 L132,99 L110,100 L107,105 L114,110 L136,110 Z"/>
+              <g clip-path="url(#forme-oeil-d)"><g class="regard">
+                <circle class="iris" cx="123" cy="104.5" r="5.8"/>
+                <circle class="iris-gradue" cx="123" cy="104.5" r="3.9"/>
+                <circle cx="123" cy="104.5" r="2.2" fill="url(#grad-coeur)"/>
+                <circle class="reflet" cx="125" cy="102.5" r="0.9"/>
+              </g></g>
+            </g>
+            <path class="nez" d="M100,112 L97,134 L100,137 L103,134"/>
+            <g class="bouche">
+              <ellipse class="interieur" cx="100" cy="164.5" rx="11" ry="2"/>
+              <path class="levre-haut" d="M83,161.5 Q100,166.5 117,161.5"/>
+              <path class="levre-bas" d="M87,164 Q100,168.5 113,164"/>
+              <path class="sourire" d="M81,159 Q82,162 84.5,162 M119,159 Q118,162 115.5,162"/>
+            </g>
+          </svg>
+
+          <!-- Couche 4 (tout devant) : le casque, plus léger, qui laisse le front et les joues visibles -->
+          <svg class="couche couche-casque" viewBox="0 0 200 240" aria-hidden="true">
+            <path class="plaque" d="M36,90 L36,60 L56,32 L82,16 L118,16 L144,32 L164,60 L164,90 L152,84 L152,62 L136,48 L64,48 L48,62 L48,84 Z"/>
+            <path class="plaque crete" d="M91,16 L100,0 L109,16 Z"/>
+            <path class="plaque" d="M29,100 L45,94 L47,130 L41,150 L33,146 L27,128 Z"/>
+            <path class="plaque" d="M171,100 L155,94 L153,130 L159,150 L167,146 L173,128 Z"/>
+            <path class="aretes" d="M100,16 V48 M56,32 L64,48 M144,32 L136,48 M36,60 L48,62 M164,60 L152,62"/>
+            <path class="aretes or" d="M64,48 H136"/>
+            <path class="aretes magenta" d="M82,16 L86,24 H114 L118,16 M41,150 L44,157 M159,150 L156,157"/>
+            <path class="aerations" d="M32,112 L42,110 M32,120 L42,118 M32,128 L42,126 M34,136 L41,135 M168,112 L158,110 M168,120 L158,118 M168,128 L158,126 M166,136 L159,135"/>
+            <path class="bandeau" d="M72,38 H128"/>
+            <g class="module">
+              <polygon class="module-fond" points="35.0,118.0 28.5,129.3 15.5,129.3 9.0,118.0 15.5,106.7 28.5,106.7"/>
+              <circle class="module-anneau" cx="22" cy="118" r="8"/>
+              <circle class="module-coeur" cx="22" cy="118" r="3.2"/>
+              <path class="antenne" d="M22,105 L17,80"/><circle class="antenne-bout" cx="17" cy="80" r="2"/>
+            </g>
+            <g class="module">
+              <polygon class="module-fond" points="191.0,118.0 184.5,129.3 171.5,129.3 165.0,118.0 171.5,106.7 184.5,106.7"/>
+              <circle class="module-anneau" cx="178" cy="118" r="8"/>
+              <circle class="module-coeur" cx="178" cy="118" r="3.2"/>
+              <path class="antenne" d="M178,105 L183,80"/><circle class="antenne-bout" cx="183" cy="80" r="2"/>
+            </g>
+          </svg>
+          </div>
+        </div>
+        <canvas id="reseau-avant"></canvas>   <!-- la partie du réseau qui passe devant le visage -->
       </div>
       <div id="etat">EN VEILLE</div>
       <canvas id="onde" width="400" height="60"></canvas>
-      <!-- Les IA : tokens et coût du mois. Un clic = Néo passe sur cette IA -->
-      <div id="ia-cartes"></div>
       <!-- Le micro : un clic pour l'allumer ou l'éteindre -->
       <button id="micro" type="button" title="Micro éteint">
         <svg class="icone-micro" viewBox="0 0 24 24" aria-hidden="true">

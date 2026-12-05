@@ -20,7 +20,8 @@ async function chargerConsommation() {
     const carte = document.createElement("button");
     carte.type = "button";
     carte.className = "ia-carte" + (m.actif ? " actif" : "");
-    carte.title = m.actif ? "IA utilisée par Néo" : "Passer Néo sur " + m.nom;
+    carte.title = `${m.nom} (${m.role}) · ${formaterTokens(m.tokens)} tokens ce mois-ci\n`
+      + (m.actif ? "IA utilisée par Néo" : "Clic : passer Néo sur " + m.nom);
     const ligne = (classe, texte) => {
       const span = document.createElement("span");
       span.className = classe;

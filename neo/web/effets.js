@@ -93,6 +93,141 @@ function dessinerOnde() {
 }
 if (!calme) dessinerOnde();
 
+// --- 3 bis. Le réseau neuronal en 3D autour du visage ---
+// Trois anneaux de neurones en orbite, vus en perspective. Ce qui est derrière la tête est dessiné
+// sur le canvas "reseau" (sous le visage), ce qui est devant sur "reseau-avant" (par-dessus).
+const reseauArriere = document.getElementById("reseau").getContext("2d");
+const reseauAvant = document.getElementById("reseau-avant").getContext("2d");
+const COULEURS_NEURONES = ["#00e5ff", "#b45cff", "#ff4fd8", "#ffc65c", "#3dffa8"];
+const neurones = [], synapses = [], influx = [];
+let tailleReseau = 0;
+
+// Fabrique un anneau de neurones (en 3D, rayon 1), incliné de deux angles
+function anneauNeurones(nombre, inclinaisonX, inclinaisonZ) {
+  const debut = neurones.length;
+  for (let i = 0; i < nombre; i++) {
+    const a = (i / nombre) * 2 * Math.PI + Math.random() * 0.15;
+    const r = 0.92 + Math.random() * 0.16, h = (Math.random() - 0.5) * 0.12;
+    let x = Math.cos(a) * r, y = h, z = Math.sin(a) * r;
+    [x, y] = [x * Math.cos(inclinaisonZ) - y * Math.sin(inclinaisonZ), x * Math.sin(inclinaisonZ) + y * Math.cos(inclinaisonZ)];
+    [y, z] = [y * Math.cos(inclinaisonX) - z * Math.sin(inclinaisonX), y * Math.sin(inclinaisonX) + z * Math.cos(inclinaisonX)];
+    neurones.push({ x, y, z, couleur: COULEURS_NEURONES[i % COULEURS_NEURONES.length], energie: 0 });
+  }
+  for (let i = 0; i < nombre; i++) {                     // chaque neurone est relié à ses 2 voisins suivants
+    synapses.push([debut + i, debut + ((i + 1) % nombre)], [debut + i, debut + ((i + 2) % nombre)]);
+  }
+}
+const anneaux = [];
+for (const [nombre, inclX, inclZ] of [[26, 0.32, 0], [22, 0.32, -1.05], [22, 0.32, 1.05]]) {
+  anneaux.push([neurones.length, nombre]);
+  anneauNeurones(nombre, inclX, inclZ);
+}
+// Des ponts entre chaque paire d'anneaux (vers le neurone le plus proche de l'autre anneau)
+for (const [debutA, nombreA] of anneaux) {
+  for (const [debutB, nombreB] of anneaux) {
+    if (debutA >= debutB) continue;
+    for (let i = debutA; i < debutA + nombreA; i += 2) {
+      let meilleur = debutB, distance = Infinity;
+      for (let j = debutB; j < debutB + nombreB; j++) {
+        const d = Math.hypot(neurones[i].x - neurones[j].x, neurones[i].y - neurones[j].y, neurones[i].z - neurones[j].z);
+        if (d < distance) { distance = d; meilleur = j; }
+      }
+      if (distance < 0.9) synapses.push([i, meilleur]);
+    }
+  }
+}
+
+new ResizeObserver(() => {
+  const canvas = document.getElementById("reseau");
+  tailleReseau = canvas.clientWidth;
+  const echelle = Math.min(devicePixelRatio, 1.5);       // pas plus : on ménage la carte graphique
+  for (const ctx of [reseauArriere, reseauAvant]) {
+    ctx.canvas.width = ctx.canvas.height = Math.round(tailleReseau * echelle);
+    ctx.setTransform(echelle, 0, 0, echelle, 0, 0);
+  }
+}).observe(document.getElementById("reseau"));
+
+// Comment Néo "pense" selon son état : nombre d'influx par seconde, vitesse, couleur
+const REGLAGES_RESEAU = {
+  veille: { influx: 5, vitesse: 0.6, rotation: 0.12 }, ecoute: { influx: 9, vitesse: 0.9, rotation: 0.18 },
+  reflexion: { influx: 28, vitesse: 1.8, rotation: 0.45 }, parole: { influx: 14, vitesse: 1.2, rotation: 0.25, or: true },
+};
+
+let rotationReseau = 0, dernierInstant = 0, reserveInflux = 0;
+function dessinerReseau(t) {
+  const dt = Math.min(0.1, (t - dernierInstant) / 1000 || 0);
+  dernierInstant = t;
+  const reglage = REGLAGES_RESEAU[noyauVisuel.className] || REGLAGES_RESEAU.veille;
+  rotationReseau += reglage.rotation * dt;
+  const s = tailleReseau, c = s / 2, R = s * 0.34, recul = 4;   // recul = distance de la "caméra"
+
+  // On fait tourner chaque neurone autour de l'axe vertical, puis on le projette en perspective
+  const cosR = Math.cos(rotationReseau), sinR = Math.sin(rotationReseau);
+  const vus = neurones.map((n) => {
+    const x = n.x * cosR + n.z * sinR, z = -n.x * sinR + n.z * cosR;
+    const p = recul / (recul - z);                         // plus proche = plus grand
+    n.energie = Math.max(0, n.energie - dt * 1.5);
+    return { sx: c + x * R * p, sy: c + n.y * R * p * 1.05, z, p };
+  });
+
+  // De nouveaux influx partent de neurones au hasard
+  reserveInflux += reglage.influx * dt;
+  while (reserveInflux >= 1 && influx.length < 110) {
+    reserveInflux -= 1;
+    const syn = synapses[Math.floor(Math.random() * synapses.length)];
+    const sens = Math.random() < 0.5;
+    influx.push({ de: sens ? syn[0] : syn[1], vers: sens ? syn[1] : syn[0], avance: 0,
+                  couleur: reglage.or ? "#ffc65c" : neurones[sens ? syn[0] : syn[1]].couleur });
+  }
+
+  for (const ctx of [reseauArriere, reseauAvant]) ctx.clearRect(0, 0, s, s);
+  const toile = (z) => (z > 0.05 ? reseauAvant : reseauArriere);   // devant ou derrière la tête ?
+  const visibilite = (z) => 0.3 + 0.7 * ((z + 1.1) / 2.2);         // le lointain est plus pâle
+  // Devant le visage, le réseau devient transparent pour laisser voir les yeux et la bouche
+  const devantVisage = (x, y, z) => {
+    if (z <= 0.05) return 1;
+    const dx = (x - c) / (0.24 * s), dy = (y - c) / (0.28 * s);
+    return dx * dx + dy * dy < 1 ? 0.3 : 1;
+  };
+
+  // Les synapses : des fils fins
+  for (const [a, b] of synapses) {
+    const A = vus[a], B = vus[b], ctx = toile((A.z + B.z) / 2);
+    ctx.globalAlpha = visibilite((A.z + B.z) / 2) * 0.5 * devantVisage((A.sx + B.sx) / 2, (A.sy + B.sy) / 2, (A.z + B.z) / 2);
+    ctx.strokeStyle = neurones[a].couleur;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(A.sx, A.sy); ctx.lineTo(B.sx, B.sy); ctx.stroke();
+  }
+
+  // Les influx : des étincelles qui voyagent le long des fils
+  for (let i = influx.length - 1; i >= 0; i--) {
+    const f = influx[i];
+    f.avance += dt * reglage.vitesse;
+    if (f.avance >= 1) { neurones[f.vers].energie = 1; influx.splice(i, 1); continue; }   // il allume le neurone d'arrivée
+    const A = vus[f.de], B = vus[f.vers];
+    const x = A.sx + (B.sx - A.sx) * f.avance, y = A.sy + (B.sy - A.sy) * f.avance, z = A.z + (B.z - A.z) * f.avance;
+    const ctx = toile(z), p = A.p + (B.p - A.p) * f.avance;
+    ctx.globalAlpha = visibilite(z) * devantVisage(x, y, z);
+    ctx.fillStyle = f.couleur; ctx.shadowColor = f.couleur; ctx.shadowBlur = 8;
+    ctx.beginPath(); ctx.arc(x, y, 2.2 * p, 0, 2 * Math.PI); ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+
+  // Les neurones : des points lumineux qui grossissent quand un influx les atteint
+  vus.forEach((v, i) => {
+    const n = neurones[i], ctx = toile(v.z);
+    ctx.globalAlpha = visibilite(v.z) * (0.6 + 0.4 * n.energie) * devantVisage(v.sx, v.sy, v.z);
+    ctx.fillStyle = n.couleur; ctx.shadowColor = n.couleur; ctx.shadowBlur = 6 + n.energie * 10;
+    ctx.beginPath(); ctx.arc(v.sx, v.sy, (2.2 + n.energie * 2.5) * v.p, 0, 2 * Math.PI); ctx.fill();
+    ctx.shadowBlur = 0;
+  });
+  reseauArriere.globalAlpha = reseauAvant.globalAlpha = 1;
+
+  if (calme) setTimeout(() => requestAnimationFrame(dessinerReseau), 1000);   // animations réduites
+  else requestAnimationFrame(dessinerReseau);
+}
+requestAnimationFrame(dessinerReseau);
+
 // --- 4. Radar (dessiné en continu sur un canvas) ---
 const radar = document.getElementById("radar");
 const rctx = radar.getContext("2d");

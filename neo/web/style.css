@@ -46,9 +46,9 @@ header {
 }
 .logo { font-size: 22px; font-weight: bold; color: var(--cyan);
         text-shadow: 0 0 8px var(--cyan), 0 0 24px var(--cyan-doux); }
-#statut { color: var(--cyan); }
-#statut::before { content: "●"; margin-right: 8px; animation: clignote 1.6s infinite; }
-#statut.hors-ligne { color: var(--rouge); }
+#statut { display: inline-block; width: 8px; height: 8px; margin-left: 6px; vertical-align: middle; border-radius: 50%;
+          background: var(--vert); box-shadow: 0 0 8px var(--vert); animation: clignote 1.6s infinite; }
+#statut.hors-ligne { background: var(--rouge); box-shadow: 0 0 8px var(--rouge); animation-duration: 0.5s; }
 #horloge { color: var(--or); font-variant-numeric: tabular-nums; }
 
 /* ---------- Disposition : le noyau en plein écran, les fenêtres flottent par-dessus ---------- */
@@ -129,67 +129,96 @@ main.focus .fenetre:not(.active), main.focus #centre { filter: blur(2px); opacit
 /* ---------- Centre : le noyau ---------- */
 #centre { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
 
-#noyau { --couleur: var(--cyan); position: relative; width: 400px; height: 400px; }
+#noyau { --couleur: var(--cyan); position: relative; width: 380px; height: 380px; }
 #noyau.parole { --couleur: var(--or); }   /* quand Néo parle, tout passe en doré */
 
-.anneau { position: absolute; border-radius: 50%; }
-.a1 { inset: 0; border: 2px dashed var(--couleur); opacity: 0.55;
-      animation: tourne 30s linear infinite; }
-.a2 { inset: 6%; border: 3px solid transparent;
-      border-top-color: var(--couleur); border-bottom-color: var(--couleur);
-      filter: drop-shadow(0 0 6px var(--couleur));
-      animation: tourne 12s linear infinite reverse; }
-.a3 { inset: 12%; opacity: 0.7;   /* les graduations */
-      background: repeating-conic-gradient(var(--couleur) 0 2deg, transparent 2deg 10deg);
-      -webkit-mask: radial-gradient(closest-side, transparent 84%, #000 85% 98%, transparent 99%);
-              mask: radial-gradient(closest-side, transparent 84%, #000 85% 98%, transparent 99%);
-      animation: tourne 20s linear infinite; }
+/* Le réseau neuronal autour du visage (dessiné par effets.js) */
+#reseau, #reseau-avant { position: absolute; left: -8%; top: -8%; width: 116%; height: 116%; pointer-events: none; }
 /* Halo lumineux derrière le visage */
 .halo { position: absolute; inset: 22%; border-radius: 50%;
         background: radial-gradient(circle, var(--couleur) 0%, transparent 70%); opacity: 0.25;
         animation: respire 4s ease-in-out infinite; }
 
-/* ---------- La tête holographique ---------- */
-.tete { position: absolute; left: 24%; top: 20%; width: 52%; height: 60%; overflow: visible;
-        filter: drop-shadow(0 0 6px var(--couleur));
+/* ---------- La tête holographique en 3D : 4 couches à des profondeurs différentes ---------- */
+.tete { position: absolute; left: 23%; top: 18%; width: 54%; height: 64%; perspective: 700px;
         animation: flotte 6s ease-in-out infinite, glitch 7s steps(1) infinite; }
-.tete .contour  { fill: var(--couleur); fill-opacity: 0.06; stroke: var(--couleur); stroke-width: 2; }
-.tete .facettes { fill: none; stroke: var(--couleur); stroke-width: 0.8; opacity: 0.45; }
-.tete .nez      { fill: none; stroke: var(--couleur); stroke-width: 1.2; opacity: 0.7; }
-.tete .oeil     { fill: var(--couleur); transform-box: fill-box; transform-origin: center;
-                  animation: cligne 6s infinite; }
-.tete .bouche rect { fill: var(--couleur); transform-box: fill-box; transform-origin: center; }
-.tete .scan     { fill: var(--couleur); opacity: 0.5; animation: scan 3s linear infinite; }
+.tete-3d { position: absolute; inset: 0; transform-style: preserve-3d;
+           animation: pivote 14s ease-in-out infinite alternate; }   /* elle pivote lentement */
+.couche { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible;
+          /* l'effet hologramme : un léger dédoublement magenta / cyan, et le halo de l'état */
+          filter: drop-shadow(1.2px 0 0 rgba(255, 79, 216, 0.45)) drop-shadow(-1.2px 0 0 rgba(0, 229, 255, 0.45))
+                  drop-shadow(0 0 5px var(--couleur)); }
+.couche-fond   { transform: translateZ(-26px); opacity: 0.8; }
+.couche-visage { transform: translateZ(0); }
+.couche-traits { transform: translateZ(14px); }
+.couche-casque { transform: translateZ(30px); }
+@keyframes pivote { 0% { transform: rotateY(-18deg) rotateX(5deg); } 50% { transform: rotateY(0deg) rotateX(-2deg); }
+                    100% { transform: rotateY(18deg) rotateX(4deg); } }
+
+.tete .stop-etat { stop-color: var(--couleur); }            /* le haut du visage prend la couleur de l'état */
+.tete .contour  { fill: url(#grad-visage); stroke: url(#grad-contour); stroke-width: 2; }
+.tete .trame    { fill: var(--couleur); opacity: 0.08; }
+.tete .jonctions { fill: none; stroke: var(--couleur); stroke-width: 0.9; stroke-linejoin: round; opacity: 0.35; }
+.tete .plaque   { fill: url(#grad-plaque); stroke: #b45cff; stroke-width: 1.5; stroke-linejoin: miter; }
+.tete .plaque.crete { fill: #b45cff; }
+.tete .aretes   { fill: none; stroke: var(--couleur); stroke-width: 1.1; stroke-linejoin: miter; opacity: 0.75; }
+.tete .aretes.or { stroke: #ffc65c; stroke-width: 1.6; opacity: 0.95; }
+.tete .aretes.magenta { stroke: #ff4fd8; stroke-width: 1.4; opacity: 0.9; }
+.tete .aerations { fill: none; stroke: var(--couleur); stroke-width: 2; stroke-linecap: square; opacity: 0.8; }
+.tete .bandeau  { fill: none; stroke: var(--couleur); stroke-width: 3; stroke-linecap: square; opacity: 0.95; }
+.tete .module-fond { fill: #12052a; stroke: #b45cff; stroke-width: 1.6; stroke-linejoin: miter; }
+.tete .module-anneau { fill: none; stroke: var(--couleur); stroke-width: 1.5; stroke-dasharray: 4 3;
+                       transform-box: fill-box; transform-origin: center; animation: tourne 6s linear infinite; }
+.tete .module-coeur { fill: #3dffa8; }
+.tete .antenne  { stroke: #b45cff; stroke-width: 1.6; stroke-linecap: square; }
+.tete .antenne-bout { fill: #ff4fd8; animation: energie 1.8s ease-in-out infinite; }
+.tete .circuits { fill: none; stroke: var(--couleur); stroke-width: 1; stroke-linecap: square; opacity: 0.75; }
+.tete .circuits circle { fill: var(--couleur); stroke: none; }
+.tete .energie  { fill: #ffc65c; transform-box: fill-box; transform-origin: center; animation: energie 2.4s ease-in-out infinite; }
+.tete .sourcil  { fill: none; stroke: var(--couleur); stroke-width: 3; stroke-linecap: square; opacity: 0.85; }
+.tete .oeil     { transform-box: fill-box; transform-origin: center; animation: cligne 6s infinite; }
+.tete .oeil-fond { fill: #031019; stroke: var(--couleur); stroke-width: 1.6; stroke-linejoin: miter; }
+.tete .regard   { animation: regard 9s ease-in-out infinite; }
+.tete .iris     { fill: none; stroke: var(--couleur); stroke-width: 1.6; }
+.tete .iris-gradue { fill: none; stroke: #00e5ff; stroke-width: 1.2; stroke-dasharray: 1.2 1.4; opacity: 0.9;
+                     transform-box: fill-box; transform-origin: center; animation: tourne 8s linear infinite; }
+.tete .reflet   { fill: #fff; }
+.tete .nez      { fill: none; stroke: var(--couleur); stroke-width: 1.1; stroke-linejoin: miter; opacity: 0.5; }
+.tete .levre-haut, .tete .levre-bas, .tete .sourire { fill: none; stroke: var(--couleur); stroke-linecap: round; }
+.tete .levre-haut { stroke-width: 2; }
+.tete .levre-bas { stroke-width: 1.2; opacity: 0.6; transform-box: fill-box; transform-origin: top; }
+.tete .sourire  { stroke-width: 1.5; }
+.tete .interieur { fill: #02080d; transform-box: fill-box; transform-origin: center; }
+.tete .scan     { fill: var(--couleur); opacity: 0.45; animation: scan 3s linear infinite; }
 
 /* Les états de Néo */
-#noyau.reflexion .a1 { animation-duration: 6s; }
-#noyau.reflexion .a2 { animation-duration: 1.5s; }
-#noyau.reflexion .a3 { animation-duration: 3s; }
 #noyau.reflexion .scan { animation-duration: 0.8s; }
-#noyau.reflexion .facettes { animation: scintille 0.6s steps(2) infinite; }
+#noyau.reflexion .circuits { opacity: 1; animation: scintille 0.5s steps(2) infinite; }
+#noyau.reflexion .bandeau { animation: scintille 0.5s steps(2) infinite; }
+#noyau.reflexion .module-anneau { animation-duration: 1s; }
+#noyau.reflexion .energie { animation-duration: 0.6s; }
 #noyau.ecoute .halo { animation: onde 1.4s ease-out infinite; }
 #noyau.ecoute .oeil { animation: cligne 6s infinite, pulse-oeil 1.2s ease-in-out infinite; }
-#noyau.parole .bouche rect { animation: parle 0.35s ease-in-out infinite alternate; }
-#noyau.parole .bouche rect:nth-child(2) { animation-delay: 0.1s; }
-#noyau.parole .bouche rect:nth-child(3) { animation-delay: 0.2s; }
-#noyau.parole .bouche rect:nth-child(4) { animation-delay: 0.05s; }
-#noyau.parole .bouche rect:nth-child(5) { animation-delay: 0.15s; }
+#noyau.parole .levre-bas { animation: parle 0.32s ease-in-out infinite alternate; }
+#noyau.parole .interieur { animation: bouche-ouverte 0.32s ease-in-out infinite alternate; }
 
 #etat { font-size: 15px; letter-spacing: 6px; color: var(--cyan); text-shadow: 0 0 8px var(--cyan-doux); }
 
-/* ---------- Les cartes des IA : tokens et coût du mois ---------- */
-#ia-cartes { display: flex; gap: 8px; }
-.ia-carte { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 92px; padding: 6px 10px;
-            font-size: 11px; letter-spacing: 1px; color: var(--texte); background: rgba(0, 20, 30, 0.45);
-            border: 1px solid var(--cyan-doux); box-shadow: none; transition: border-color 0.2s, box-shadow 0.2s; }
+/* ---------- Les cartes des IA (barre du haut) : tokens et coût du mois ---------- */
+#ia-cartes { display: flex; gap: 6px; letter-spacing: 1px; }
+.ia-carte { display: flex; align-items: baseline; gap: 7px; padding: 3px 10px; font-size: 11px;
+            color: var(--texte); background: rgba(0, 20, 30, 0.45); border: 1px solid var(--cyan-doux); box-shadow: none;
+            transition: border-color 0.2s, box-shadow 0.2s; }
 .ia-carte:hover { background: rgba(180, 92, 255, 0.12); border-color: var(--violet); box-shadow: 0 0 12px rgba(180, 92, 255, 0.35); }
 .ia-nom { font-size: 12px; letter-spacing: 2px; color: var(--cyan); }
-.ia-role { font-size: 10px; opacity: 0.7; }
-.ia-tokens { margin-top: 3px; font-variant-numeric: tabular-nums; }
-.ia-cout { font-size: 14px; color: var(--or); text-shadow: 0 0 8px var(--or-doux); font-variant-numeric: tabular-nums; }
+.ia-role { display: none; }
+.ia-tokens { opacity: 0.75; font-variant-numeric: tabular-nums; }
+.ia-cout { color: var(--or); text-shadow: 0 0 8px var(--or-doux); font-variant-numeric: tabular-nums; }
 .ia-carte.actif { cursor: default; border-color: var(--or); background: rgba(255, 198, 92, 0.08);
-                  box-shadow: 0 0 14px var(--or-doux), inset 0 0 12px rgba(255, 198, 92, 0.12); }
-.ia-carte.actif .ia-nom, .ia-carte.actif .ia-role { color: var(--or); opacity: 1; }
+                  box-shadow: 0 0 12px var(--or-doux), inset 0 0 10px rgba(255, 198, 92, 0.12); }
+.ia-carte.actif .ia-nom { color: var(--or); }
+.ia-carte.actif .ia-nom::before { content: "▶ "; }
+@media (max-width: 1500px) { .ia-tokens { display: none; } header { padding: 10px 18px; } }
 
 /* ---------- Conversation ---------- */
 #conversation { padding-right: 6px; }
@@ -423,7 +452,11 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 @keyframes pulse-oeil { 50% { filter: brightness(1.6) drop-shadow(0 0 6px var(--couleur)); } }
 @keyframes scan       { from { transform: translateY(0); } to { transform: translateY(240px); } }
 @keyframes scintille  { 50% { opacity: 0.15; } }
-@keyframes parle      { from { transform: scaleY(0.4); } to { transform: scaleY(3); } }
+@keyframes parle      { from { transform: translateY(0); } to { transform: translateY(4px); } }
+@keyframes bouche-ouverte { from { transform: scaleY(0.6); } to { transform: scaleY(2.2); } }
+@keyframes regard     { 0%, 30%, 100% { transform: translateX(0); } 40%, 52% { transform: translateX(-2.5px); }
+                        62%, 76% { transform: translateX(2.5px); } }
+@keyframes energie    { 50% { opacity: 0.4; transform: scale(0.7); } }
 @keyframes flotte     { 50% { transform: translateY(-6px); } }
 @keyframes glitch     { 0%, 96%, 100% { translate: 0 0; opacity: 1; }
                         97% { translate: 4px 0; opacity: 0.6; }
@@ -433,6 +466,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 /* ---------- Petits écrans ---------- */
 @media (max-width: 1200px) {
   #noyau { width: 300px; height: 300px; }
+  .ia-tokens { display: none; }
   #onde { width: 300px; }
 }
 

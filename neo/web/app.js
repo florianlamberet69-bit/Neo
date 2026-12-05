@@ -67,8 +67,9 @@ async function chargerHistorique() {
 
 // --- Le canal d'annonces en direct venant de Python ---
 const flux = new EventSource("/flux");
-flux.onopen = () => { statut.textContent = "SYSTÈME EN LIGNE"; statut.className = ""; };
-flux.onerror = () => { statut.textContent = "CONNEXION PERDUE"; statut.className = "hors-ligne"; };
+// Le point à côté du logo : vert = en ligne, rouge = connexion perdue
+flux.onopen = () => { statut.title = "Système en ligne"; statut.className = ""; };
+flux.onerror = () => { statut.title = "Connexion perdue"; statut.className = "hors-ligne"; };
 flux.onmessage = (e) => {
   const a = JSON.parse(e.data);
   switch (a.type) {
