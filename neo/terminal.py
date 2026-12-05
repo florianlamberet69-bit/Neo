@@ -23,6 +23,8 @@ def afficher(nom, d):
         print(f"\n   (⏰ RAPPEL : {d['texte']})")
     elif nom == "meteo_consultee":
         print(f"\n   (🌦️ météo consultée : {d['lieu']})")
+    elif nom == "pc_action":
+        print(f"\n   (🖥️ PC : {d['texte']})")
     elif nom == "fin_reponse":
         print()
     elif nom == "sources":

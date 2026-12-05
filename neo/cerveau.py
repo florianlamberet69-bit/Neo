@@ -3,7 +3,7 @@ from datetime import datetime
 
 import anthropic
 
-from neo import agenda, config, evenements, memoire, meteo, personnalite
+from neo import agenda, config, evenements, memoire, meteo, pc, personnalite
 
 # La fiche "rubrique", commune aux outils memoriser et classer
 _RUBRIQUE = {
@@ -156,6 +156,28 @@ OUTILS = [
             },
         },
     },
+    {
+        "name": "pc",
+        "description": (
+            "Contrôle le PC de Florian : ouvrir une appli ou un site, régler le son et la musique, "
+            "lire les infos (batterie, disque, mémoire), verrouiller, mettre en veille, éteindre, redémarrer. "
+            "Veille, éteindre et redémarrer demandent la confirmation de Florian : l'outil te le dira."
+        ),
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": list(pc.ACTIONS)},
+                "cible": {"type": "string", "enum": list(pc.OUVRABLES),
+                          "description": "Pour « ouvrir » : l'appli ou le site."},
+                "crans": {"type": "integer", "minimum": 1, "maximum": 25,
+                          "description": "Pour le volume : nombre de crans de 2 % (5 par défaut = 10 %)."},
+                "confirme": {"type": "boolean",
+                             "description": "true seulement si Florian vient de répondre oui à ta demande de confirmation."},
+            },
+            "required": ["action"],
+        },
+    },
 ]
 
 # Outil "serveur" : la recherche web est faite directement chez Anthropic
@@ -293,6 +315,15 @@ def _executer_outil(bloc):
     if bloc.name == "meteo":
         return _outil_meteo(bloc, resultat)
 
+    if bloc.name == "pc":
+        entree = bloc.input if isinstance(bloc.input, dict) else {}
+        texte, erreur = pc.executer(entree.get("action"), entree.get("cible"),
+                                    entree.get("crans"), entree.get("confirme") is True)
+        if erreur:
+            return {**resultat, "is_error": True, "content": erreur}
+        evenements.emettre("pc_action", texte=texte.splitlines()[0] if entree.get("action") != "infos" else "infos lues")
+        return {**resultat, "content": texte}
+
     return {**resultat, "is_error": True, "content": f"Outil inconnu : {bloc.name}"}
 
 
@@ -301,6 +332,7 @@ def repondre(conversation, souvenirs, vocal=False):
     # Le "client" est l'objet qui sait parler à l'API Claude.
     # Il trouve tout seul ta clé (chargée depuis .env par config.py).
     client = anthropic.Anthropic()
+    pc.nouveau_tour()            # un nouveau message de Florian (sert aux confirmations)
 
     # On ajoute à la personnalité la date du jour et ce que Néo sait sur Florian
     maintenant = datetime.now()
