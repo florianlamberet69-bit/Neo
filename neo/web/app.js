@@ -127,6 +127,31 @@ flux.onmessage = (e) => {
     case "souvenir_classe":
       ajouterBulle("systeme", "🗂️ Rangé dans « " + a.rubrique + " » : " + a.souvenir);
       break;
+    case "note_ajoutee":
+      ajouterBulle("systeme", "Noté : " + a.texte);
+      chargerNotes();
+      break;
+    case "note_supprimee":
+      ajouterBulle("systeme", "Note supprimée : " + a.texte);
+      chargerNotes();
+      break;
+    case "notes_modifiees":
+      chargerNotes();
+      break;
+    case "agenda_ajoute":
+    case "agenda_modifie":
+    case "agenda_supprime":
+      ajouterBulle("systeme", { agenda_ajoute: "Agenda, ajouté : ", agenda_modifie: "Agenda, modifié : ",
+                                agenda_supprime: "Agenda, supprimé : " }[a.type] + a.texte);
+      chargerAgenda();
+      break;
+    case "agenda_change":
+      chargerAgenda();
+      break;
+    case "rappel":
+      ajouterBulle("systeme", "RAPPEL : " + a.texte);
+      signalerRappel();
+      break;
     case "sources":
       ajouterSources(a.liste);
       break;

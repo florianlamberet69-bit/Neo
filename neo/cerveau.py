@@ -3,7 +3,7 @@ from datetime import datetime
 
 import anthropic
 
-from neo import config, evenements, memoire, personnalite
+from neo import agenda, config, evenements, memoire, personnalite
 
 # La fiche "rubrique", commune aux outils memoriser et classer
 _RUBRIQUE = {
@@ -12,6 +12,16 @@ _RUBRIQUE = {
                    "santé, goûts, loisirs, projets, maison, argent... "
                    "Réutilise une rubrique qui existe déjà quand c'est possible.",
 }
+
+# Les fiches communes aux outils de l'agenda
+_CHAMPS_RDV = {
+    "titre": {"type": "string", "description": "Ce qui est prévu, ex. « Garage », « Anniversaire de Thomas »."},
+    "date": {"type": "string", "description": "La date au format AAAA-MM-JJ (calcule-la à partir de la date du jour)."},
+    "heure": {"type": "string", "description": "Heure de début HH:MM (sur 24 h). Laisse vide pour toute la journée."},
+    "fin": {"type": "string", "description": "Heure de fin HH:MM, si elle est connue."},
+    "lieu": {"type": "string", "description": "Le lieu, s'il est connu."},
+}
+_ID_RDV = {"type": "string", "description": "L'identifiant du rendez-vous, entre crochets dans l'agenda (ex. a1b2c3d4)."}
 
 # La "fiche" de l'outil : Claude la lit pour savoir que l'outil existe et quand s'en servir
 OUTILS = [
@@ -82,6 +92,52 @@ OUTILS = [
             "required": ["souvenir", "rubrique"],
         },
     },
+    {
+        "name": "noter",
+        "description": (
+            "Ajoute une note dans le bloc-notes partagé avec Florian (courses, idée, chose à faire, "
+            "info à garder sous la main). Utilise-le quand Florian te demande de noter quelque chose. "
+            "Ce n'est pas ta mémoire : pour un fait durable sur Florian, utilise « memoriser »."
+        ),
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {"texte": {"type": "string", "description": "Le contenu de la note."}},
+            "required": ["texte"],
+        },
+    },
+    {
+        "name": "supprimer_note",
+        "description": "Supprime une note du bloc-notes, quand Florian te le demande.",
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string",
+                       "description": "L'identifiant de la note, entre crochets dans le bloc-notes (ex. a1b2c3d4)."},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "ajouter_evenement",
+        "description": "Ajoute un rendez-vous ou un événement dans l'agenda de Florian.",
+        "eager_input_streaming": True,
+        "input_schema": {"type": "object", "properties": _CHAMPS_RDV, "required": ["titre", "date"]},
+    },
+    {
+        "name": "modifier_evenement",
+        "description": ("Modifie un rendez-vous existant (le déplacer, changer l'heure, le lieu...). "
+                        "Ne remplis que les champs à changer ; une valeur vide efface le champ."),
+        "eager_input_streaming": True,
+        "input_schema": {"type": "object", "properties": {"id": _ID_RDV, **_CHAMPS_RDV}, "required": ["id"]},
+    },
+    {
+        "name": "supprimer_evenement",
+        "description": "Supprime un rendez-vous de l'agenda, quand Florian le demande.",
+        "eager_input_streaming": True,
+        "input_schema": {"type": "object", "properties": {"id": _ID_RDV}, "required": ["id"]},
+    },
 ]
 
 # Outil "serveur" : la recherche web est faite directement chez Anthropic
@@ -109,6 +165,24 @@ def _liste_souvenirs():
     actuels = memoire.charger_souvenirs()
     liste = "\n".join(f"- {s}" for s in actuels) if actuels else "(aucun souvenir)"
     return f"Souvenirs actuels :\n{liste}"
+
+
+def _outil_agenda(bloc, resultat):
+    """Exécute les 3 outils de l'agenda."""
+    entree = bloc.input if isinstance(bloc.input, dict) else {}
+    identifiant = str(entree.get("id", "")).strip("[] ")
+    if bloc.name == "ajouter_evenement":
+        rdv, erreur = agenda.ajouter(entree, "neo")
+    elif bloc.name == "modifier_evenement":
+        rdv, erreur = agenda.modifier(identifiant, entree)
+    else:
+        rdv = agenda.supprimer(identifiant)
+        erreur = None if rdv else "Rendez-vous introuvable : vérifie l'identifiant entre crochets."
+    if erreur:
+        return {**resultat, "is_error": True, "content": erreur}
+    action = {"ajouter_evenement": "ajoute", "modifier_evenement": "modifie", "supprimer_evenement": "supprime"}
+    evenements.emettre("agenda_" + action[bloc.name], texte=agenda.decrire(rdv))
+    return {**resultat, "content": f"C'est fait : {agenda.decrire(rdv)}"}
 
 
 def _executer_outil(bloc):
@@ -151,6 +225,27 @@ def _executer_outil(bloc):
         return {**resultat, "is_error": True,
                 "content": f"Souvenir introuvable, rien n'a été rangé. {_liste_souvenirs()}"}
 
+    if bloc.name == "noter":
+        texte = _lire_texte(bloc, "texte")
+        if texte is None:
+            return {**resultat, "is_error": True,
+                    "content": f"Entrée invalide : {bloc.input!r}. Il faut un champ 'texte'."}
+        memoire.ajouter_note(texte, "neo")
+        evenements.emettre("note_ajoutee", texte=texte)
+        return {**resultat, "content": "C'est noté."}
+
+    if bloc.name == "supprimer_note":
+        identifiant = _lire_texte(bloc, "id")
+        note = memoire.supprimer_note(identifiant.strip("[] ")) if identifiant else None
+        if note is None:
+            return {**resultat, "is_error": True,
+                    "content": "Note introuvable : vérifie l'identifiant entre crochets dans le bloc-notes."}
+        evenements.emettre("note_supprimee", texte=note["texte"])
+        return {**resultat, "content": "Note supprimée."}
+
+    if bloc.name in ("ajouter_evenement", "modifier_evenement", "supprimer_evenement"):
+        return _outil_agenda(bloc, resultat)
+
     return {**resultat, "is_error": True, "content": f"Outil inconnu : {bloc.name}"}
 
 
@@ -163,10 +258,19 @@ def repondre(conversation, souvenirs, vocal=False):
     # On ajoute à la personnalité la date du jour et ce que Néo sait sur Florian
     maintenant = datetime.now()
     systeme = personnalite.SYSTEME
-    systeme += f"\n\nNous sommes le {maintenant.strftime('%d/%m/%Y')}, il est {maintenant.strftime('%H:%M')}."
+    systeme += (f"\n\nNous sommes le {agenda.JOURS[maintenant.weekday()]} {maintenant.strftime('%d/%m/%Y')}, "
+                f"il est {maintenant.strftime('%H:%M')}.")
     if souvenirs:
         systeme += "\n\nCe que tu sais sur Florian :\n" + "\n".join(
             f"- {s['texte']}  [rubrique : {s['rubrique']}]" for s in souvenirs)
+    notes = memoire.charger_notes()[-50:]   # les 50 notes les plus récentes
+    if notes:
+        systeme += "\n\nLe bloc-notes partagé avec Florian :\n" + "\n".join(
+            f"- [{n['id']}] {n['texte']}" for n in notes)
+    rdv = agenda.a_venir(60)
+    if rdv:
+        systeme += "\n\nL'agenda de Florian (60 prochains jours) :\n" + "\n".join(
+            f"- [{e['id']}] {agenda.decrire(e)}" for e in rdv)
     if vocal:
         systeme += personnalite.CONSIGNES_VOCALES   # réponses adaptées à l'oral
 

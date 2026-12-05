@@ -212,6 +212,58 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .panneau.replie > :not(h2) { display: none; }
 .panneau.replie h2 { margin: 0; padding: 0; border: none; }
 
+/* ---------- Fenêtre Notes ---------- */
+#p-notes { left: 276px; top: 18px; width: 260px; height: 280px; }
+#notes-liste { flex: 1; min-height: 0; overflow-y: auto; }
+.note { position: relative; margin: 6px 0; padding: 8px 26px 6px 10px; border-left: 2px solid;
+        background: rgba(0, 229, 255, 0.04); animation: apparition 0.35s ease-out; }
+.note.par-toi { border-color: var(--or); }
+.note.par-neo { border-color: var(--cyan); }
+.note-texte { font-size: 13px; line-height: 1.4; white-space: pre-wrap; cursor: text; }
+.note-infos { margin-top: 4px; font-size: 9px; letter-spacing: 2px; opacity: 0.55; }
+.note-supprimer { position: absolute; top: 4px; right: 4px; padding: 0 6px; font-size: 14px;
+                  color: var(--texte); background: transparent; box-shadow: none; opacity: 0.4; }
+.note-supprimer:hover { opacity: 1; color: var(--rouge); background: transparent; box-shadow: none; }
+.note-editeur { width: 100%; min-height: 60px; font: inherit; font-size: 13px; color: var(--texte); resize: vertical;
+                background: rgba(0, 10, 16, 0.8); border: 1px solid var(--cyan); outline: none; }
+.note-vide { font-size: 12px; opacity: 0.6; }
+#notes-ajout { margin: 6px 0 0; }
+#note-texte { padding: 6px 10px; font-size: 13px; }
+#notes-ajout button { padding: 0 12px; font-size: 16px; }
+
+/* ---------- Fenêtre Agenda ---------- */
+#p-agenda { left: 276px; top: 316px; width: 300px; height: 420px; }
+#agenda-jour { flex: 1; min-height: 0; overflow-y: auto; margin-top: 8px; border-top: 1px dashed var(--cyan-doux); }
+.cal-entete { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.cal-mois { flex: 1; text-align: center; color: var(--or); font-size: 12px; letter-spacing: 2px; }
+.cal-nav { padding: 2px 8px; font-size: 12px; color: var(--cyan); background: transparent;
+           border: 1px solid var(--cyan-doux); box-shadow: none; }
+.cal-nav:hover { background: var(--cyan-faible); }
+.cal-grille { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.cal-nom { padding: 2px 0; text-align: center; font-size: 10px; opacity: 0.5; }
+.cal-jour { position: relative; padding: 5px 0 9px; font-size: 12px; color: var(--texte);
+            background: transparent; border: 1px solid transparent; box-shadow: none; }
+.cal-jour:hover { background: var(--cyan-faible); }
+.cal-jour.aujourdhui { color: var(--or); border-color: var(--or-doux); }
+.cal-jour.choisi { background: var(--cyan-faible); border-color: var(--cyan); }
+.cal-points { position: absolute; left: 0; right: 0; bottom: 2px; display: flex; justify-content: center; gap: 2px; }
+.cal-points i { width: 4px; height: 4px; border-radius: 50%; }
+.cal-points i.par-toi { background: var(--or); box-shadow: 0 0 4px var(--or); }
+.cal-points i.par-neo { background: var(--cyan); box-shadow: 0 0 4px var(--cyan); }
+.agenda-titre { margin: 8px 0 4px; color: var(--or); font-size: 11px; letter-spacing: 2px; }
+.agenda-vide { font-size: 12px; opacity: 0.6; }
+.rdv { position: relative; display: flex; gap: 8px; margin: 4px 0; padding: 6px 24px 6px 8px; font-size: 13px;
+       border-left: 2px solid; background: rgba(0, 229, 255, 0.04); }
+.rdv.par-toi { border-color: var(--or); }
+.rdv.par-neo { border-color: var(--cyan); }
+.rdv-heure { flex: none; color: var(--cyan); font-size: 12px; font-variant-numeric: tabular-nums; }
+#agenda-ajout { margin: 6px 0 0; }
+#rdv-heure { flex: none; width: 92px; padding: 6px; font-size: 12px; color-scheme: dark; }
+#rdv-titre { padding: 6px 10px; font-size: 13px; }
+#agenda-ajout button { padding: 0 12px; font-size: 16px; }
+#p-agenda.alerte { animation: alerte 1s ease-in-out 10; }
+@keyframes alerte { 50% { border-color: var(--or); box-shadow: inset 0 0 40px var(--or); } }
+
 /* ---------- Fenêtre Météo ---------- */
 #p-meteo { left: calc(100% - 418px); top: 416px; width: 400px; max-height: 75vh; }
 #meteo-recherche { margin: 6px 0 0; }

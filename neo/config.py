@@ -19,6 +19,12 @@ MAX_TOKENS = 16000
 DOSSIER_DATA = Path(__file__).parent.parent / "data"
 FICHIER_HISTORIQUE = DOSSIER_DATA / "historique.json"
 FICHIER_SOUVENIRS = DOSSIER_DATA / "souvenirs.json"
+FICHIER_NOTES = DOSSIER_DATA / "notes.json"
+FICHIER_AGENDA = DOSSIER_DATA / "agenda.json"
+
+# Rappels de l'agenda : combien de minutes avant, et si Néo le dit à voix haute
+RAPPEL_MINUTES = 15
+RAPPEL_VOCAL = True
 
 # Nombre de messages récents relus à chaque réponse (plus = meilleure mémoire, mais plus cher)
 MAX_MESSAGES = 20

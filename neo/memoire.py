@@ -1,6 +1,9 @@
 """La mémoire de Néo : enregistre et relit l'historique et les souvenirs sur le disque."""
 import json
 import re
+import threading
+import uuid
+from datetime import datetime
 
 from neo import config
 
@@ -105,6 +108,49 @@ def classer_souvenir(souvenir, rubrique):
     s["rubrique"] = nettoyer_rubrique(rubrique)
     _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
     return s["rubrique"]
+
+
+# --- Bloc-notes (partagé entre Florian et Néo) ---
+
+_verrou_notes = threading.Lock()   # une seule modification du fichier à la fois
+
+
+def charger_notes():
+    return _lire(config.FICHIER_NOTES)
+
+
+def ajouter_note(texte, auteur="florian"):
+    with _verrou_notes:
+        notes = charger_notes()
+        note = {"id": uuid.uuid4().hex[:8], "texte": texte, "auteur": auteur,
+                "date": datetime.now().isoformat(timespec="minutes")}
+        notes.append(note)
+        _ecrire(config.FICHIER_NOTES, notes)
+        return note
+
+
+def modifier_note(identifiant, texte):
+    """Change le texte d'une note. Renvoie True si elle a été trouvée."""
+    with _verrou_notes:
+        notes = charger_notes()
+        for n in notes:
+            if n["id"] == identifiant:
+                n["texte"] = texte
+                _ecrire(config.FICHIER_NOTES, notes)
+                return True
+        return False
+
+
+def supprimer_note(identifiant):
+    """Supprime une note. Renvoie la note supprimée, ou None si introuvable."""
+    with _verrou_notes:
+        notes = charger_notes()
+        for n in notes:
+            if n["id"] == identifiant:
+                notes.remove(n)
+                _ecrire(config.FICHIER_NOTES, notes)
+                return n
+        return None
 
 
 def tout_oublier():

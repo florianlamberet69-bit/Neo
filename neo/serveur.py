@@ -10,13 +10,14 @@ from pathlib import Path
 import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
-from neo import assistant, evenements, memoire, oreille, parole_directe, voix
+from neo import agenda, assistant, config, evenements, memoire, oreille, parole_directe, voix
 from neo.mode_vocal import PAUSE, QUITTER, extraire_demande
 
 HOTE, PORT = "127.0.0.1", 5000          # 127.0.0.1 = ton PC uniquement
 ADRESSE = f"http://{HOTE}:{PORT}"
 DOSSIER_WEB = Path(__file__).parent / "web"
 TAILLE_MAX = 4000                        # longueur maximale d'un message
+TAILLE_NOTE = 2000                       # longueur maximale d'une note
 
 app = Flask(__name__, static_folder=None)
 _pages = []                              # une "boîte aux lettres" par fenêtre ouverte
@@ -67,6 +68,87 @@ def fichiers(fichier):
 @app.get("/souvenirs")
 def souvenirs():
     return jsonify(memoire.charger_souvenirs_details())
+
+
+# --- Le bloc-notes ---
+
+def _texte_note():
+    """Récupère le texte envoyé par la page (ou None s'il est vide ou trop long)."""
+    texte = (request.get_json(silent=True) or {}).get("texte")
+    if not isinstance(texte, str) or not texte.strip() or len(texte) > TAILLE_NOTE:
+        return None
+    return texte.strip()
+
+
+@app.get("/notes")
+def notes():
+    return jsonify(memoire.charger_notes())
+
+
+@app.post("/notes")
+def ajouter_note():
+    texte = _texte_note()
+    if texte is None:
+        return jsonify(erreur="Note vide ou trop longue."), 400
+    memoire.ajouter_note(texte, "florian")
+    evenements.emettre("notes_modifiees")
+    return jsonify(ok=True)
+
+
+@app.post("/notes/<identifiant>")
+def modifier_note(identifiant):
+    texte = _texte_note()
+    if texte is None:
+        return jsonify(erreur="Note vide ou trop longue."), 400
+    if not memoire.modifier_note(identifiant, texte):
+        return jsonify(erreur="Note introuvable."), 404
+    evenements.emettre("notes_modifiees")
+    return jsonify(ok=True)
+
+
+@app.post("/notes/<identifiant>/supprimer")
+def supprimer_note(identifiant):
+    if memoire.supprimer_note(identifiant) is None:
+        return jsonify(erreur="Note introuvable."), 404
+    evenements.emettre("notes_modifiees")
+    return jsonify(ok=True)
+
+
+# --- L'agenda ---
+
+@app.get("/agenda")
+def lire_agenda():
+    return jsonify(agenda.charger())
+
+
+@app.post("/agenda")
+def ajouter_rdv():
+    donnees = request.get_json(silent=True)
+    rdv, erreur = agenda.ajouter(donnees if isinstance(donnees, dict) else {}, "florian")
+    if erreur:
+        return jsonify(erreur=erreur), 400
+    evenements.emettre("agenda_change")
+    return jsonify(ok=True)
+
+
+@app.post("/agenda/<identifiant>/supprimer")
+def supprimer_rdv(identifiant):
+    if agenda.supprimer(identifiant) is None:
+        return jsonify(erreur="Rendez-vous introuvable."), 404
+    evenements.emettre("agenda_change")
+    return jsonify(ok=True)
+
+
+def _annoncer_rappel(rdv):
+    """Néo dit le rappel à voix haute (il attend d'avoir fini de parler, 1 minute maximum)."""
+    if not config.RAPPEL_VOCAL or not _occupe.acquire(timeout=60):
+        return
+    try:
+        voix.dire(agenda.phrase_rappel(rdv), sous_titre=False)
+        voix.attendre_fin()
+    finally:
+        evenements.emettre("etat", etat="ecoute" if _micro_actif.is_set() else "veille")
+        _occupe.release()
 
 
 @app.get("/historique")
@@ -206,4 +288,6 @@ def _ouvrir_fenetre():
 def lancer():
     print(f"Interface de Néo : {ADRESSE}   (Ctrl+C ici pour arrêter)")
     threading.Timer(1.0, _ouvrir_fenetre).start()   # on laisse 1 seconde au serveur pour démarrer
+    # La surveillance des rappels de l'agenda tourne en arrière-plan
+    threading.Thread(target=agenda.boucle_rappels, args=(_annoncer_rappel,), daemon=True).start()
     app.run(host=HOTE, port=PORT, threaded=True)

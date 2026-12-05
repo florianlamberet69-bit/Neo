@@ -12,6 +12,15 @@ def afficher(nom, d):
         print(f"\n   (🗑️ oublié : {d['souvenir']})")
     elif nom == "souvenir_classe":
         print(f"\n   (🗂️ rangé dans « {d['rubrique']} » : {d['souvenir']})")
+    elif nom == "note_ajoutee":
+        print(f"\n   (📝 note ajoutée : {d['texte']})")
+    elif nom == "note_supprimee":
+        print(f"\n   (🗑️ note supprimée : {d['texte']})")
+    elif nom in ("agenda_ajoute", "agenda_modifie", "agenda_supprime"):
+        action = {"agenda_ajoute": "ajouté", "agenda_modifie": "modifié", "agenda_supprime": "supprimé"}[nom]
+        print(f"\n   (📅 agenda, {action} : {d['texte']})")
+    elif nom == "rappel":
+        print(f"\n   (⏰ RAPPEL : {d['texte']})")
     elif nom == "fin_reponse":
         print()
     elif nom == "sources":

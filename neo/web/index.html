@@ -106,6 +106,24 @@
         <button type="submit">⏎</button>
       </form>
     </section>
+    <section class="panneau fenetre" id="p-notes">
+      <h2>◈ Notes</h2>
+      <div id="notes-liste"></div>
+      <form id="notes-ajout" autocomplete="off">
+        <input id="note-texte" maxlength="2000" placeholder="Écrire une note...">
+        <button type="submit" title="Ajouter">+</button>
+      </form>
+    </section>
+    <section class="panneau fenetre" id="p-agenda">
+      <h2>◈ Agenda</h2>
+      <div id="calendrier"></div>
+      <div id="agenda-jour"></div>
+      <form id="agenda-ajout" autocomplete="off">
+        <input id="rdv-heure" type="time" title="Heure (vide = toute la journée)">
+        <input id="rdv-titre" maxlength="200" placeholder="Ajouter un rendez-vous...">
+        <button type="submit" title="Ajouter">+</button>
+      </form>
+    </section>
     <section class="panneau fenetre" id="p-meteo">
       <h2>◈ Météo</h2>
       <div id="meteo">Localisation en cours...</div>
@@ -121,5 +139,7 @@
   <script src="/app.js"></script>
   <script src="/effets.js"></script>
   <script src="/meteo.js"></script>
+  <script src="/notes.js"></script>
+  <script src="/agenda.js"></script>
 </body>
 </html>
