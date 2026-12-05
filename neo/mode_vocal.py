@@ -1,10 +1,13 @@
-"""Le mode vocal : Néo écoute en permanence et répond quand on l'appelle par son nom."""
+"""Le mode vocal : Néo écoute en permanence et répond quand on l'appelle par son nom.
+
+Après une réponse, il reste "en conversation" un moment : plus besoin de redire son nom.
+"""
 import re
 import time
 
 import speech_recognition as sr
 
-from neo import assistant, evenements, memoire, oreille, parole_directe, terminal, voix
+from neo import assistant, config, evenements, memoire, oreille, parole_directe, terminal, voix
 
 # Le nom "Néo", avec ou sans accent (Néo, Neo, NÉO...)
 NOM = re.compile(r"\bn[ée]o\b", re.IGNORECASE)
@@ -14,6 +17,18 @@ MOTS_APPEL = re.compile(r"^(dis|hey|hé|eh|ok)\b[\s,]*", re.IGNORECASE)
 # Commandes spéciales : la demande doit être exactement l'une de ces expressions
 PAUSE = {"pause", "fais une pause", "mets-toi en pause"}
 QUITTER = {"au revoir", "bonne nuit", "éteins-toi", "stop"}
+# Pour clore une conversation (Néo repasse en veille : il faudra redire son nom)
+FIN_CONVERSATION = {"c'est bon merci", "c'est bon", "merci c'est bon", "merci c'est tout", "c'est tout",
+                    "c'est tout merci", "ok merci", "d'accord merci", "merci beaucoup", "ça ira merci", "ça ira",
+                    "laisse tomber", "non merci", "fin de la conversation", "à plus", "merci"}
+
+
+def prochaine_fin_conversation():
+    """Heure jusqu'à laquelle Néo reste en conversation après une réponse (inf = illimité, 0 = jamais)."""
+    duree = config.DUREE_CONVERSATION
+    if duree is None:
+        return float("inf")
+    return time.time() + duree if duree > 0 else 0
 
 
 def extraire_demande(phrase):
@@ -24,6 +39,22 @@ def extraire_demande(phrase):
     apres = phrase[trouve.end():].strip(" ,.!?")
     avant = MOTS_APPEL.sub("", phrase[:trouve.start()]).strip(" ,.!?")
     return apres or avant   # "Néo, quel temps ?" ou "Quel temps demain, Néo ?"
+
+
+def comprendre(phrase, en_conversation):
+    """Renvoie la demande contenue dans la phrase, ou None si elle ne s'adresse pas à Néo.
+
+    En conversation, toute phrase est pour Néo (son nom devient facultatif).
+    """
+    demande = extraire_demande(phrase)
+    if demande is None and en_conversation:
+        demande = phrase.strip(" ,")
+    return demande
+
+
+def nettoyer_commande(demande):
+    """« Merci, c'est tout ! » → « merci c'est tout » (pour comparer aux commandes spéciales)."""
+    return re.sub(r"\s+", " ", re.sub(r"[.!?,…]", " ", demande.lower())).strip()
 
 
 def _ecouter(delai=None):
@@ -47,12 +78,14 @@ def lancer():
     print("🎤 J'écoute ! Dis « Néo » suivi de ta demande.  (Ctrl+C pour arrêter)")
     voix.parler("Je t'écoute, Florian.")
 
+    fin_conversation = 0   # heure jusqu'à laquelle on peut parler à Néo sans dire son nom
     try:
         while True:
-            phrase = _ecouter()
+            en_conversation = time.time() < fin_conversation
+            phrase = _ecouter(delai=3 if en_conversation else None)
             if not phrase:
                 continue
-            demande = extraire_demande(phrase)
+            demande = comprendre(phrase, en_conversation)
             if demande is None:
                 continue   # on ne m'a pas appelé : j'ignore
 
@@ -65,7 +98,11 @@ def lancer():
                     continue
                 print(f"Toi : {demande}")
 
-            commande = demande.lower().strip(" .!?")
+            commande = nettoyer_commande(demande)
+            if commande in FIN_CONVERSATION:
+                fin_conversation = 0
+                voix.parler("D'accord.")
+                continue
             if commande in QUITTER:
                 voix.parler("À plus, Florian !")
                 break
@@ -83,5 +120,7 @@ def lancer():
                 voix.dire(erreur, sous_titre=False)
             voix.attendre_fin()          # le micro reste coupé tant que Néo parle
             parole_directe.activer(False)
+            time.sleep(0.3)              # laisse s'éteindre l'écho de sa propre voix
+            fin_conversation = prochaine_fin_conversation()
     except KeyboardInterrupt:
         print("\nNéo : À plus, Florian !")

@@ -53,7 +53,10 @@ VOIX_EDGE = "fr-FR-YvetteNeural"
 VITESSE_VOIX = "+15%"
 # Écoute : combien de secondes de silence signifient "j'ai fini de parler"
 # (plus grand = tu peux faire des pauses, mais Néo attend un peu plus avant de répondre)
-SILENCE_FIN_PHRASE = 1.5
+SILENCE_FIN_PHRASE = 0.8
+# Mode conversation : après une réponse, Néo continue d'écouter sans qu'on redise son nom,
+# jusqu'à ce que tu dises « c'est bon merci » (None = illimité, 30 = 30 s de silence max, 0 = désactivé)
+DUREE_CONVERSATION = None
 # Durée maximale d'une demande vocale, en secondes
 DUREE_MAX_PHRASE = 60
 # Voix de secours, intégrée à Windows, utilisée si Edge ne répond pas (pas d'internet...)

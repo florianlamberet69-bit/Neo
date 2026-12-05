@@ -19,6 +19,7 @@ const deuxChiffres = (n) => String(n).padStart(2, "0");
 const ETATS = {
   veille: "EN VEILLE",
   ecoute: "À L'ÉCOUTE",
+  conversation: "EN CONVERSATION",
   reflexion: "ANALYSE EN COURS",
   parole: "TRANSMISSION",
   calibrage: "CALIBRAGE DU MICRO",
@@ -91,7 +92,7 @@ flux.onmessage = (e) => {
       break;
     case "etat":
       changerEtat(a.etat);
-      if (a.etat === "veille" || a.etat === "ecoute") sousTitres = false;
+      if (a.etat === "veille" || a.etat === "ecoute" || a.etat === "conversation") sousTitres = false;
       break;
     case "parole_phrase":         // Néo commence à dire une phrase → on l'affiche
       if (!bulleNeo) bulleNeo = ajouterBulle("neo", "");

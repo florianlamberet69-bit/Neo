@@ -38,6 +38,7 @@ class _Micro(sr.AudioSource):
 
 _reconnaisseur = sr.Recognizer()
 _reconnaisseur.pause_threshold = config.SILENCE_FIN_PHRASE   # secondes de silence = fin de ta phrase
+_reconnaisseur.operation_timeout = 10   # Google a 10 s pour répondre, sinon on passe à la suite (jamais bloqué)
 
 
 def calibrer():

@@ -15,7 +15,8 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from neo import (agenda, agents, assistant, config, consommation, discussions, evenements, fiches, memoire,
                  meteo, oreille, parole_directe, recherche, voix)
-from neo.mode_vocal import PAUSE, QUITTER, extraire_demande
+from neo.mode_vocal import (FIN_CONVERSATION, PAUSE, QUITTER, comprendre, nettoyer_commande,
+                            prochaine_fin_conversation)
 
 HOTE, PORT = "127.0.0.1", 5000          # 127.0.0.1 = ton PC uniquement
 ADRESSE = f"http://{HOTE}:{PORT}"
@@ -620,15 +621,22 @@ def changer_micro():
 
 
 def _boucle_ecoute():
-    """Tourne en arrière-plan tant que le micro est allumé."""
+    """Tourne en arrière-plan tant que le micro est allumé.
+
+    Après chaque réponse vocale, Néo reste "en conversation" (illimité par défaut, voir config.DUREE_CONVERSATION) :
+    on peut enchaîner sans redire son nom. « C'est bon merci » le remet en veille.
+    """
+    fin_conversation = 0      # heure jusqu'à laquelle le nom de Néo est facultatif
     try:
         evenements.emettre("etat", etat="calibrage")
         oreille.calibrer()
-        evenements.emettre("etat", etat="ecoute")
         while _micro_actif.is_set():
             if _occupe.locked():            # Néo répond déjà : on n'écoute pas
                 time.sleep(0.2)
                 continue
+            en_conversation = time.time() < fin_conversation
+            # Rappelé à chaque tour : une fenêtre ouverte (ou rechargée) entre-temps est vite à jour
+            evenements.emettre("etat", etat="conversation" if en_conversation else "ecoute")
             try:
                 phrase = oreille.ecouter(delai=3)   # 3 s max, pour vérifier souvent l'interrupteur
             except sr.RequestError:
@@ -637,7 +645,7 @@ def _boucle_ecoute():
                 continue
             if not phrase or not _micro_actif.is_set() or _occupe.locked():
                 continue
-            demande = extraire_demande(phrase)
+            demande = comprendre(phrase, en_conversation)
             if demande is None:
                 continue                    # on n'a pas appelé Néo
             if not demande:                 # juste "Néo" : on attend la suite
@@ -648,11 +656,18 @@ def _boucle_ecoute():
                     demande = None
                 if not demande:
                     continue
-            if demande.lower().strip(" .!?") in PAUSE | QUITTER:
+            commande = nettoyer_commande(demande)
+            if commande in FIN_CONVERSATION:
+                fin_conversation = 0
+                voix.parler("D'accord.")
+                continue
+            if commande in PAUSE | QUITTER:
                 voix.parler("Je coupe le micro.")
                 break
             if _occupe.acquire(blocking=False):
                 _traiter(demande, vocal=True)
+                time.sleep(0.3)             # laisse s'éteindre l'écho de sa propre voix
+                fin_conversation = prochaine_fin_conversation()
     except Exception as erreur:             # micro débranché, introuvable...
         evenements.emettre("erreur", message=f"Micro indisponible : {erreur}")
     finally:
