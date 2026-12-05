@@ -159,23 +159,24 @@ main.focus .fenetre:not(.active), main.focus #centre { filter: blur(2px); opacit
 .tete .contour  { fill: url(#grad-visage); stroke: url(#grad-contour); stroke-width: 2; }
 .tete .trame    { fill: var(--couleur); opacity: 0.08; }
 .tete .jonctions { fill: none; stroke: var(--couleur); stroke-width: 0.9; stroke-linejoin: round; opacity: 0.35; }
-.tete .plaque   { fill: url(#grad-plaque); stroke: #b45cff; stroke-width: 1.5; stroke-linejoin: miter; }
-.tete .plaque.crete { fill: #b45cff; }
+.tete .plaque   { fill: url(#grad-plaque); stroke: rgba(160, 120, 255, 0.55); stroke-width: 1.5; stroke-linejoin: miter; }
+.tete .plaque.crete { fill: #7f74c8; }
+.tete .cou      { fill: url(#grad-visage); stroke: url(#grad-contour); stroke-width: 1.4; opacity: 0.8; }
 .tete .aretes   { fill: none; stroke: var(--couleur); stroke-width: 1.1; stroke-linejoin: miter; opacity: 0.75; }
 .tete .aretes.or { stroke: #ffc65c; stroke-width: 1.6; opacity: 0.95; }
 .tete .aretes.magenta { stroke: #ff4fd8; stroke-width: 1.4; opacity: 0.9; }
 .tete .aerations { fill: none; stroke: var(--couleur); stroke-width: 2; stroke-linecap: square; opacity: 0.8; }
 .tete .bandeau  { fill: none; stroke: var(--couleur); stroke-width: 3; stroke-linecap: square; opacity: 0.95; }
-.tete .module-fond { fill: #12052a; stroke: #b45cff; stroke-width: 1.6; stroke-linejoin: miter; }
+.tete .module-fond { fill: #0a0d1c; stroke: rgba(160, 120, 255, 0.6); stroke-width: 1.6; stroke-linejoin: miter; }
 .tete .module-anneau { fill: none; stroke: var(--couleur); stroke-width: 1.5; stroke-dasharray: 4 3;
                        transform-box: fill-box; transform-origin: center; animation: tourne 6s linear infinite; }
 .tete .module-coeur { fill: #3dffa8; }
-.tete .antenne  { stroke: #b45cff; stroke-width: 1.6; stroke-linecap: square; }
+.tete .antenne  { stroke: rgba(160, 120, 255, 0.7); stroke-width: 1.6; stroke-linecap: square; }
 .tete .antenne-bout { fill: #ff4fd8; animation: energie 1.8s ease-in-out infinite; }
 .tete .circuits { fill: none; stroke: var(--couleur); stroke-width: 1; stroke-linecap: square; opacity: 0.75; }
 .tete .circuits circle { fill: var(--couleur); stroke: none; }
 .tete .energie  { fill: #ffc65c; transform-box: fill-box; transform-origin: center; animation: energie 2.4s ease-in-out infinite; }
-.tete .sourcil  { fill: none; stroke: var(--couleur); stroke-width: 3; stroke-linecap: square; opacity: 0.85; }
+.tete .sourcil  { fill: none; stroke: var(--couleur); stroke-width: 3.6; stroke-linecap: round; opacity: 0.85; }
 .tete .oeil     { transform-box: fill-box; transform-origin: center; animation: cligne 6s infinite; }
 .tete .oeil-fond { fill: #031019; stroke: var(--couleur); stroke-width: 1.6; stroke-linejoin: miter; }
 .tete .regard   { animation: regard 9s ease-in-out infinite; }
