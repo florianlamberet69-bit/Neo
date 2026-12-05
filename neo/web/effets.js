@@ -387,6 +387,18 @@ zoneCoords.addEventListener("click", async () => {
 
 // --- 7. Fenêtres : déplacer, replier, agrandir (et retenir ta disposition) ---
 const zone = document.querySelector("main");
+// Écran étroit (téléphone, ou fenêtre du PC très rétrécie) : affichage "appli mobile".
+// La Météo devient alors une fenêtre d'onglet (ouverte depuis le menu ☰, en plein écran)
+const ecranEtroit = matchMedia("(max-width: 820px)");
+const surTelephone = () => ecranEtroit.matches;
+function majMeteoMobile() {
+  const meteo = document.getElementById("p-meteo");
+  meteo.classList.toggle("tiroir", surTelephone());
+  if (!surTelephone()) meteo.classList.remove("ouverte");
+  document.body.classList.remove("menu-ouvert");
+}
+majMeteoMobile();
+ecranEtroit.addEventListener("change", majMeteoMobile);
 let premierPlan = 10;
 
 const onglets = document.querySelectorAll(".onglet");
@@ -421,12 +433,16 @@ function ajouterReglageOpacite(f, titre) {
     for (const autre of document.querySelectorAll(".opacite-pop")) if (autre !== pop) autre.hidden = true;
     pop.hidden = !pop.hidden;
   });
-  bouton.addEventListener("dblclick", () => {
+  // Oublier le réglage de cette fenêtre : elle reprend le réglage général
+  f.oublierOpacite = (general) => {
     localStorage.removeItem(cle);
     f.style.removeProperty("--opacite");
     f.classList.remove("opacite-perso");
+    curseur.value = general;
+    valeur.textContent = general + " %";
     pop.hidden = true;
-  });
+  };
+  bouton.addEventListener("dblclick", () => f.oublierOpacite(Number(localStorage.getItem("opacite")) || 80));
   curseur.addEventListener("input", () => appliquer(Number(curseur.value)));
 }
 document.addEventListener("pointerdown", () => {          // un clic ailleurs referme les curseurs des fenêtres
@@ -437,8 +453,47 @@ function sauverFenetre(f) {
   localStorage.setItem("fenetre-" + f.id, JSON.stringify({
     left: f.style.left, top: f.style.top, width: f.style.width, height: f.style.height,
     replie: f.classList.contains("replie"),
+    ancreX: f.dataset.ancreX, ancreY: f.dataset.ancreY, droite: f.dataset.droite, bas: f.dataset.bas,
   }));
 }
+
+// Après un déplacement, on retient de quel côté la fenêtre est rangée :
+// à droite → elle restera collée au bord droit si tu réduis la fenêtre de Néo (pareil pour le bas)
+function retenirAncrage(f) {
+  if (!f.style.left || !f.offsetWidth) return;   // jamais déplacée, ou cachée : rien à retenir
+  const l = zone.clientWidth, h = zone.clientHeight;
+  f.dataset.ancreX = f.offsetLeft + f.offsetWidth / 2 > l / 2 ? "droite" : "gauche";
+  f.dataset.ancreY = f.offsetTop + f.offsetHeight / 2 > h / 2 ? "bas" : "haut";
+  f.dataset.droite = Math.max(0, l - f.offsetLeft - f.offsetWidth);
+  f.dataset.bas = Math.max(0, h - f.offsetTop - f.offsetHeight);
+}
+
+// Garde une fenêtre (libre, pas d'onglet) dans l'écran, collée à son bord
+function ajusterFenetre(f) {
+  if (surTelephone() || f.classList.contains("tiroir") || !f.style.left || !f.offsetWidth) return;
+  const l = zone.clientWidth, h = zone.clientHeight;
+  let x = f.offsetLeft, y = f.offsetTop;
+  if (f.dataset.ancreX === "droite") x = l - f.offsetWidth - Number(f.dataset.droite || 0);
+  if (f.dataset.ancreY === "bas") y = h - f.offsetHeight - Number(f.dataset.bas || 0);
+  f.style.left = Math.max(0, Math.min(x, l - f.offsetWidth)) + "px";
+  f.style.top = Math.max(0, Math.min(y, h - f.offsetHeight)) + "px";
+}
+addEventListener("resize", () => document.querySelectorAll(".fenetre").forEach(ajusterFenetre));
+
+// Fermer une seule fenêtre d'onglet (bouton ✕ ou touche Échap)
+function fermerFenetre(f) {
+  f.classList.remove("ouverte", "active");
+  majFlou();
+  majOnglets();
+}
+addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const ouvertes = [...document.querySelectorAll(".tiroir.ouverte")];
+  if (!ouvertes.length) return;
+  // celle du dessus = la plus haute dans la pile
+  ouvertes.sort((a, b) => (Number(b.style.zIndex) || 0) - (Number(a.style.zIndex) || 0));
+  fermerFenetre(ouvertes[0]);
+});
 
 // Le nom de l'onglet s'allume en doré quand sa fenêtre est ouverte
 function majOnglets() {
@@ -466,8 +521,17 @@ function basculerOnglet(f) {
 }
 
 for (const o of onglets) {
-  o.addEventListener("click", () => basculerOnglet(document.getElementById(o.dataset.fenetre)));
+  o.addEventListener("click", () => {
+    if (surTelephone()) {   // téléphone : une seule fenêtre à la fois, et le menu se referme
+      for (const t of document.querySelectorAll(".tiroir.ouverte")) if (t.id !== o.dataset.fenetre) t.classList.remove("ouverte", "active");
+      document.body.classList.remove("menu-ouvert");
+    }
+    basculerOnglet(document.getElementById(o.dataset.fenetre));
+  });
 }
+
+// Bouton ☰ (téléphone) : ouvre ou ferme le menu en plein écran
+document.getElementById("menu-mobile").addEventListener("click", () => document.body.classList.toggle("menu-ouvert"));
 
 // Premier plan : une fenêtre cliquée rejoint le groupe net (Ctrl+clic = la retirer du groupe)
 function choisirFenetre(f, retirer) {
@@ -486,14 +550,18 @@ zone.addEventListener("pointerdown", (e) => {
 });
 
 for (const f of document.querySelectorAll(".fenetre")) {
-  const tiroir = f.classList.contains("tiroir");     // fenêtre d'un onglet : elle s'ouvre toujours au milieu
+  // Fenêtre d'un onglet : elle s'ouvre toujours au milieu (la Météo n'en est une que sur téléphone)
+  const ongletFixe = f.classList.contains("tiroir") && f.id !== "p-meteo";
   // On remet la fenêtre comme tu l'avais laissée (pour un onglet : seulement sa taille)
   const memo = JSON.parse(localStorage.getItem("fenetre-" + f.id) || "null");
   if (memo) {
     Object.assign(f.style, { width: memo.width, height: memo.height });
-    if (!tiroir) {
+    if (!ongletFixe) {
       Object.assign(f.style, { left: memo.left, top: memo.top });
       f.classList.toggle("replie", memo.replie);
+      if (memo.ancreX) Object.assign(f.dataset, { ancreX: memo.ancreX, ancreY: memo.ancreY, droite: memo.droite, bas: memo.bas });
+      else retenirAncrage(f);       // ancienne sauvegarde : on calcule son côté maintenant
+      ajusterFenetre(f);            // et on la ramène dans l'écran si besoin
     }
   }
 
@@ -503,6 +571,15 @@ for (const f of document.querySelectorAll(".fenetre")) {
   });
 
   const titre = f.querySelector("h2");
+  // Le bouton ✕ : ferme cette fenêtre seulement (visible sur les fenêtres d'onglet)
+  const fermer = document.createElement("button");
+  fermer.type = "button";
+  fermer.className = "fermer-fenetre";
+  fermer.title = "Fermer cette fenêtre (Échap)";
+  fermer.textContent = "✕";
+  fermer.addEventListener("pointerdown", (e) => e.stopPropagation());   // ni déplacer, ni passer devant
+  fermer.addEventListener("click", () => fermerFenetre(f));
+  titre.append(fermer);
   ajouterReglageOpacite(f, titre);
   titre.addEventListener("pointerdown", (e) => {
     const depart = { x: e.clientX, y: e.clientY, left: f.offsetLeft, top: f.offsetTop };
@@ -519,7 +596,9 @@ for (const f of document.querySelectorAll(".fenetre")) {
     const lacher = () => {
       titre.removeEventListener("pointermove", deplacer);
       titre.removeEventListener("pointerup", lacher);
+      const tiroir = f.classList.contains("tiroir");
       if (!bouge && !e.ctrlKey && !tiroir) f.classList.toggle("replie");   // clic sans bouger = replier
+      if (bouge) retenirAncrage(f);                                        // rangée à gauche ou à droite ?
       sauverFenetre(f);
     };
     titre.addEventListener("pointermove", deplacer);
@@ -564,7 +643,12 @@ function appliquerOpacite(pourcent) {
   localStorage.setItem("opacite", pourcent);
 }
 appliquerOpacite(Number(localStorage.getItem("opacite")) || 80);
-curseurOpacite.addEventListener("input", () => appliquerOpacite(Number(curseurOpacite.value)));
+curseurOpacite.addEventListener("input", () => {
+  const v = Number(curseurOpacite.value);
+  appliquerOpacite(v);
+  // Réglage général = toutes les fenêtres : celles qui avaient leur propre réglage le reprennent
+  for (const f of document.querySelectorAll(".fenetre")) if (f.classList.contains("opacite-perso")) f.oublierOpacite(v);
+});
 document.getElementById("opacite").addEventListener("click", () => { panneauOpacite.hidden = !panneauOpacite.hidden; });
 document.addEventListener("pointerdown", (e) => {          // un clic ailleurs referme le curseur
   if (!e.target.closest(".reglage-opacite")) panneauOpacite.hidden = true;

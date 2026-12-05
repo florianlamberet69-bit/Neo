@@ -2,6 +2,8 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
+  <!-- Sur téléphone : afficher la page à la vraie taille de l'écran -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>NÉO</title>
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -14,6 +16,7 @@
   </div>
 
   <header>
+    <button id="menu-mobile" class="bouton-entete" type="button" title="Menu">☰</button>   <!-- téléphone seulement -->
     <div class="logo">◢ N É O ◣ <span id="statut" title="Système en ligne"></span></div>
     <!-- Les IA : tokens et coût du mois. Un clic = Néo passe sur cette IA -->
     <div id="ia-cartes"></div>
@@ -167,6 +170,7 @@
       <button class="onglet" type="button" data-fenetre="p-memoire">Mémoire</button>
       <button class="onglet" type="button" data-fenetre="p-agenda">Agenda</button>
       <button class="onglet" type="button" data-fenetre="p-notes">Notes</button>
+      <button class="onglet seulement-mobile" type="button" data-fenetre="p-meteo">Météo</button>
       <div class="groupe-menu" data-groupe="travail">
         <button class="titre-groupe" type="button" title="Afficher / cacher">Espace de travail</button>
         <div class="sous-menu">
