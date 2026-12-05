@@ -80,6 +80,7 @@ flux.onmessage = (e) => {
   switch (a.type) {
     case "message_utilisateur":
       ajouterBulle("toi", a.texte);
+      if (typeof conversationEnCours === "function") conversationEnCours();   // tu parles : rien ne devient flou
       bulleNeo = null;
       sousTitres = Boolean(a.vocal);
       break;

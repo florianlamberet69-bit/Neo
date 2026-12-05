@@ -537,7 +537,8 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
                 f"il est {maintenant.strftime('%H:%M')}.")
     if souvenirs:
         systeme += "\n\nCe que tu sais sur Florian :\n" + "\n".join(
-            f"- {s['texte']}  [rubrique : {s['rubrique']}]" for s in souvenirs)
+            f"- {s['texte']}  [rubrique : {s['rubrique']}]" + ("  (important pour Florian)" if s.get("important") else "")
+            for s in souvenirs)
     notes = memoire.charger_notes()[-50:]   # les 50 notes les plus récentes
     if notes:
         systeme += "\n\nLe bloc-notes partagé avec Florian :\n" + "\n".join(

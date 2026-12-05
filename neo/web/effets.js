@@ -512,6 +512,7 @@ function basculerOnglet(f) {
   } else {
     const decalage = 30 * document.querySelectorAll(".tiroir.ouverte").length;   // en cascade s'il y en a plusieurs
     f.classList.add("ouverte", "active");
+    zone.classList.remove("parle");   // un onglet ouvert : lui seul est net
     f.style.left = Math.max(0, (zone.clientWidth - f.offsetWidth) / 2 + decalage) + "px";
     f.style.top = Math.max(0, (zone.clientHeight - f.offsetHeight) / 2 + decalage) + "px";
     f.style.zIndex = ++premierPlan;
@@ -537,8 +538,13 @@ document.getElementById("menu-mobile").addEventListener("click", () => document.
 function choisirFenetre(f, retirer) {
   if (retirer) f.classList.toggle("active");
   else f.classList.add("active");
+  zone.classList.toggle("parle", f.id === "p-conversation");   // tu écris à Néo : rien ne devient flou
   majFlou();
 }
+
+// Quand tu parles ou écris à Néo, le reste de l'écran reste net
+function conversationEnCours() { zone.classList.add("parle"); }
+document.getElementById("p-conversation").addEventListener("focusin", conversationEnCours);
 
 // Un clic dans le vide (hors des fenêtres et des onglets) : les onglets se ferment, tout redevient net
 zone.addEventListener("pointerdown", (e) => {

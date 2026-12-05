@@ -6,6 +6,7 @@
   <title>NÉO · Système neuronal</title>
   <style>
     * { box-sizing: border-box; }
+    :root { --accent: #5fd8ff; --accent-doux: rgba(95, 216, 255, 0.25); }
     html, body { margin: 0; height: 100%; overflow: hidden; }
     body {
       background: radial-gradient(ellipse at center, #0b1020 0%, #05070d 60%, #020306 100%);
@@ -29,7 +30,7 @@
 
     /* --- En haut à droite : recherche, vues, couleurs --- */
     #hud-haut { position: fixed; top: 14px; right: 18px; display: flex; gap: 12px; align-items: center;
-                flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 340px); }
+                flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 400px); }
     .recherche { display: flex; align-items: center; gap: 8px; padding: 9px 14px; width: 270px;
                  background: rgba(20, 26, 40, 0.75); border: 1px solid #1e2738; border-radius: 10px; color: #7d8aa0; }
     .recherche input { flex: 1; min-width: 0; background: none; border: none; outline: none; color: #fff; font-size: 14px; }
@@ -39,7 +40,7 @@
                       color: #9fb0c8; font-size: 14px; cursor: pointer; }
     .onglets button.actif { background: #2a3346; color: #fff; font-weight: 600; }
     .couleurs { display: flex; align-items: center; gap: 7px; font-size: 13px; color: #9fb0c8; }
-    .couleurs button { width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+    .couleurs button { width: 21px; height: 21px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
     .couleurs button.actif { border-color: #fff; }
 
     /* --- À droite : l'état des branches --- */
@@ -54,7 +55,7 @@
     #resultats { margin-top: 10px; font-size: 11px; color: #ffc65c; }
 
     /* --- La fiche d'un souvenir --- */
-    #fiche { position: fixed; top: 0; right: 0; bottom: 0; width: 340px; max-width: 100%; padding: 22px;
+    #fiche { z-index: 5; position: fixed; top: 0; right: 0; bottom: 0; width: 340px; max-width: 100%; padding: 22px;
              background: rgba(8, 11, 19, 0.94); border-left: 1px solid #1e2738; backdrop-filter: blur(8px);
              transform: translateX(105%); transition: transform 0.35s ease; overflow-y: auto; }
     #fiche.ouverte { transform: none; }
@@ -68,6 +69,74 @@
                         border-bottom: 1px solid rgba(127, 220, 255, 0.1); }
     #fiche-voisins li:hover { color: #fff; }
 
+    /* --- Boutons d'outils (nouveau, hasard, effets, plein écran) --- */
+    .outils { display: flex; gap: 6px; }
+    .outils button, .actions button, .frise button {
+      padding: 7px 12px; border: 1px solid #1e2738; border-radius: 9px; background: rgba(20, 26, 40, 0.75);
+      color: #c9d6e6; font-size: 13px; cursor: pointer; white-space: nowrap; transition: all 0.2s; }
+    .outils button:hover, .actions button:hover, .frise button:hover {
+      color: #fff; border-color: var(--accent); box-shadow: 0 0 12px var(--accent-doux); }
+    .outils button.actif { color: #fff; border-color: var(--accent); background: var(--accent-doux); }
+    #nouveau { color: #fff; border-color: var(--accent); }
+
+    /* --- Fiche : actions, liens, édition --- */
+    .fiche-haut { display: flex; align-items: center; gap: 10px; }
+    #fiche-important { margin-left: auto; background: none; border: 1px solid #1e2738; border-radius: 50%;
+                       width: 32px; height: 32px; font-size: 16px; color: #56657c; cursor: pointer; }
+    #fiche-important.oui { color: #ffd36b; border-color: #ffd36b; box-shadow: 0 0 14px rgba(255, 211, 107, 0.5); }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; }
+    .actions button { font-size: 12px; padding: 6px 10px; }
+    .actions .danger:hover { border-color: #ff4d5e; box-shadow: 0 0 12px rgba(255, 77, 94, 0.4); }
+    #fiche-liens { list-style: none; padding: 0; margin: 0 0 22px; }
+    #fiche-liens li { display: flex; gap: 8px; align-items: center; padding: 8px 0; font-size: 13px;
+                      color: #c9d6e6; border-bottom: 1px solid rgba(127, 220, 255, 0.1); }
+    #fiche-liens li span { flex: 1; cursor: pointer; }
+    #fiche-liens li span:hover { color: #fff; }
+    #fiche-liens li button { background: none; border: none; color: #56657c; cursor: pointer; font-size: 14px; }
+    #fiche-liens li button:hover { color: #ff4d5e; }
+    #fiche-liens li.vide, #fiche-voisins li.vide { color: #56657c; cursor: default; }
+    #fiche-edition label { display: block; margin-bottom: 14px; font-size: 11px; color: #7fdcff; }
+    #fiche-edition textarea, #fiche-edition input {
+      display: block; width: 100%; margin-top: 6px; padding: 10px; border: 1px solid #1e2738; border-radius: 8px;
+      background: rgba(20, 26, 40, 0.8); color: #fff; font: 15px "Segoe UI", sans-serif; outline: none; }
+    #fiche-edition textarea { min-height: 130px; resize: vertical; line-height: 1.45; }
+    #fiche-edition textarea:focus, #fiche-edition input:focus { border-color: var(--accent); box-shadow: 0 0 10px var(--accent-doux); }
+    #edit-erreur { color: #ff4d5e; font-size: 12px; min-height: 16px; }
+    [hidden] { display: none !important; }
+
+    /* --- Filtre des branches --- */
+    .ligne .oeil { width: 18px; text-align: center; color: #56657c; font-size: 12px; }
+    .ligne .oeil:hover { color: #fff; }
+    .ligne.masquee .nom, .ligne.masquee .nb { opacity: 0.35; text-decoration: line-through; }
+    .ligne.masquee .point { background: transparent !important; box-shadow: none !important; border: 1px solid #56657c; }
+    #tout-afficher { float: right; background: none; border: none; color: #8aa0b8; font: inherit; cursor: pointer; }
+    #tout-afficher:hover { color: #fff; }
+
+    /* --- Mode « relier » --- */
+    #bandeau { position: fixed; top: 74px; left: 50%; transform: translateX(-50%); padding: 9px 18px;
+               border: 1px solid var(--accent); border-radius: 10px; background: rgba(8, 11, 19, 0.9);
+               color: #fff; font-size: 12px; box-shadow: 0 0 20px var(--accent-doux); animation: clignote 1.6s infinite; }
+
+    /* --- La frise du temps --- */
+    .frise { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); display: flex; align-items: center;
+             gap: 12px; padding: 8px 14px; width: min(560px, 92%); border: 1px solid #1e2738; border-radius: 12px;
+             background: rgba(8, 11, 19, 0.7); backdrop-filter: blur(6px); }
+    .frise button { padding: 4px 10px; }
+    .frise input { flex: 1; min-width: 0; accent-color: var(--accent); cursor: pointer; }
+    #frise-date { min-width: 150px; text-align: right; font-size: 11px; color: #c9f6ff; }
+
+    /* --- Effets : lignes de balayage, bande lumineuse, vignette --- */
+    #scan { position: fixed; inset: 0; pointer-events: none; overflow: hidden;
+            background: repeating-linear-gradient(0deg, rgba(127, 220, 255, 0.035) 0 1px, transparent 1px 3px),
+                        radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.55) 100%); }
+    #scan::after { content: ""; position: absolute; left: 0; right: 0; height: 140px; top: -140px;
+                   background: linear-gradient(180deg, transparent, var(--accent-doux), transparent);
+                   opacity: 0.35; animation: balayage 7s linear infinite; }
+    @keyframes balayage { to { top: 100%; } }
+    .titre, #horloge { text-shadow: 0 0 12px var(--accent-doux), 1px 0 rgba(255, 60, 120, 0.35), -1px 0 rgba(60, 220, 255, 0.35); }
+    body.sans-effets #scan { display: none; }
+    body.sans-effets .titre, body.sans-effets #horloge { text-shadow: none; }
+
     #aide { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); font-size: 11px;
             color: #56657c; pointer-events: none; white-space: nowrap; }
 
@@ -78,11 +147,18 @@
       .onglets button { padding: 7px 10px; font-size: 13px; white-space: nowrap; }
       #hud-droite, #aide, #hud-gauche .statut, #horloge { display: none; }
       #hud-gauche .titre { font-size: 15px; }
+      .outils button { padding: 7px 9px; }
+      .outils .texte { display: none; }
+      .frise { bottom: auto; top: 52px; width: 94%; }
+      .frise { gap: 8px; padding: 6px 10px; }
+      #frise-date { min-width: 0; font-size: 10px; }
+      #bandeau { top: 104px; width: 92%; text-align: center; }
     }
   </style>
 </head>
 <body>
   <canvas id="carte"></canvas>
+  <div id="scan"></div>
 
   <div id="hud-gauche">
     <div class="titre mono">SYSTÈME NEURONAL <span>· NÉO</span></div>
@@ -99,25 +175,62 @@
       <button data-vue="anneaux" type="button">Anneaux à plat</button>
     </div>
     <div class="couleurs" id="couleurs">Couleurs</div>
+    <div class="outils">
+      <button id="nouveau" type="button" title="Ajouter un souvenir">＋<span class="texte"> Souvenir</span></button>
+      <button id="hasard" type="button" title="Un souvenir au hasard, lu par Néo">🎲<span class="texte"> Hasard</span></button>
+      <button id="effets" type="button" title="Effets visuels (lignes, particules, grille)">✦<span class="texte"> Effets</span></button>
+      <button id="plein-ecran" type="button" title="Plein écran (touche F)">⛶</button>
+    </div>
   </div>
 
   <div id="hud-droite">
-    <div class="entete mono">CERVEAU · ÉTAT DES BRANCHES</div>
+    <div class="entete mono">CERVEAU · ÉTAT DES BRANCHES <button id="tout-afficher" type="button" hidden>TOUT</button></div>
     <div id="branches"></div>
     <div id="resultats" class="mono"></div>
   </div>
 
   <aside id="fiche">
     <button id="fermer-fiche" type="button" title="Fermer">×</button>
-    <div class="entete mono">SOUVENIR</div>
-    <div id="fiche-rubrique" class="mono"></div>
-    <p id="fiche-texte"></p>
-    <div id="fiche-origine"></div>
-    <div class="entete mono">MÊME BRANCHE</div>
-    <ul id="fiche-voisins"></ul>
+    <div class="entete mono" id="fiche-titre">SOUVENIR</div>
+    <div id="fiche-vue">
+      <div class="fiche-haut">
+        <div id="fiche-rubrique" class="mono"></div>
+        <button id="fiche-important" type="button" title="Souvenir important (épinglé au centre)">★</button>
+      </div>
+      <p id="fiche-texte"></p>
+      <div id="fiche-origine"></div>
+      <div class="actions">
+        <button id="fiche-modifier" type="button">✎ Modifier</button>
+        <button id="fiche-lire" type="button">🔊 Lire</button>
+        <button id="fiche-relier" type="button">⟷ Relier</button>
+        <button id="fiche-oublier" type="button" class="danger">🗑 Oublier</button>
+      </div>
+      <div class="entete mono">LIENS</div>
+      <ul id="fiche-liens"></ul>
+      <div class="entete mono">MÊME BRANCHE</div>
+      <ul id="fiche-voisins"></ul>
+    </div>
+    <form id="fiche-edition" autocomplete="off" hidden>
+      <label class="mono">SOUVENIR <textarea id="edit-texte" maxlength="2000" required></textarea></label>
+      <label class="mono">BRANCHE <input id="edit-rubrique" list="liste-rubriques" maxlength="30" placeholder="non classé"></label>
+      <datalist id="liste-rubriques"></datalist>
+      <div class="actions">
+        <button type="submit">✓ Enregistrer</button>
+        <button id="edit-annuler" type="button">Annuler</button>
+      </div>
+      <div id="edit-erreur"></div>
+    </form>
   </aside>
 
-  <div id="aide" class="mono">GLISSER : TOURNER · MOLETTE : ZOOMER · CLIC : OUVRIR UN SOUVENIR OU UNE BRANCHE</div>
+  <div id="bandeau" class="mono" hidden>CLIQUE SUR UN AUTRE SOUVENIR POUR LES RELIER · ÉCHAP POUR ANNULER</div>
+
+  <div class="frise">
+    <button id="frise-lecture" type="button" title="Rejouer l'apparition des souvenirs">▶</button>
+    <input id="frise-curseur" type="range" min="0" max="1000" value="1000" title="Frise du temps">
+    <span id="frise-date" class="mono">AUJOURD'HUI</span>
+  </div>
+
+  <div id="aide" class="mono">GLISSER : TOURNER · MOLETTE : ZOOMER · CLIC : OUVRIR UN SOUVENIR OU UNE BRANCHE · F : PLEIN ÉCRAN</div>
 
   <script src="/memoire.js"></script>
 </body>

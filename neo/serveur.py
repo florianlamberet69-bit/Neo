@@ -85,6 +85,67 @@ def souvenirs():
     return jsonify(memoire.charger_souvenirs_details())
 
 
+def _donnees_souvenir():
+    """Le texte et la rubrique envoyés par la page (texte None s'il est vide ou trop long)."""
+    donnees = request.get_json(silent=True) or {}
+    texte = donnees.get("texte")
+    texte = texte.strip() if isinstance(texte, str) and texte.strip() and len(texte) <= TAILLE_NOTE else None
+    rubrique = donnees.get("rubrique")
+    return donnees, texte, rubrique if isinstance(rubrique, str) else None
+
+
+@app.post("/souvenirs")
+def ajouter_souvenir():
+    _, texte, rubrique = _donnees_souvenir()
+    if texte is None:
+        return jsonify(erreur="Souvenir vide ou trop long."), 400
+    nouveau = memoire.ajouter_souvenir(texte, "florian", rubrique)
+    evenements.emettre("souvenir_ajoute", fait=texte, origine="florian")
+    return jsonify(nouveau)
+
+
+@app.post("/souvenirs/<identifiant>")
+def modifier_souvenir(identifiant):
+    donnees, texte, rubrique = _donnees_souvenir()
+    if "texte" in donnees and texte is None:
+        return jsonify(erreur="Souvenir vide ou trop long."), 400
+    important = donnees.get("important")
+    s = memoire.modifier_souvenir(identifiant, texte, rubrique,
+                                  important if isinstance(important, bool) else None)
+    if s is None:
+        return jsonify(erreur="Souvenir introuvable."), 404
+    evenements.emettre("souvenir_modifie", souvenir=s["texte"])
+    return jsonify(s)
+
+
+@app.post("/souvenirs/<identifiant>/supprimer")
+def supprimer_souvenir(identifiant):
+    s = memoire.supprimer_souvenir(identifiant)
+    if s is None:
+        return jsonify(erreur="Souvenir introuvable."), 404
+    evenements.emettre("souvenir_oublie", souvenir=s["texte"])
+    return jsonify(ok=True)
+
+
+@app.post("/souvenirs/<identifiant>/lier")
+def lier_souvenirs(identifiant):
+    autre = (request.get_json(silent=True) or {}).get("autre")
+    relies = memoire.basculer_lien(identifiant, autre) if isinstance(autre, str) else None
+    if relies is None:
+        return jsonify(erreur="Souvenir introuvable."), 404
+    evenements.emettre("souvenir_modifie", souvenir="")
+    return jsonify(relies=relies)
+
+
+@app.post("/souvenirs/<identifiant>/lire")
+def lire_souvenir(identifiant):
+    s = next((x for x in memoire.charger_souvenirs_details() if x["id"] == identifiant), None)
+    if s is None:
+        return jsonify(erreur="Souvenir introuvable."), 404
+    voix.dire(s["texte"], sous_titre=False)    # Néo le lit à voix haute
+    return jsonify(ok=True)
+
+
 # --- Le bloc-notes ---
 
 def _texte_note():

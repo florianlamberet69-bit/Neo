@@ -178,7 +178,8 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 #p-assistants, [data-fenetre="p-assistants"] { --accent: var(--magenta); }
 #p-automatiques, [data-fenetre="p-automatiques"] { --accent: var(--corail); }
 #p-journal-auto, [data-fenetre="p-journal-auto"] { --accent: var(--jade); }
-main.focus .fenetre:not(.active), main.focus #centre { filter: blur(2px); opacity: 0.5; }
+/* Pas de flou quand tu parles ou écris à Néo (classe « parle »), et la Communication n'est jamais floue */
+main.focus:not(.parle) .fenetre:not(.active):not(#p-conversation), main.focus:not(.parle) #centre { filter: blur(2px); opacity: 0.5; }
 #centre { transition: filter 0.25s, opacity 0.25s; }
 
 /* ---------- Taille du texte (boutons A− / A+) ---------- */

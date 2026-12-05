@@ -47,12 +47,20 @@ def messages_recents(historique):
 
 
 # --- Souvenirs durables ---
+# Un souvenir : { id, texte, origine, rubrique, date, important, liens }
+# (les anciens n'ont pas de date ; id, important et liens sont ajoutés tout seuls)
+
+_verrou_souvenirs = threading.RLock()   # une seule modification du fichier à la fois
+
 
 def _normaliser(s):
     """Les anciens souvenirs : origine "inconnue" ; sans rubrique : "non classé"."""
     if isinstance(s, str):
         s = {"texte": s, "origine": "inconnue"}
     s.setdefault("rubrique", RUBRIQUE_PAR_DEFAUT)
+    s.setdefault("important", False)
+    s.setdefault("liens", [])
+    s.setdefault("date", None)
     return s
 
 
@@ -64,7 +72,14 @@ def nettoyer_rubrique(rubrique):
 
 def charger_souvenirs_details():
     """Les souvenirs avec leur origine : "florian" (tu l'as demandé) ou "neo" (il l'a décidé seul)."""
-    return [_normaliser(s) for s in _lire(config.FICHIER_SOUVENIRS)]
+    with _verrou_souvenirs:
+        souvenirs = [_normaliser(s) for s in _lire(config.FICHIER_SOUVENIRS)]
+        manquants = [s for s in souvenirs if not s.get("id")]
+        for s in manquants:                       # chaque souvenir reçoit un identifiant, une fois pour toutes
+            s["id"] = uuid.uuid4().hex[:8]
+        if manquants:
+            _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
+        return souvenirs
 
 
 def charger_souvenirs():
@@ -73,9 +88,14 @@ def charger_souvenirs():
 
 
 def ajouter_souvenir(fait, origine="florian", rubrique=None):
-    souvenirs = charger_souvenirs_details()
-    souvenirs.append({"texte": fait, "origine": origine, "rubrique": nettoyer_rubrique(rubrique)})
-    _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
+    with _verrou_souvenirs:
+        souvenirs = charger_souvenirs_details()
+        nouveau = {"id": uuid.uuid4().hex[:8], "texte": fait, "origine": origine,
+                   "rubrique": nettoyer_rubrique(rubrique), "date": datetime.now().isoformat(timespec="minutes"),
+                   "important": False, "liens": []}
+        souvenirs.append(nouveau)
+        _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
+        return nouveau
 
 
 def _trouver(souvenirs, texte):
@@ -88,26 +108,84 @@ def _trouver(souvenirs, texte):
     return None
 
 
+def _par_id(souvenirs, identifiant):
+    return next((s for s in souvenirs if s["id"] == identifiant), None)
+
+
+def _supprimer(souvenirs, s):
+    """Retire un souvenir et les liens qui menaient à lui."""
+    souvenirs.remove(s)
+    for autre in souvenirs:
+        if s["id"] in autre["liens"]:
+            autre["liens"].remove(s["id"])
+    _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
+
+
 def retirer_souvenir(souvenir):
     """Retire un souvenir. Renvoie True s'il a été trouvé et supprimé, False sinon."""
-    souvenirs = charger_souvenirs_details()
-    s = _trouver(souvenirs, souvenir)
-    if s is None:
-        return False
-    souvenirs.remove(s)
-    _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
-    return True
+    with _verrou_souvenirs:
+        souvenirs = charger_souvenirs_details()
+        s = _trouver(souvenirs, souvenir)
+        if s is None:
+            return False
+        _supprimer(souvenirs, s)
+        return True
+
+
+def supprimer_souvenir(identifiant):
+    """Supprime un souvenir par son identifiant. Renvoie le souvenir supprimé, ou None."""
+    with _verrou_souvenirs:
+        souvenirs = charger_souvenirs_details()
+        s = _par_id(souvenirs, identifiant)
+        if s is not None:
+            _supprimer(souvenirs, s)
+        return s
+
+
+def modifier_souvenir(identifiant, texte=None, rubrique=None, important=None):
+    """Change le texte, la rubrique ou l'importance d'un souvenir. Renvoie le souvenir, ou None."""
+    with _verrou_souvenirs:
+        souvenirs = charger_souvenirs_details()
+        s = _par_id(souvenirs, identifiant)
+        if s is None:
+            return None
+        if texte is not None:
+            s["texte"] = texte
+        if rubrique is not None:
+            s["rubrique"] = nettoyer_rubrique(rubrique)
+        if important is not None:
+            s["important"] = bool(important)
+        _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
+        return s
+
+
+def basculer_lien(identifiant, autre):
+    """Relie deux souvenirs (ou les délie s'ils l'étaient). Renvoie True = reliés, False = déliés, None = introuvable."""
+    with _verrou_souvenirs:
+        souvenirs = charger_souvenirs_details()
+        a, b = _par_id(souvenirs, identifiant), _par_id(souvenirs, autre)
+        if a is None or b is None or a is b:
+            return None
+        relies = b["id"] not in a["liens"] and a["id"] not in b["liens"]
+        for x, y in ((a, b), (b, a)):
+            if relies:
+                x["liens"].append(y["id"])
+            elif y["id"] in x["liens"]:
+                x["liens"].remove(y["id"])
+        _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
+        return relies
 
 
 def classer_souvenir(souvenir, rubrique):
     """Range un souvenir dans une rubrique. Renvoie la rubrique, ou None si introuvable."""
-    souvenirs = charger_souvenirs_details()
-    s = _trouver(souvenirs, souvenir)
-    if s is None:
-        return None
-    s["rubrique"] = nettoyer_rubrique(rubrique)
-    _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
-    return s["rubrique"]
+    with _verrou_souvenirs:
+        souvenirs = charger_souvenirs_details()
+        s = _trouver(souvenirs, souvenir)
+        if s is None:
+            return None
+        s["rubrique"] = nettoyer_rubrique(rubrique)
+        _ecrire(config.FICHIER_SOUVENIRS, souvenirs)
+        return s["rubrique"]
 
 
 # --- Bloc-notes (partagé entre Florian et Néo) ---
@@ -154,5 +232,6 @@ def supprimer_note(identifiant):
 
 
 def tout_oublier():
+    with _verrou_souvenirs:
+        _ecrire(config.FICHIER_SOUVENIRS, [])
     _ecrire(config.FICHIER_HISTORIQUE, [])
-    _ecrire(config.FICHIER_SOUVENIRS, [])
