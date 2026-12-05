@@ -257,7 +257,18 @@
     if (details.childNodes.length) corps.append(details);
     element.append(corps);
 
-    element.append(boutonLiseuse(titre, () => texteComplet(cat, f, titre)));   // tout le texte, sans rien couper
+    // tout le texte, sans rien couper ; dans la liseuse, le cadre d'écriture modifie les textes longs de la fiche
+    element.append(boutonLiseuse(titre, () => texteComplet(cat, f, titre), "", () => ({
+      cibles: cat.champs.filter((champ) => champ.type === "long").map((champ) => ({
+        libelle: champ.libelle,
+        valeur: f[champ.cle] || "",
+        enregistrer: async (nouveau, poster) => {
+          if (!await poster(`/fiches/${section}/${categorie}/${f.id}`, { [champ.cle]: nouveau })) return null;
+          f[champ.cle] = nouveau;
+          return texteComplet(cat, f, titre);
+        },
+      })),
+    })));
     const modifier = petitBouton("fiche-modifier", "", () => { s.edition = f; afficher(fenetre); }, "Modifier");
     modifier.innerHTML = crayon;
     const nom = f[cat.titre] || cat.nom;

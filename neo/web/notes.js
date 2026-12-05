@@ -40,7 +40,14 @@ function afficherNote(n) {
   const lire = creerElement("button", "note-lire", "⤢");      // lire la note en grand (liseuse, effets.js)
   lire.type = "button";
   lire.title = "Lire en grand";
-  lire.addEventListener("click", () => ouvrirLiseuse("Note · " + dateCourte(n.date), n.texte));
+  lire.addEventListener("click", () => ouvrirLiseuse("Note · " + dateCourte(n.date), n.texte, {
+    // dans la liseuse, le cadre d'écriture modifie la note
+    cibles: [{
+      libelle: "la note",
+      valeur: n.texte,
+      enregistrer: async (nouveau, poster) => (nouveau && await poster(`/notes/${n.id}`, { texte: nouveau }) ? nouveau : null),
+    }],
+  }));
   bloc.append(supprimer, lire, texte,
               creerElement("div", "note-infos", `${n.auteur === "neo" ? "NÉO" : "TOI"} · ${dateCourte(n.date)}`));
   return bloc;
