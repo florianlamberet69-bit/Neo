@@ -282,13 +282,18 @@ OUTILS = [
         "description": (
             "Ta voix (synthèse vocale). vitesse = parler plus lentement ou plus vite (pour une histoire à un "
             "enfant : lente ou tres_lente), juste pour cette réponse ou pour toujours ; règle-la AVANT d'écrire "
-            "ta réponse. lire = lire un texte à voix haute, même quand Florian écrit au clavier."
+            "ta réponse. lire = lire un texte à voix haute, même quand Florian écrit au clavier. "
+            "choisir = changer de voix pour de bon (agathe : femme chaleureuse, hector : homme posé et "
+            "empathique, vivienne / remy : très naturelles et gratuites, yvette / denise / henri : classiques). "
+            "liste = les voix disponibles."
         ),
         "eager_input_streaming": True,
         "input_schema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["vitesse", "lire"]},
+                "action": {"type": "string", "enum": ["vitesse", "lire", "choisir", "liste"]},
+                "voix": {"type": "string", "enum": ["agathe", "hector", "vivienne", "remy", "yvette", "denise",
+                                                    "henri"], "description": "Pour choisir : la nouvelle voix."},
                 "vitesse": {"type": "string", "enum": ["tres_lente", "lente", "normale", "rapide", "tres_rapide"]},
                 "toujours": {"type": "boolean",
                              "description": "true = garder cette vitesse ensuite ; false (défaut) = cette réponse seulement."},
@@ -720,6 +725,15 @@ def _executer_outil(bloc, automatique=False):
     if bloc.name == "fin_conversation":
         evenements.emettre("fin_conversation")
         return {**resultat, "content": "La conversation se termine après ta réponse : dis au revoir en quelques mots."}
+
+    if bloc.name == "voix" and isinstance(bloc.input, dict) and bloc.input.get("action") in ("choisir", "liste"):
+        if bloc.input["action"] == "liste":
+            return {**resultat, "content": "Voix disponibles (actuelle : " + voix.voix_choisie() + ") : " + " ; ".join(
+                f"{nom} = {desc}" for nom, (_m, _i, desc) in voix.VOIX.items())}
+        if not voix.choisir_voix(bloc.input.get("voix")):
+            return {**resultat, "is_error": True, "content": "Voix inconnue."}
+        evenements.emettre("info", message=f"Nouvelle voix : {bloc.input.get('voix')}")
+        return {**resultat, "content": f"C'est fait : ta réponse sera déjà dite avec la voix {bloc.input.get('voix')}."}
 
     if bloc.name == "voix":
         entree = bloc.input if isinstance(bloc.input, dict) else {}

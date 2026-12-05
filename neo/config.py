@@ -59,6 +59,9 @@ MAX_MESSAGES = 20
 
 # Voix de Néo : voix neuronale Edge (fr-FR-YvesNeural = homme, fr-FR-YvetteNeural = femme)
 VOIX_EDGE = "fr-FR-YvetteNeural"
+# La voix choisie par défaut (Florian peut en changer à la voix : « prends la voix d'Hector »).
+# Les voix Deepgram ont besoin de la clé DEEPGRAM_API_KEY ; en cas de souci, Néo reprend VOIX_EDGE.
+VOIX = "yvette"
 # Vitesse de la voix Edge : "+0%" = normale, "+15%" = un peu plus rapide, "-10%" = plus lente
 VITESSE_VOIX = "+15%"
 # Écoute : combien de secondes de silence signifient "j'ai fini de parler"
@@ -68,6 +71,12 @@ SILENCE_FIN_PHRASE = 2.0
 # Pendant ta phrase, un son plus faible que SILENCE_RELATIF × le volume de ta voix compte comme du silence
 # (le bruit de la pièce, la télé au loin) : sinon, avec du bruit de fond, ta phrase ne finissait jamais.
 SILENCE_RELATIF = 0.25
+# Fin de phrase « au sens » (avec Deepgram, qui ponctue) : pendant ta première petite pause, le début de ta
+# phrase est déjà transcrit. S'il a l'air fini (« Quelle heure est-il à Tokyo ? », « Merci, c'est sympa. »),
+# SILENCE_FIN_RAPIDE secondes suffisent ; s'il a l'air inachevé (« si l'homme deviendra »), Néo attend
+# SILENCE_FIN_LONGUE secondes pour te laisser réfléchir.
+SILENCE_FIN_RAPIDE = 1.3
+SILENCE_FIN_LONGUE = 3.0
 # Anticipation : dès que tu marques une petite pause (SILENCE_ANTICIPATION secondes), Néo transcrit ce que
 # tu as dit et commence à préparer sa réponse, sans rien dire ni rien faire. Si c'était bien la fin de ta
 # phrase, il répond aussitôt ; si tu reprends la parole, il jette ce brouillon.
@@ -76,6 +85,15 @@ ANTICIPATION = True
 # ou "google" (gratuit). Sans clé Deepgram, ou s'il ne répond pas, Néo utilise Google automatiquement.
 TRANSCRIPTION = "deepgram"
 DEEPGRAM_MODELE = "nova-3"
+# Flux (Deepgram) : la fin de ta phrase est reconnue au sens (« est-ce que l'homme deviendra... » n'est pas
+# finie, même après une pause). FLUX_FIN : certitude demandée pour finir (0.5 à 1 ; plus haut = plus patient).
+# FLUX_EBAUCHE : certitude à partir de laquelle Néo commence déjà à préparer sa réponse.
+# (Désactivé : essayé le 05/12/2026, Flux reconnaît moins bien le français que Nova-3 et coupe quand même
+# pendant une hésitation. La fin de phrase « au sens » est faite autrement : voir SILENCE_FIN_RAPIDE.)
+FLUX = False
+FLUX_MODELE = "flux-general-multi"
+FLUX_FIN = 0.7
+FLUX_EBAUCHE = 0.5
 # Tu utilises un casque (ou des écouteurs) : le micro n'entend plus la voix de Néo, il peut donc t'entendre
 # beaucoup mieux pendant qu'il parle (« stop », te couper la parole). True = casque, False = haut-parleurs.
 CASQUE = False

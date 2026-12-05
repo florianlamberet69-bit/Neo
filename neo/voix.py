@@ -17,7 +17,7 @@ import time
 
 import edge_tts
 
-from neo import config, evenements, memoire
+from neo import config, deepgram, evenements, memoire
 
 DOSSIER_CACHE = config.DOSSIER_DATA / "voix_cache"
 CACHE_LONGUEUR_MAX = 160      # au-delà, la phrase n'est pas gardée (les longues réponses changent toujours)
@@ -179,15 +179,72 @@ def _ranger_cache():
         pass
 
 
-def _vers_mp3(texte, destination):
-    asyncio.run(edge_tts.Communicate(texte, config.VOIX_EDGE, rate=vitesse()).save(destination))
+# Les voix au choix : nom → (moteur, identifiant, description)
+VOIX = {
+    "agathe":   ("deepgram", "aura-2-agathe-fr", "femme, chaleureuse et enjouée (Deepgram)"),
+    "hector":   ("deepgram", "aura-2-hector-fr", "homme, posé et empathique (Deepgram)"),
+    "vivienne": ("edge", "fr-FR-VivienneMultilingualNeural", "femme, très naturelle (Microsoft, gratuite)"),
+    "remy":     ("edge", "fr-FR-RemyMultilingualNeural", "homme, très naturel (Microsoft, gratuite)"),
+    "yvette":   ("edge", "fr-FR-YvetteNeural", "femme, classique (Microsoft, gratuite)"),
+    "denise":   ("edge", "fr-FR-DeniseNeural", "femme, claire (Microsoft, gratuite)"),
+    "henri":    ("edge", "fr-FR-HenriNeural", "homme, classique (Microsoft, gratuite)"),
+}
+
+
+def voix_choisie():
+    """Le nom de la voix de Néo (réglage gardé dans data/reglages.json, sinon config.VOIX)."""
+    reglages = memoire._lire(config.FICHIER_REGLAGES)
+    nom = reglages.get("voix") if isinstance(reglages, dict) else None
+    return nom if nom in VOIX else (config.VOIX if config.VOIX in VOIX else "yvette")
+
+
+def choisir_voix(nom):
+    """Change la voix de Néo pour de bon. Renvoie False si ce nom de voix n'existe pas."""
+    nom = (nom or "").strip().lower().replace("é", "e")
+    if nom not in VOIX:
+        return False
+    reglages = memoire._lire(config.FICHIER_REGLAGES)
+    reglages = reglages if isinstance(reglages, dict) else {}
+    reglages["voix"] = nom
+    memoire._ecrire(config.FICHIER_REGLAGES, reglages)
+    return True
+
+
+def _facteur_vitesse():
+    """« +15% » → 1.15 (pour les voix Deepgram)."""
+    try:
+        return 1 + int(vitesse()[:-1]) / 100
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _moteur():
+    """(moteur, identifiant) de la voix à utiliser maintenant (Deepgram sans clé → la voix Microsoft de secours)."""
+    moteur, identifiant, _ = VOIX[voix_choisie()]
+    if moteur == "deepgram" and not deepgram.cle():
+        return "edge", config.VOIX_EDGE
+    return moteur, identifiant
+
+
+def _vers_mp3(texte, destination, moteur=None, identifiant=None):
+    if moteur is None:
+        moteur, identifiant = _moteur()
+    if moteur == "deepgram":
+        try:
+            deepgram.parler(texte, identifiant, destination, _facteur_vitesse())
+            return
+        except RuntimeError as erreur:
+            print(f"   ({erreur} → voix Microsoft)")
+            identifiant = config.VOIX_EDGE   # Deepgram en panne : la voix de secours
+    asyncio.run(edge_tts.Communicate(texte, identifiant, rate=vitesse()).save(destination))
 
 
 def _fabriquer_mp3(texte):
     """Fabrique l'audio d'une phrase. Renvoie (chemin du MP3, temporaire ?) : un fichier temporaire est à effacer."""
     global _ecritures
     if len(texte) <= CACHE_LONGUEUR_MAX:
-        cle = hashlib.sha1(f"{config.VOIX_EDGE}|{vitesse()}|{texte}".encode("utf-8")).hexdigest()
+        moteur, identifiant = _moteur()
+        cle = hashlib.sha1(f"{identifiant}|{vitesse()}|{texte}".encode("utf-8")).hexdigest()
         chemin = DOSSIER_CACHE / f"{cle}.mp3"
         if chemin.exists() and chemin.stat().st_size > 0:
             try:

@@ -218,6 +218,17 @@ class _Ebauche:
         return self.resultat
 
 
+def _limite_silence(ebauche, paquets_pause, duree_paquet):
+    """Combien de paquets de silence terminent ta phrase. Avec Deepgram (qui ponctue), on regarde l'ébauche :
+    une phrase qui a l'air finie se termine plus vite, une phrase inachevée te laisse plus de temps."""
+    if ebauche is None or ebauche.resultat is None or not deepgram.actif():
+        return paquets_pause
+    texte = ebauche.resultat[0].strip()
+    if texte.endswith(("?", ".", "!")) and not phrase_inachevee(texte):
+        return int(math.ceil(config.SILENCE_FIN_RAPIDE / duree_paquet))
+    return int(math.ceil(config.SILENCE_FIN_LONGUE / duree_paquet))
+
+
 def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=None):
     """Comme reconnaisseur.listen + Google, mais en surveillant tes petites pauses.
 
@@ -261,6 +272,13 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
             ajuster(energie)
         paquets = list(paquets)
 
+        # 2 bis) Flux (Deepgram) : la fin de ta phrase est décidée au sens de ce que tu dis
+        if deepgram.flux_actif():
+            try:
+                return _ecouter_flux(paquets, duree_max, sur_pause, sur_reprise)
+            except RuntimeError:
+                pass                           # Flux injoignable : écoute classique, avec le son déjà reçu
+
         # 2) On enregistre jusqu'à un vrai silence, en préparant une ébauche à chaque petite pause
         debut, en_pause, compte, ebauche = ecoule, 0, 0, None
         voix_forte = []                        # le volume de ta voix dans cette phrase
@@ -288,7 +306,7 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
                         sur_reprise()
             else:
                 en_pause += 1
-            if en_pause > paquets_pause:
+            if en_pause > _limite_silence(ebauche, paquets_pause, duree_paquet):
                 break
             ajuster(energie)
             if (config.ANTICIPATION and ebauche is None and en_pause == paquets_ebauche
@@ -313,6 +331,45 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
         return None
     texte, derniere_confiance, dernieres_alternatives = resultat
     return texte
+
+
+def _ecouter_flux(paquets, duree_max, sur_pause, sur_reprise):
+    """Ta phrase écoutée en direct par Flux (voir deepgram.Tour). Renvoie le texte, ou None (bruit, toux...)."""
+    global derniere_confiance, dernieres_alternatives, derniere_force
+    duree_paquet = PAQUET / TAUX
+    tout = list(paquets)
+
+    def ebauche(texte, confiance):
+        if sur_pause and config.ANTICIPATION:
+            threading.Thread(target=sur_pause, args=(texte, confiance, [], _force(b"".join(tout))),
+                             daemon=True).start()
+
+    tour = deepgram.Tour(ebauche, sur_reprise)
+    try:
+        tour.envoyer(b"".join(paquets))         # le début de ta phrase, déjà enregistré
+        ecoule, silence = 0.0, 0.0
+        seuil = _reconnaisseur.energy_threshold
+        while not tour.fini.is_set():
+            bloc = _flux.lire(PAQUET)
+            tout.append(bloc)
+            tour.envoyer(bloc)
+            ecoule += duree_paquet
+            silence = 0.0 if audioop.rms(bloc, 2) > seuil else silence + duree_paquet
+            if duree_max and ecoule > duree_max:
+                break
+            if not tour.commence.is_set() and silence > 2.5:
+                break                          # un bruit, pas une phrase : Flux n'a rien entendu
+            if silence > 8:
+                break                          # sécurité : Flux aurait dû conclure depuis longtemps
+        tour.fini.wait(1.5)                    # la dernière réponse de Flux
+    finally:
+        tour.fermer()
+    if tour.erreur() and not tour.texte:
+        deepgram._flux_en_panne(tour.erreur())
+        raise RuntimeError(tour.erreur())
+    derniere_force = _force(b"".join(tout))
+    derniere_confiance, dernieres_alternatives = tour.confiance, []
+    return tour.texte or None
 
 
 def ecouter(delai=None, duree_max=config.DUREE_MAX_PHRASE, sur_pause=None, sur_reprise=None, reveil=None):
