@@ -121,7 +121,12 @@ _guetteur.non_speaking_duration = 0.3
 _guetteur.operation_timeout = 5
 
 
+derniere_confiance = None   # 0 à 1 : à quel point Google est sûr de la dernière phrase (None = il ne l'a pas dit)
+
+
 def _transcrire(reconnaisseur, delai, duree_max):
+    global derniere_confiance
+    derniere_confiance = None
     try:
         with _Micro() as micro:
             audio = reconnaisseur.listen(micro, timeout=delai, phrase_time_limit=duree_max)
@@ -129,9 +134,14 @@ def _transcrire(reconnaisseur, delai, duree_max):
         return None   # personne n'a parlé à temps
 
     try:
-        return reconnaisseur.recognize_google(audio, language="fr-FR", endpoint=ADRESSE_GOOGLE)
+        resultat = reconnaisseur.recognize_google(audio, language="fr-FR", endpoint=ADRESSE_GOOGLE, show_all=True)
     except sr.UnknownValueError:
         return None   # Google n'a rien compris (bruit, toux...)
+    if not isinstance(resultat, dict) or not resultat.get("alternative"):
+        return None
+    meilleure = resultat["alternative"][0]
+    derniere_confiance = meilleure.get("confidence")
+    return meilleure.get("transcript") or None
 
 
 def ecouter(delai=None, duree_max=config.DUREE_MAX_PHRASE):
@@ -142,7 +152,9 @@ def ecouter(delai=None, duree_max=config.DUREE_MAX_PHRASE):
 
     Si la phrase semble inachevée (« je voudrais que tu... euh »), on attend la suite et on recolle.
     """
+    global derniere_confiance
     texte = _transcrire(_reconnaisseur, delai, duree_max)
+    confiance = derniere_confiance
     for _ in range(5):                   # 5 reprises au maximum
         if not texte or not phrase_inachevee(texte):
             break
@@ -150,6 +162,9 @@ def ecouter(delai=None, duree_max=config.DUREE_MAX_PHRASE):
         if not suite:
             break                        # tu n'as pas repris : on garde ce qu'on a
         texte = f"{texte} {suite}"
+        if confiance is not None and derniere_confiance is not None:
+            confiance = min(confiance, derniere_confiance)
+    derniere_confiance = confiance
     return texte
 
 
@@ -170,7 +185,11 @@ def phrase_inachevee(texte):
     return bool(mots) and mots[-1].strip(" ,.!?…") in MOTS_DE_SUITE
 
 
-def guetter():
-    """Écoute un court instant pendant que Néo parle ou réfléchit (pour « stop », « Néo, ... »)."""
-    _guetteur.energy_threshold = max(_guetteur.energy_threshold, _reconnaisseur.energy_threshold * 1.3)
+def guetter(neo_parle=True):
+    """Écoute un court instant pendant que Néo parle ou réfléchit (pour « stop », « Néo, ... »).
+    Quand Néo se tait (il réfléchit), on écoute aussi finement que d'habitude : tu continues peut-être ta phrase."""
+    if neo_parle:
+        _guetteur.energy_threshold = max(_guetteur.energy_threshold, _reconnaisseur.energy_threshold * 1.3)
+    else:
+        _guetteur.energy_threshold = _reconnaisseur.energy_threshold
     return _transcrire(_guetteur, 1.5, 2.5)

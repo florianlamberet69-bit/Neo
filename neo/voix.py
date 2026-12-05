@@ -17,7 +17,7 @@ import time
 
 import edge_tts
 
-from neo import config, evenements
+from neo import config, evenements, memoire
 
 DOSSIER_CACHE = config.DOSSIER_DATA / "voix_cache"
 CACHE_LONGUEUR_MAX = 160      # au-delà, la phrase n'est pas gardée (les longues réponses changent toujours)
@@ -33,6 +33,52 @@ VOCABULAIRE = [
     "Morceau suivant.", "Morceau précédent.", "Pause.", "Je relance la musique.", "Session verrouillée.",
     "Bonjour Florian !", "Salut Florian !", "Bonsoir Florian !", "De rien !", "Ça va bien, merci ! Et toi ?",
 ]
+
+
+# --- La vitesse de la voix : réglage durable (gardé dans data/reglages.json) ou juste pour une réponse ---
+
+VITESSES = {"tres_lente": "-35%", "lente": "-20%", "normale": None, "rapide": "+30%", "tres_rapide": "+45%"}
+_FORMAT_VITESSE = re.compile(r"^[+-]\d{1,2}%$")
+_vitesse_temporaire = None
+
+
+def _vitesse_durable():
+    reglages = memoire._lire(config.FICHIER_REGLAGES)
+    valeur = reglages.get("vitesse_voix") if isinstance(reglages, dict) else None
+    return valeur if isinstance(valeur, str) and _FORMAT_VITESSE.match(valeur) else config.VITESSE_VOIX
+
+
+_vitesse_reglee = _vitesse_durable()
+
+
+def vitesse():
+    return _vitesse_temporaire or _vitesse_reglee
+
+
+def regler_vitesse(choix, pour_cette_reponse=True):
+    """choix : « lente », « normale », « rapide »... ou un pourcentage (« -25% »). Renvoie la vitesse, ou None."""
+    global _vitesse_temporaire, _vitesse_reglee
+    valeur = VITESSES.get(choix, choix) if choix in VITESSES else choix
+    if valeur is None:
+        valeur = config.VITESSE_VOIX
+    if not isinstance(valeur, str) or not _FORMAT_VITESSE.match(valeur) or not -50 <= int(valeur[:-1]) <= 50:
+        return None
+    if pour_cette_reponse:
+        _vitesse_temporaire = valeur
+    else:
+        _vitesse_temporaire = None
+        _vitesse_reglee = valeur
+        reglages = memoire._lire(config.FICHIER_REGLAGES)
+        reglages = reglages if isinstance(reglages, dict) else {}
+        reglages["vitesse_voix"] = valeur
+        memoire._ecrire(config.FICHIER_REGLAGES, reglages)
+    return valeur
+
+
+def fin_reponse():
+    """La vitesse « juste pour cette réponse » revient à la normale."""
+    global _vitesse_temporaire
+    _vitesse_temporaire = None
 
 
 def _nettoyer(texte):
@@ -92,14 +138,14 @@ def _ranger_cache():
 
 
 def _vers_mp3(texte, destination):
-    asyncio.run(edge_tts.Communicate(texte, config.VOIX_EDGE, rate=config.VITESSE_VOIX).save(destination))
+    asyncio.run(edge_tts.Communicate(texte, config.VOIX_EDGE, rate=vitesse()).save(destination))
 
 
 def _fabriquer_mp3(texte):
     """Fabrique l'audio d'une phrase. Renvoie (chemin du MP3, temporaire ?) : un fichier temporaire est à effacer."""
     global _ecritures
     if len(texte) <= CACHE_LONGUEUR_MAX:
-        cle = hashlib.sha1(f"{config.VOIX_EDGE}|{config.VITESSE_VOIX}|{texte}".encode("utf-8")).hexdigest()
+        cle = hashlib.sha1(f"{config.VOIX_EDGE}|{vitesse()}|{texte}".encode("utf-8")).hexdigest()
         chemin = DOSSIER_CACHE / f"{cle}.mp3"
         if chemin.exists() and chemin.stat().st_size > 0:
             try:

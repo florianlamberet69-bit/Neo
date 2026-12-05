@@ -70,6 +70,9 @@ DELAI_SUITE_PHRASE = 4
 # Mode conversation : après une réponse, Néo continue d'écouter sans qu'on redise son nom,
 # jusqu'à ce que tu dises « c'est bon merci » (None = illimité, 30 = 30 s de silence max, 0 = désactivé)
 DUREE_CONVERSATION = None
+# En conversation (sans dire « Néo »), une phrase dont Google est peu sûr (0 à 1) est ignorée :
+# ça évite de répondre à la télé ou à une discussion à côté. 0 = tout accepter
+CONFIANCE_MIN_CONVERSATION = 0.5
 # Durée maximale d'une demande vocale, en secondes
 DUREE_MAX_PHRASE = 60
 # Voix de secours, intégrée à Windows, utilisée si Edge ne répond pas (pas d'internet...)

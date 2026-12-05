@@ -5,7 +5,7 @@ from datetime import datetime
 import anthropic
 
 from neo import (agenda, agents, config, consommation, discussions, evenements, fiches, fichiers_pc, memoire,
-                 meteo, pc, personnalite, reponses_rapides, routage)
+                 meteo, pc, personnalite, reponses_rapides, routage, voix)
 
 # La fiche "rubrique", commune aux outils memoriser et classer
 _RUBRIQUE = {
@@ -235,6 +235,26 @@ OUTILS = [
         },
     },
     {
+        "name": "voix",
+        "description": (
+            "Ta voix (synthèse vocale). vitesse = parler plus lentement ou plus vite (pour une histoire à un "
+            "enfant : lente ou tres_lente), juste pour cette réponse ou pour toujours ; règle-la AVANT d'écrire "
+            "ta réponse. lire = lire un texte à voix haute, même quand Florian écrit au clavier."
+        ),
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["vitesse", "lire"]},
+                "vitesse": {"type": "string", "enum": ["tres_lente", "lente", "normale", "rapide", "tres_rapide"]},
+                "toujours": {"type": "boolean",
+                             "description": "true = garder cette vitesse ensuite ; false (défaut) = cette réponse seulement."},
+                "texte": {"type": "string", "description": "Pour lire : le texte à dire à voix haute."},
+            },
+            "required": ["action"],
+        },
+    },
+    {
         "name": "reponses_rapides",
         "description": (
             "Mémorise une réponse que Néo dira ensuite INSTANTANÉMENT (sans réfléchir) quand Florian pose "
@@ -334,7 +354,7 @@ OUTILS = [
     },
 ]
 # Une tâche automatique ne contrôle jamais le PC, ses fichiers ni les agents
-OUTILS_INTERDITS_AUTO = {"pc", "fichiers", "agents"}
+OUTILS_INTERDITS_AUTO = {"pc", "fichiers", "agents", "voix"}
 _question_en_cours = None                    # la dernière question de Florian (pour sauvegarder la discussion)
 
 # Outil "serveur" : la recherche web est faite directement chez Anthropic
@@ -606,6 +626,23 @@ def _executer_outil(bloc, automatique=False):
         evenements.emettre("pc_action", texte=texte.splitlines()[0] if entree.get("action") != "infos" else "infos lues")
         return {**resultat, "content": texte}
 
+    if bloc.name == "voix":
+        entree = bloc.input if isinstance(bloc.input, dict) else {}
+        if entree.get("action") == "vitesse":
+            toujours = entree.get("toujours") is True
+            valeur = voix.regler_vitesse(entree.get("vitesse"), pour_cette_reponse=not toujours)
+            if valeur is None:
+                return {**resultat, "is_error": True, "content": "Vitesse inconnue."}
+            return {**resultat, "content": f"Vitesse de la voix : {entree.get('vitesse')} ({valeur})"
+                                           + (", gardée ensuite." if toujours else ", pour cette réponse.")}
+        if entree.get("action") == "lire":
+            texte = _lire_texte(bloc, "texte")
+            if texte is None:
+                return {**resultat, "is_error": True, "content": "Il manque le texte à lire."}
+            voix.dire(texte, sous_titre=False)
+            return {**resultat, "content": "Le texte est lu à voix haute. Ne le recopie pas dans ta réponse."}
+        return {**resultat, "is_error": True, "content": "Action inconnue : vitesse ou lire."}
+
     if bloc.name == "reponses_rapides":
         entree = bloc.input if isinstance(bloc.input, dict) else {}
         action = entree.get("action")
@@ -823,7 +860,8 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
 
     if interrompu:
         texte = "\n".join(t for t in textes if t.strip())
-        return (texte + " […]" if texte else "") + " (interrompu par Florian)", outils_utilises
+        # Rien dit avant la coupure : réponse vide (la question est retirée de l'historique)
+        return (texte + " […] (interrompu par Florian)" if texte else ""), outils_utilises
 
     # On annonce les sources web (5 maximum)
     if sources:

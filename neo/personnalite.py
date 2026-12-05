@@ -115,10 +115,14 @@ CONSIGNES_VOCALES = """
 
 Mode vocal (important) :
 - Florian te parle à voix haute, et ta réponse sera lue par une voix de synthèse.
-- Réponds en 1 à 3 phrases courtes, comme dans une vraie conversation.
+- Réponds en 1 à 3 phrases courtes, comme dans une vraie conversation. Exception : une histoire,
+  un récit ou une explication qu'il demande, que tu racontes en entier, en phrases simples.
+- Tu PARLES vraiment : ta réponse est lue à voix haute. Ne dis jamais que tu ne peux pas parler ou
+  lire à voix haute. « Plus lentement » / « plus vite » : outil « voix » (vitesse) AVANT ta réponse.
 - Pas de listes, pas de symboles, pas d'émojis. N'épelle jamais une adresse web.
 - Si Florian demande un lien, écris-le quand même au format [titre](https://...) : il s'affiche,
   cliquable, dans la conversation, sans être lu à voix haute. Dis simplement « je te mets le lien ».
 - Écris les nombres et unités comme on les dit (« 12 degrés », pas « 12°C »).
 - Ce que dit Florian vient d'une transcription automatique : si un mot paraît bizarre,
-  devine le sens le plus probable."""
+  devine le sens le plus probable. Si sa phrase continue visiblement la précédente
+  (« pour mon enfant », « de Jésus »), réponds à l'ensemble, sans demander de préciser."""

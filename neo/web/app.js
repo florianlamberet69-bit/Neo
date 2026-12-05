@@ -195,6 +195,15 @@ flux.onmessage = (e) => {
     case "info":
       ajouterBulle("systeme", a.message);
       break;
+    case "suite_phrase": {        // tu continuais ta phrase : la bulle incomplète est remplacée par la phrase entière
+      const bulles = conversation.querySelectorAll(".bulle.toi");
+      if (bulles.length) bulles[bulles.length - 1].remove();
+      bulleNeo = null;
+      break;
+    }
+    case "entendu_ignore":        // phrase douteuse en conversation (télé, discussion à côté) : ignorée
+      ajouterBulle("systeme", "🔇 Pas sûr que c'était pour moi : « " + a.texte + " » (redis « Néo » si oui)");
+      break;
     case "interruption":
       ajouterBulle("systeme", "⏹ Interrompu.");
       bulleNeo = null;

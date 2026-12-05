@@ -161,6 +161,7 @@ def lancer():
                 voix.dire(erreur, sous_titre=False)
             voix.attendre_fin()          # le micro reste coupé tant que Néo parle
             parole_directe.activer(False)
+            voix.fin_reponse()           # la vitesse « pour cette réponse » revient à la normale
             time.sleep(0.3)              # laisse s'éteindre l'écho de sa propre voix
             oreille.vider()
             fin_conversation = prochaine_fin_conversation()
