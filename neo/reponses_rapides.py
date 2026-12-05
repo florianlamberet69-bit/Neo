@@ -136,13 +136,16 @@ def _memorisee(cle):
 
 # --- La recherche d'une réponse instantanée ---
 
-def trouver(question):
-    """Renvoie la réponse instantanée à cette question (en faisant l'action s'il y en a une), ou None."""
+def trouver(question, executer=True):
+    """Renvoie la réponse instantanée à cette question (en faisant l'action s'il y en a une), ou None.
+    executer=False : vérifie seulement s'il y en a une, sans rien faire."""
     cle = normaliser(question)
     if not cle or len(cle.split()) > 12:
         return None
     for phrases, action, reponse in _PC:
         if cle in phrases:
+            if not executer:
+                return reponse
             _texte, erreur = pc.executer(action, crans=5)
             if erreur:
                 return None                    # on laisse Claude gérer

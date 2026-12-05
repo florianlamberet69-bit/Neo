@@ -33,6 +33,19 @@ VOCABULAIRE = [
     "Morceau suivant.", "Morceau précédent.", "Pause.", "Je relance la musique.", "Session verrouillée.",
     "Bonjour Florian !", "Salut Florian !", "Bonsoir Florian !", "De rien !", "Ça va bien, merci ! Et toi ?",
 ]
+# Les petits mots pour combler un silence pendant qu'il réfléchit (dits instantanément : préparés à l'avance)
+# Pour une vraie question (« pourquoi... », « est-ce que tu peux me dire... »)
+BOUCHE_TROUS_QUESTION = ["Hmm, voyons.", "Laisse-moi réfléchir.", "Bonne question.", "Alors, voyons voir."]
+# Pour une demande d'action (« trouve-moi... », « regarde... », « organise... »)
+BOUCHE_TROUS_ACTION = ["D'accord, je regarde.", "Je vais regarder ce que je peux faire.", "Laisse-moi voir ça.",
+                       "Je m'en occupe, une seconde."]
+BOUCHE_TROUS_DEBUT = BOUCHE_TROUS_QUESTION + BOUCHE_TROUS_ACTION
+BOUCHE_TROUS_SUITE = ["Je cherche encore.", "J'y suis presque.", "Encore un petit instant.", "Ça arrive.",
+                      "Je vérifie encore un détail.", "Je rassemble tout ça.", "Je termine de regarder."]
+# Quand il lance une recherche sur internet
+BOUCHE_TROUS_RECHERCHE = ["Je vais me renseigner.", "Je vais chercher des sources.", "Je regarde sur internet.",
+                          "Je vais vérifier ça en ligne.", "Je vais trouver des infos fiables."]
+VOCABULAIRE += BOUCHE_TROUS_DEBUT + BOUCHE_TROUS_SUITE + BOUCHE_TROUS_RECHERCHE
 
 
 # --- La vitesse de la voix : réglage durable (gardé dans data/reglages.json) ou juste pour une réponse ---
@@ -99,8 +112,37 @@ _recents = collections.deque(maxlen=10)   # (moment, phrase) : ce qu'il vient de
 
 def interrompre():
     """Néo se tait tout de suite : la phrase en cours s'arrête et celles en attente sont jetées."""
-    global _generation
+    global _generation, _pause_depuis
     _generation += 1
+    _pause_depuis = None
+
+
+# --- Pause : Néo s'arrête au milieu d'une phrase pour t'écouter, puis reprend (ou se tait) ---
+_pause_depuis = None          # moment où il s'est mis en pause (None = pas en pause)
+
+
+def mettre_en_pause():
+    global _pause_depuis
+    if _pause_depuis is None and _en_cours:
+        _pause_depuis = time.monotonic()
+
+
+def reprendre():
+    global _pause_depuis
+    _pause_depuis = None
+
+
+def en_pause():
+    return _pause_depuis is not None
+
+
+def duree_pause():
+    return 0 if _pause_depuis is None else time.monotonic() - _pause_depuis
+
+
+def parle_a_voix_haute():
+    """True si on entend Néo en ce moment (il parle et n'est pas en pause)."""
+    return bool(_en_cours) and _pause_depuis is None
 
 
 def _perime(generation):
@@ -200,12 +242,19 @@ def _jouer_mp3(chemin, generation):
         erreur = winmm.mciSendStringW(f"play {alias}", None, 0, None)
         if erreur:
             raise RuntimeError(f"lecture audio impossible (code {erreur})")
+        en_pause_ici = False
         while True:
             if _perime(generation):
                 winmm.mciSendStringW(f"stop {alias}", None, 0, None)
                 break
+            if _pause_depuis is not None and not en_pause_ici:
+                winmm.mciSendStringW(f"pause {alias}", None, 0, None)
+                en_pause_ici = True
+            elif _pause_depuis is None and en_pause_ici:
+                winmm.mciSendStringW(f"resume {alias}", None, 0, None)
+                en_pause_ici = False
             winmm.mciSendStringW(f"status {alias} mode", etat, 32, None)
-            if etat.value not in ("playing", "seeking", "not ready"):
+            if etat.value not in ("playing", "seeking", "not ready", "paused"):
                 break                         # "stopped" : la phrase est finie
             time.sleep(0.03)
     finally:
@@ -299,6 +348,12 @@ def _lecteur():
     while True:
         chemin, temporaire, texte, affiche, sous_titre, generation = _a_jouer.get()
         try:
+            if _perime(generation):
+                if chemin and temporaire:
+                    os.remove(chemin)
+                continue
+            while _pause_depuis is not None and not _perime(generation):
+                time.sleep(0.03)              # Néo est en pause : la phrase suivante attend
             if _perime(generation):
                 if chemin and temporaire:
                     os.remove(chemin)

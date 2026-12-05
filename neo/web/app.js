@@ -201,6 +201,13 @@ flux.onmessage = (e) => {
       bulleNeo = null;
       break;
     }
+    case "pas_pour_moi": {        // ce n'était pas pour Néo : la bulle disparaît
+      const bulles = conversation.querySelectorAll(".bulle.toi");
+      if (bulles.length) bulles[bulles.length - 1].remove();
+      if (bulleNeo) { bulleNeo.remove(); bulleNeo = null; }
+      ajouterBulle("systeme", "🔇 Ce n'était pas pour moi, je continue d'écouter.");
+      break;
+    }
     case "entendu_ignore":        // phrase douteuse en conversation (télé, discussion à côté) : ignorée
       ajouterBulle("systeme", "🔇 Pas sûr que c'était pour moi : « " + a.texte + " » (redis « Néo » si oui)");
       break;

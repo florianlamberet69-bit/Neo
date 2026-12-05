@@ -5,7 +5,7 @@ from datetime import datetime
 import anthropic
 
 from neo import (agenda, agents, config, consommation, discussions, evenements, fiches, fichiers_pc, memoire,
-                 meteo, pc, personnalite, reponses_rapides, routage, voix)
+                 meteo, pc, personnalite, reponses_rapides, routage, vocabulaire, voix)
 
 # La fiche "rubrique", commune aux outils memoriser et classer
 _RUBRIQUE = {
@@ -177,7 +177,9 @@ OUTILS = [
         "description": (
             "Contrôle le PC de Florian : ouvrir une appli ou un site, régler le son et la musique, "
             "lire les infos (batterie, disque, mémoire), verrouiller, mettre en veille, éteindre, redémarrer. "
-            "Veille, éteindre et redémarrer demandent la confirmation de Florian : l'outil te le dira."
+            "Veille, éteindre et redémarrer demandent la confirmation de Florian : l'outil te le dira. "
+            "N'ouvre une appli QUE si Florian le demande. « bloc-notes » ici = l'appli Notepad de Windows, "
+            "pas ton bloc-notes partagé (pour celui-là : outils noter / lire_note)."
         ),
         "eager_input_streaming": True,
         "input_schema": {
@@ -233,6 +235,38 @@ OUTILS = [
             },
             "required": ["action"],
         },
+    },
+    {
+        "name": "vocabulaire",
+        "description": ("Apprend une déformation de la reconnaissance vocale : ce que Google écrit (« en jeu ») et "
+                        "le mot voulu (« Ange »). Elle sera corrigée automatiquement ensuite. À utiliser quand "
+                        "Florian te l'apprend, ou quand tu constates qu'un mot à lui est déformé de la même façon "
+                        "plusieurs fois (noms, lieux, mots qu'il emploie). lister / supprimer aussi."),
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["ajouter", "lister", "supprimer"]},
+                "entendu": {"type": "string", "description": "Ce que la transcription écrit à tort (1 à 4 mots)."},
+                "voulu": {"type": "string", "description": "Le mot ou nom correct."},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "pas_pour_moi",
+        "description": ("La phrase entendue ne t'était pas adressée (Florian parle à Ange, à quelqu'un d'autre, "
+                        "la télé...). Néo reste silencieux et continue d'écouter. N'écris RIEN d'autre."),
+        "eager_input_streaming": True,
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "fin_conversation",
+        "description": ("Termine la conversation vocale : Néo repasse en veille (il faudra redire « Néo »). "
+                        "À utiliser quand Florian conclut naturellement (« bon je te laisse », « j'y vais », "
+                        "« c'est tout pour aujourd'hui », « merci pour tout, à plus »). Réponds alors en quelques mots."),
+        "eager_input_streaming": True,
+        "input_schema": {"type": "object", "properties": {}},
     },
     {
         "name": "voix",
@@ -354,7 +388,7 @@ OUTILS = [
     },
 ]
 # Une tâche automatique ne contrôle jamais le PC, ses fichiers ni les agents
-OUTILS_INTERDITS_AUTO = {"pc", "fichiers", "agents", "voix"}
+OUTILS_INTERDITS_AUTO = {"pc", "fichiers", "agents", "voix", "fin_conversation", "pas_pour_moi"}
 _question_en_cours = None                    # la dernière question de Florian (pour sauvegarder la discussion)
 
 # Outil "serveur" : la recherche web est faite directement chez Anthropic
@@ -374,6 +408,14 @@ _interruption = threading.Event()
 
 def interrompre():
     _interruption.set()
+
+
+def _attendre_porte(porte, annulation):
+    """Réponse préparée en avance : attend le feu vert (ta phrase est bien finie). False si elle est annulée."""
+    while not porte.wait(0.05):
+        if (annulation is not None and annulation.is_set()) or _interruption.is_set():
+            return False
+    return not (annulation is not None and annulation.is_set())
 
 
 def _lire_texte(bloc, champ):
@@ -626,6 +668,27 @@ def _executer_outil(bloc, automatique=False):
         evenements.emettre("pc_action", texte=texte.splitlines()[0] if entree.get("action") != "infos" else "infos lues")
         return {**resultat, "content": texte}
 
+    if bloc.name == "vocabulaire":
+        entree = bloc.input if isinstance(bloc.input, dict) else {}
+        action = entree.get("action")
+        if action == "lister":
+            return {**resultat, "content": vocabulaire.decrire()}
+        if action == "supprimer":
+            ok = vocabulaire.supprimer(entree.get("entendu"))
+            return {**resultat, "content": "Correction retirée." if ok else "Introuvable. " + vocabulaire.decrire()}
+        if action == "ajouter" and vocabulaire.ajouter(entree.get("entendu"), entree.get("voulu")):
+            evenements.emettre("info", message=f"Vocabulaire appris : « {entree.get('entendu')} » → « {entree.get('voulu')} »")
+            return {**resultat, "content": "C'est appris : ce sera corrigé automatiquement."}
+        return {**resultat, "is_error": True, "content": "Il faut « entendu » et « voulu » (différents)."}
+
+    if bloc.name == "pas_pour_moi":
+        evenements.emettre("pas_pour_moi")
+        return {**resultat, "content": "Ignoré. Ne réponds rien."}
+
+    if bloc.name == "fin_conversation":
+        evenements.emettre("fin_conversation")
+        return {**resultat, "content": "La conversation se termine après ta réponse : dis au revoir en quelques mots."}
+
     if bloc.name == "voix":
         entree = bloc.input if isinstance(bloc.input, dict) else {}
         if entree.get("action") == "vitesse":
@@ -699,9 +762,11 @@ def _resume_outil(bloc):
     return f"{bloc.name} ({details})" if details else bloc.name
 
 
-def repondre(conversation, souvenirs, vocal=False, automatique=None):
+def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None, annulation=None):
     """Envoie la conversation à Claude, exécute ses outils si besoin, et renvoie sa réponse.
-    automatique = une tâche automatique (dict) : son IA, son assistant, et pas d'accès au PC."""
+    automatique = une tâche automatique (dict) : son IA, son assistant, et pas d'accès au PC.
+    porte / annulation (anticipation) : Claude prépare sa réponse pendant que Florian finit sa phrase,
+    mais rien n'est affiché, dit ni exécuté avant que « porte » soit ouverte ; « annulation » = brouillon jeté."""
     global _question_en_cours
     # Le "client" est l'objet qui sait parler à l'API Claude.
     # Il trouve tout seul ta clé (chargée depuis .env par config.py).
@@ -753,6 +818,9 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
                     "Tu ne peux pas contrôler le PC pendant une tâche automatique.")
     if vocal:
         systeme += personnalite.CONSIGNES_VOCALES   # réponses adaptées à l'oral
+        corrections = vocabulaire.charger()
+        if corrections:
+            systeme += "\n- " + vocabulaire.decrire() + " (pense aussi aux déformations proches)."
 
     # Copie de la conversation : les étapes "outil" servent pendant cette réponse,
     # mais on ne les garde pas dans l'historique (seul le texte final est sauvegardé)
@@ -780,6 +848,7 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
     if interruptible:
         _interruption.clear()
     interrompu = False
+    annule = False                              # brouillon d'anticipation jeté : on ne montre rien
     outils_utilises = []                        # gardés avec la réponse : Néo saura qu'il a vraiment vérifié
 
     for _ in range(MAX_ETAPES):
@@ -795,6 +864,13 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
             **reglages,
         ) as stream:
             for evenement in stream:
+                # Anticipation : on attend le feu vert avant d'annoncer quoi que ce soit
+                if porte is not None and not porte.is_set() and not _attendre_porte(porte, annulation):
+                    interrompu = annule = True
+                    break
+                if annulation is not None and annulation.is_set():
+                    interrompu = annule = True
+                    break
                 if interruptible and _interruption.is_set():
                     interrompu = True           # quitter le « with » coupe la connexion : Claude s'arrête
                     break
@@ -813,6 +889,9 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
 
         if interrompu:
             textes.append("".join(courant))
+            break
+        if porte is not None and not porte.is_set() and not _attendre_porte(porte, annulation):
+            interrompu = annule = True          # (réponse arrivée d'un bloc, avant le feu vert)
             break
 
         # On compte les tokens (au nom du modèle qui a vraiment répondu, en cas de relais)
@@ -856,6 +935,8 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None):
             _executer_outil(bloc, automatique is not None) for bloc in reponse.content if bloc.type == "tool_use"
         ]})
 
+    if annule:
+        return "", outils_utilises              # brouillon jeté : rien n'a été montré ni fait
     evenements.emettre("fin_reponse")
 
     if interrompu:

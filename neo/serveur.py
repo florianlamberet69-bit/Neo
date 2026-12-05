@@ -1,8 +1,10 @@
 """L'interface de Néo : un mini-site web local, affiché dans une fenêtre Edge."""
 import base64
+import collections
 import binascii
 import json
 import queue
+import random
 import re
 import subprocess
 import threading
@@ -14,9 +16,9 @@ import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from neo import (agenda, agents, assistant, cerveau, config, consommation, discussions, evenements, fiches,
-                 fichiers_pc, memoire, meteo, oreille, parole_directe, recherche,
+                 fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
-from neo.mode_vocal import (FIN_CONVERSATION, PAUSE, QUITTER, appel_pendant_parole, comprendre, est_stop,
+from neo.mode_vocal import (PAUSE, QUITTER, appel_pendant_parole, comprendre, est_fin_conversation, est_stop,
                             extraire_demande, nettoyer_commande, prochaine_fin_conversation)
 
 HOTE, PORT = "127.0.0.1", 5000          # 127.0.0.1 = ton PC uniquement
@@ -578,35 +580,132 @@ def message():
 
 
 _a_commence = threading.Event()          # Néo a commencé à répondre (texte, voix ou recherche)
+_fin_demandee = threading.Event()        # Néo a compris que Florian terminait la conversation
+
+
+def _question_en_attente():
+    """True si la dernière réponse de Néo est une question (« Tu confirmes ? ») : « c'est bon » y répond."""
+    dernier = _historique[-1] if _historique else {}
+    return dernier.get("role") == "assistant" and str(dernier.get("content", "")).rstrip().endswith("?")
 
 
 def _surveiller_debut(nom, _donnees):
     if nom in ("texte", "parole_phrase", "recherche_debut", "pc_action"):
         _a_commence.set()
+    elif nom == "fin_conversation":
+        _fin_demandee.set()
 
 
 evenements.abonner(_surveiller_debut)
 
 
-def _traiter(texte, vocal=None):
-    """Fait répondre Néo en arrière-plan. Il parle si on le lui demande, ou si le micro est allumé."""
+def _note_transcription(confiance, alternatives, sans_nom=False):
+    """Pour Claude : si Google n'était pas sûr, les autres versions entendues (il devinera le bon sens) ;
+    et si Florian n'a pas dit « Néo », la phrase ne lui était peut-être pas adressée."""
+    morceaux = []
+    if confiance is not None and confiance < 0.85:
+        morceaux.append(f"Transcription vocale incertaine (Google sûr à {round(confiance * 100)} %, "
+                        "ou un mot de son vocabulaire déformé)")
+        if alternatives:
+            morceaux.append("autres versions entendues : " + " ; ".join(f"« {a} »" for a in alternatives[:4]))
+    if sans_nom:
+        morceaux.append("dit sans t'appeler « Néo », en conversation : si ça ne t'est visiblement pas adressé "
+                        "(il parle à Ange, à quelqu'un d'autre, la télé), utilise l'outil pas_pour_moi")
+    return " ; ".join(morceaux) or None
+
+
+# Bavardage (« ça va ? », « merci c'est gentil », « ouais je veux bien ») : un mot d'attente n'aurait pas de sens
+_BAVARDAGE = re.compile(r"\b(bonjour|bonsoir|salut|coucou|ça va|ca va|comment vas|merci|gentil|ouais|oui|non"
+                        r"|d'accord|ok|okay|cool|super|génial|parfait|top|bonne nuit|à plus|bisous)\b", re.IGNORECASE)
+_ACTION = re.compile(r"\b(cherche|trouve|regarde|vérifie|ouvre|lance|organise|range|crée|écris|rédige|prépare"
+                     r"|calcule|compare|résume|traduis|lis|montre|envoie|ajoute|note|planifie)", re.IGNORECASE)
+
+
+def _mots_d_attente(question):
+    """Les mots d'attente qui vont avec cette demande, ou None si mieux vaut rester naturel (bavardage)."""
+    texte = re.sub(r"\b(n[ée]o|l[ée]o)\b[ ,]*", "", question or "", flags=re.IGNORECASE).strip()
+    if len(texte.split()) <= 4 or _BAVARDAGE.search(texte) and len(texte.split()) <= 10:
+        return None
+    return voix.BOUCHE_TROUS_ACTION if _ACTION.search(texte) else voix.BOUCHE_TROUS_QUESTION
+
+
+def _boucher_les_trous(fini, question=""):
+    """Pendant une réponse vocale : si Néo reste silencieux trop longtemps, il dit un petit mot d'attente
+    (adapté à la demande ; jamais pour du simple bavardage comme « ça va ? »)."""
+    premiers = _mots_d_attente(question)
+    debut = time.monotonic()
+    dernier_bruit = debut                       # dernier moment où Néo parlait
+    dits, precedent = 0, None
+    while not fini.wait(0.15):
+        if voix.parle() or voix.en_pause():
+            dernier_bruit = time.monotonic()
+            continue
+        silence = time.monotonic() - dernier_bruit
+        debut_reponse = dits == 0 and not _a_commence.is_set()
+        if debut_reponse and premiers is None and silence < 6:
+            continue                            # bavardage : on attend simplement (sauf si ça dure vraiment)
+        attente = config.DELAI_BOUCHE_TROU if debut_reponse else 4.0
+        if silence >= attente and dits < 3:
+            liste = (premiers or ["Une seconde."]) if debut_reponse else voix.BOUCHE_TROUS_SUITE
+            mot = random.choice([m for m in liste if m != precedent])
+            voix.dire(mot, sous_titre=False)
+            journal_vocal.noter(f"BOUCHE-TROU après {silence:.1f} s : {mot}")
+            dits, precedent, dernier_bruit = dits + 1, mot, time.monotonic()
+
+
+def _traiter(texte, vocal=None, note=None, feu_vert=None, annulation=None):
+    """Fait répondre Néo en arrière-plan. Il parle si on le lui demande, ou si le micro est allumé.
+
+    feu_vert / annulation (anticipation) : la réponse est préparée pendant que Florian finit sa phrase.
+    Rien ne s'affiche, ne se dit ni ne s'exécute avant feu_vert ; si « annulation » arrive, tout est oublié.
+    """
     if vocal is None:
         vocal = _micro_actif.is_set()
-    try:
+    fini = threading.Event()                # arrête les mots d'attente dès que la réponse est terminée
+    demarre = threading.Event()             # la demande est officielle (affichée, mots d'attente...)
+    porte = None
+
+    def demarrer():
         evenements.emettre("message_utilisateur", texte=texte, vocal=vocal)
         evenements.emettre("etat", etat="reflexion")
         _a_commence.clear()
         parole_directe.activer(vocal)
-        _reponse, erreur = assistant.demander(_historique, texte, vocal=vocal)
+        if vocal and config.BOUCHE_TROU:
+            threading.Thread(target=_boucher_les_trous, args=(fini, texte), daemon=True).start()
+        demarre.set()
+
+    def attendre_feu_vert():
+        while not feu_vert.wait(0.05):
+            if annulation.is_set():
+                return
+        if not annulation.is_set():
+            demarrer()
+            porte.set()                     # Claude peut maintenant montrer et dire sa réponse
+
+    try:
+        if feu_vert is None:
+            demarrer()
+        else:
+            porte = threading.Event()
+            threading.Thread(target=attendre_feu_vert, daemon=True).start()
+        _reponse, erreur = assistant.demander(_historique, texte, vocal=vocal, note=note,
+                                              porte=porte, annulation=annulation)
+        if feu_vert is not None:
+            # (une erreur peut arriver avant la fin de ta phrase : on attend de savoir si elle compte)
+            while not demarre.wait(0.05):
+                if annulation.is_set():
+                    return                  # brouillon jeté : rien à montrer
         if erreur:
             evenements.emettre("erreur", message=erreur)
             if vocal:
                 voix.dire(erreur, sous_titre=False)
         voix.attendre_fin()
     finally:
-        parole_directe.activer(False)
-        voix.fin_reponse()                  # la vitesse « pour cette réponse » revient à la normale
-        evenements.emettre("etat", etat="ecoute" if _micro_actif.is_set() else "veille")
+        fini.set()
+        if demarre.is_set():
+            parole_directe.activer(False)
+            voix.fin_reponse()              # la vitesse « pour cette réponse » revient à la normale
+            evenements.emettre("etat", etat="ecoute" if _micro_actif.is_set() else "veille")
         _occupe.release()
 
 
@@ -650,6 +749,49 @@ def route_interrompre():
     return jsonify(ok=True)
 
 
+class _DetecteurVoix:
+    """Pendant que Néo parle, le micro entend sa voix (l'écho) : si le son monte nettement au-dessus de cet écho
+    pendant ~0,25 s, c'est sans doute toi qui parles → Néo se met en pause pour t'écouter."""
+
+    def __init__(self):
+        self.ecoute = collections.deque(maxlen=47)     # ~3 s de niveaux sonores de sa voix
+        self.au_dessus = 0
+        self.plancher = 0          # relevé après chaque fausse alerte (sa propre voix prise pour la tienne)
+        self.declencheur = 0       # le niveau qui a provoqué la dernière pause
+
+    def __call__(self, niveau):
+        if not config.PAUSE_SI_VOIX or not voix.parle_a_voix_haute():
+            self.ecoute.clear()
+            self.au_dessus = 0
+            return
+        bruit = oreille._reconnaisseur.energy_threshold
+        # On n'apprend que quand sa voix sort vraiment des haut-parleurs (pas le silence avant le son)
+        if niveau > bruit:
+            self.ecoute.append(niveau)
+        if len(self.ecoute) < 16:                       # ~1 s de sa vraie voix avant de juger quoi que ce soit
+            self.au_dessus = 0
+            return
+        tries = sorted(self.ecoute)
+        echo = tries[len(tries) * 3 // 4]               # ses passages forts, pas la moyenne
+        seuil = max(echo * config.FACTEUR_VOIX, bruit * 1.5, self.plancher)
+        self.au_dessus = self.au_dessus + 1 if niveau > seuil else 0
+        if self.au_dessus >= 6:                         # ~0,4 s au-dessus : quelqu'un parle par-dessus
+            voix.mettre_en_pause()
+            evenements.emettre("etat", etat="ecoute")
+            journal_vocal.noter(f"PAUSE : ta voix détectée (niveau {niveau}, écho {echo}, seuil {int(seuil)})")
+            self.declencheur = niveau
+            self.au_dessus = 0
+
+    def fausse_alerte(self):
+        """La pause venait de sa propre voix : on se méfie davantage de ce niveau sonore."""
+        self.plancher = max(self.plancher, int(self.declencheur * 1.2))
+        journal_vocal.noter(f"FAUSSE ALERTE : c'était ma propre voix, seuil minimum relevé à {self.plancher}")
+
+
+_detecteur = _DetecteurVoix()
+oreille.surveillant = _detecteur
+
+
 def _guetter():
     """Pendant que Néo réfléchit ou parle : écoute « stop » ou « Néo, ... ».
 
@@ -662,24 +804,153 @@ def _guetter():
     except sr.RequestError:
         time.sleep(0.5)
         return None
-    if not phrase or not _occupe.locked():
+    en_pause = voix.en_pause()
+    if not phrase:
+        if en_pause and voix.duree_pause() > 2.5:     # tu n'as rien dit : il reprend où il en était
+            journal_vocal.noter("REPRISE : rien entendu pendant la pause")
+            voix.reprendre()
+            evenements.emettre("etat", etat="parole")
         return None
-    if not parle and not _a_commence.is_set():
-        # Néo réfléchit encore, sans avoir rien dit : tu n'avais pas fini ta phrase → on recommence avec tout
-        if est_stop(phrase):
+    if not _occupe.locked():
+        return None
+    versions = oreille.toutes_les_versions(phrase)   # le « stop » est parfois seulement dans une autre version
+    versions += [c for c in (vocabulaire.corriger(v) for v in versions) if c not in versions]
+    journal_vocal.noter(f"GUETTÉ ({'pause' if en_pause else 'parle' if parle else 'réfléchit'}) : "
+                        + " | ".join(versions[:4]))
+    dit = voix.texte_recent()               # sa propre voix, captée par le micro, est retirée
+    if not _a_commence.is_set():
+        # Néo réfléchit encore (au plus un mot d'attente) : tu n'avais pas fini ta phrase → on recommence avec tout
+        if any(est_stop(v, dit) for v in versions):
             interrompre()
             return None
+        suite = phrase
+        if parle:                           # on retire l'écho du mot d'attente (« Laisse-moi réfléchir »)
+            suite = " ".join(m for m in phrase.split() if m.lower().strip(".,!?") not in dit.lower())
+        if not suite.strip():
+            return None
+        journal_vocal.noter(f"SUITE DE TA PHRASE : « {suite} »")
         interrompre(annonce=False)
         evenements.emettre("suite_phrase")
-        return ("suite", phrase)
-    dit = voix.texte_recent()               # sa propre voix, captée par le micro, est retirée
-    appel = appel_pendant_parole(phrase, dit)
+        return ("suite", suite)
+    appel = next((a for a in (appel_pendant_parole(v, dit) for v in versions) if a is not None), None)
     if appel is not None and not est_stop(appel, dit):
+        journal_vocal.noter(f"COUPÉ : appel « Néo, {appel} »")
         interrompre()
         return ("appel", appel)             # « Néo, plutôt la météo de demain » : on enchaîne
-    if est_stop(phrase, dit) or appel is not None:
+    if appel is not None or any(est_stop(v, dit) for v in versions):
+        journal_vocal.noter("COUPÉ : stop")
         interrompre()
+        return None
+    for v in versions:
+        reste = " ".join(m for m in v.split() if m.lower().strip(".,!?") not in dit.lower())
+        if reste and est_fin_conversation(reste, question_en_attente=False):
+            interrompre(annonce=False)
+            return ("fin", "")
+    if en_pause:
+        # Il s'est arrêté parce que tu parlais : s'il reste des mots qui ne sont pas les siens, c'était toi
+        reste = " ".join(m for m in versions[0].split() if m.lower().strip(".,!?") not in dit.lower())
+        if len(reste.split()) >= 2:
+            journal_vocal.noter(f"COUPÉ : tu as parlé pendant la pause (« {reste} »)")
+            interrompre(annonce=False)
+            return ("appel", "")            # « Oui ? » : il t'écoute
+        if len(reste.split()) < 2:
+            # Il n'a entendu (presque) que ses propres mots : fausse alerte, il reprend tout de suite
+            _detecteur.fausse_alerte()
+            voix.reprendre()
+            evenements.emettre("etat", etat="parole")
+            return None
+        if voix.duree_pause() > 2.5:
+            journal_vocal.noter("REPRISE : rien de clair pendant la pause")
+            voix.reprendre()
+            evenements.emettre("etat", etat="parole")
     return None
+
+
+def _analyser_ebauche(phrase, confiance, alternatives, force, en_conversation):
+    """Une ébauche de phrase (dite avant une petite pause) : Néo peut-il commencer à y réfléchir ?
+    Mêmes filtres que l'écoute normale, sans rien faire. Renvoie (demande, note) ou None."""
+    alternatives = list(alternatives or [])
+    corrigee = vocabulaire.corriger(phrase)
+    if corrigee != phrase:
+        alternatives.insert(0, corrigee)
+        confiance = min(confiance or 1, 0.84)
+    sans_nom = extraire_demande(phrase) is None
+    if en_conversation and sans_nom and not _question_en_attente() and profil_voix.trop_lointaine(force):
+        return None
+    demande = comprendre(phrase, en_conversation)
+    if not demande:
+        return None                         # pas pour Néo, ou juste « Néo »
+    if (en_conversation and sans_nom and confiance is not None
+            and confiance < config.CONFIANCE_MIN_CONVERSATION):
+        return None
+    if (oreille.phrase_inachevee(phrase) or est_fin_conversation(demande, _question_en_attente())
+            or nettoyer_commande(demande) in PAUSE | QUITTER or est_stop(demande)
+            or reponses_rapides.trouver(demande, executer=False)):
+        return None                         # cas particuliers : traités normalement, à la fin de ta phrase
+    return demande, _note_transcription(confiance, alternatives, sans_nom=en_conversation and sans_nom)
+
+
+class _Anticipation:
+    """Néo réfléchit pendant tes petites pauses.
+
+    À une pause, ce que tu as dit est transcrit et Néo commence à préparer sa réponse (en silence).
+    Si c'était la fin de ta phrase, la réponse est confirmée et arrive plus vite ; si tu as continué,
+    le brouillon est jeté sans laisser de trace (rien d'affiché, de dit, ni d'exécuté).
+    """
+
+    def __init__(self):
+        self._verrou = threading.Lock()
+        self._en_conversation = False
+        self._fil = self._feu = self._annule = None
+        self._jetes = []
+        self.texte = self.demande = None
+
+    def rappels(self, en_conversation):
+        """Les fonctions à donner à oreille.ecouter."""
+        if not config.ANTICIPATION:
+            return {}
+        self._en_conversation = en_conversation
+        return {"sur_pause": self._sur_pause, "sur_reprise": self._abandonner}
+
+    def _sur_pause(self, texte, confiance, alternatives, force):
+        with self._verrou:
+            if self._fil is not None or not _micro_actif.is_set():
+                return
+            analyse = _analyser_ebauche(texte, confiance, alternatives, force, self._en_conversation)
+            if analyse is None or not _occupe.acquire(blocking=False):
+                journal_vocal.noter(f"ÉBAUCHE non anticipée (cas particulier ou occupé) : « {texte} »")
+                return
+            self.texte, (self.demande, note) = texte, analyse
+            self._feu, self._annule = threading.Event(), threading.Event()
+            self._fil = threading.Thread(target=_traiter, args=(self.demande, True, note),
+                                         kwargs={"feu_vert": self._feu, "annulation": self._annule}, daemon=True)
+            self._fil.start()
+        journal_vocal.noter(f"ANTICIPATION : je prépare déjà la réponse à « {texte} »")
+
+    def _abandonner(self):
+        """Tu as repris la parole : le brouillon est jeté (sans attendre qu'il s'arrête)."""
+        with self._verrou:
+            if self._fil is None:
+                return
+            self._annule.set()
+            self._jetes.append(self._fil)
+            self._fil = None
+        journal_vocal.noter("ANTICIPATION : tu continues ta phrase, brouillon jeté")
+
+    def confirmer(self, phrase):
+        """Fin de ta phrase : si c'est exactement celle que Néo préparait, il répond tout de suite."""
+        with self._verrou:
+            if self._fil is None or phrase != self.texte:
+                return False
+            self._feu.set()
+            self._fil = None
+            return True
+
+    def annuler(self):
+        """Jette le brouillon éventuel et attend qu'il soit vraiment arrêté (Néo redevient libre)."""
+        self._abandonner()
+        while self._jetes:
+            self._jetes.pop().join(timeout=20)
 
 
 def _boucle_ecoute():
@@ -697,6 +968,8 @@ def _boucle_ecoute():
     est_une_suite = False     # « suivante » = ta phrase précédente + sa suite
     derniere_demande = ""
 
+    anticipation = _Anticipation()          # Néo réfléchit pendant tes petites pauses
+
     def dire(texte):
         voix.parler(texte)
         oreille.vider()                     # on ne garde pas sa propre voix
@@ -710,6 +983,9 @@ def _boucle_ecoute():
                 if guette and guette[0] == "suite":
                     base = suivante if est_une_suite and suivante else derniere_demande
                     suivante, est_une_suite = f"{base} {guette[1]}".strip(), True
+                elif guette and guette[0] == "fin":
+                    _fin_demandee.set()     # appliqué dès qu'il a fini de se taire
+                    evenements.emettre("info", message="Conversation terminée : redis « Néo » pour me parler.")
                 elif guette:
                     suivante, est_une_suite = guette[1], False
                 continue
@@ -719,7 +995,11 @@ def _boucle_ecoute():
                 if suivante is None:
                     oreille.vider()         # (si tu l'as interrompu, on garde la suite de ta phrase)
                 fin_conversation = prochaine_fin_conversation()
+                if _fin_demandee.is_set():  # « bon, je te laisse » : Néo repasse en veille
+                    _fin_demandee.clear()
+                    fin_conversation = 0
             en_conversation = time.time() < fin_conversation
+            phrase_entendue = False         # la demande vient-elle directement de l'écoute principale ?
             if suivante is not None:
                 demande, suivante = suivante, None
                 if est_une_suite:
@@ -734,21 +1014,54 @@ def _boucle_ecoute():
                 # Rappelé à chaque tour : une fenêtre ouverte (ou rechargée) entre-temps est vite à jour
                 evenements.emettre("etat", etat="conversation" if en_conversation else "ecoute")
                 try:
-                    phrase = oreille.ecouter(delai=3)   # 3 s max, pour vérifier souvent l'interrupteur
+                    # 3 s max, pour vérifier souvent l'interrupteur
+                    phrase = oreille.ecouter(delai=3, **anticipation.rappels(en_conversation))
                 except sr.RequestError:
+                    anticipation.annuler()
                     evenements.emettre("avertissement", message="Google ne répond pas, nouvel essai dans 5 s.")
                     time.sleep(5)
                     continue
+                if phrase and _micro_actif.is_set() and anticipation.confirmer(phrase):
+                    # Néo avait déjà commencé à y réfléchir pendant ta dernière pause : il répond aussitôt
+                    journal_vocal.noter(f"ENTENDU (préparé en avance, confiance {oreille.derniere_confiance}, "
+                                        f"volume {oreille.derniere_force}) : {phrase}")
+                    if extraire_demande(phrase) is not None:
+                        profil_voix.apprendre(oreille.derniere_force)
+                    derniere_demande = anticipation.demande
+                    reponse_lancee = True
+                    continue
+                anticipation.annuler()          # brouillon éventuel jeté : on traite la phrase normalement
                 if not phrase or not _micro_actif.is_set() or _occupe.locked():
                     continue
+                phrase_entendue = True
+                force = oreille.derniere_force
+                corrigee = vocabulaire.corriger(phrase)       # « en jeu » → « Ange »...
+                journal_vocal.noter(f"ENTENDU (confiance {oreille.derniere_confiance}, volume {force}, "
+                                    f"ta voix ~{profil_voix.reference()}) : {phrase}"
+                                    + (f"  → avec ton vocabulaire : {corrigee}" if corrigee != phrase else ""))
                 confiance = oreille.derniere_confiance
+                alternatives = list(oreille.dernieres_alternatives)
+                if corrigee != phrase:
+                    # Piste, pas remplacement : « en jeu » peut être « Ange »… ou vraiment « en jeu »
+                    alternatives.insert(0, corrigee)
+                    confiance = min(confiance or 1, 0.84)
+                if extraire_demande(phrase) is not None:
+                    profil_voix.apprendre(force)  # tu as dit « Néo » : c'est ta voix, on retient son volume
+                elif en_conversation and not _question_en_attente() and profil_voix.trop_lointaine(force):
+                    # (jamais quand Néo vient de te poser une question : c'est sûrement ta réponse)
+                    # Voix bien plus faible que la tienne : la télé, ou quelqu'un plus loin dans la pièce
+                    evenements.emettre("entendu_ignore", texte=phrase)
+                    journal_vocal.noter("IGNORÉ : voix plus faible que la tienne")
+                    continue
                 demande = comprendre(phrase, en_conversation)
                 if demande is None:
+                    journal_vocal.noter("IGNORÉ : hors conversation et sans « Néo »")
                     continue                    # on n'a pas appelé Néo
                 if (en_conversation and extraire_demande(phrase) is None and confiance is not None
                         and confiance < config.CONFIANCE_MIN_CONVERSATION):
                     # Google n'est pas sûr, et on n'a pas dit « Néo » : sans doute la télé ou une discussion à côté
                     evenements.emettre("entendu_ignore", texte=phrase)
+                    journal_vocal.noter("IGNORÉ : confiance trop basse")
                     continue
             if not demande:                     # juste "Néo" : on attend la suite
                 dire("Oui ?")
@@ -759,7 +1072,7 @@ def _boucle_ecoute():
                 if not demande:
                     continue
             commande = nettoyer_commande(demande)
-            if commande in FIN_CONVERSATION:
+            if est_fin_conversation(demande, _question_en_attente()):
                 fin_conversation = 0
                 dire("D'accord.")
                 continue
@@ -770,11 +1083,15 @@ def _boucle_ecoute():
                 continue                        # « stop » alors qu'il ne disait rien : on ignore
             if _occupe.acquire(blocking=False):
                 derniere_demande = demande
-                threading.Thread(target=_traiter, args=(demande, True), daemon=True).start()
+                note = _note_transcription(confiance, alternatives,
+                                           sans_nom=en_conversation and extraire_demande(phrase) is None) \
+                    if phrase_entendue else None
+                threading.Thread(target=_traiter, args=(demande, True, note), daemon=True).start()
                 reponse_lancee = True
     except Exception as erreur:             # micro débranché, introuvable...
         evenements.emettre("erreur", message=f"Micro indisponible : {erreur}")
     finally:
+        anticipation.annuler()
         _micro_actif.clear()
         oreille.fermer()
         evenements.emettre("micro", actif=False)

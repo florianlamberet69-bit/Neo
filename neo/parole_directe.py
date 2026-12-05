@@ -1,4 +1,5 @@
 """Fait parler Néo phrase par phrase, pendant que sa réponse s'écrit (au lieu d'attendre la fin)."""
+import random
 import re
 
 from neo import evenements, voix
@@ -56,7 +57,7 @@ def _ecouter_annonces(nom, d):
     elif nom == "recherche_debut":
         _vider_tampon()          # d'abord finir ce qui était en cours...
         if not _recherche_annoncee:
-            voix.dire("Je regarde ça.", sous_titre=False)
+            voix.dire(random.choice(voix.BOUCHE_TROUS_RECHERCHE), sous_titre=False)
             _recherche_annoncee = True
     elif nom == "fin_reponse":
         _vider_tampon()          # le dernier morceau de la réponse

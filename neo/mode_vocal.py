@@ -2,6 +2,7 @@
 
 Après une réponse, il reste "en conversation" un moment : plus besoin de redire son nom.
 """
+import difflib
 import re
 import time
 
@@ -10,7 +11,8 @@ import speech_recognition as sr
 from neo import assistant, config, evenements, memoire, oreille, parole_directe, terminal, voix
 
 # Le nom "Néo", avec ou sans accent (Néo, Neo, NÉO...)
-NOM = re.compile(r"\bn[ée]o\b", re.IGNORECASE)
+# Google entend parfois « Léo » au lieu de « Néo » : accepté seulement au début ou à la fin de la phrase
+NOM = re.compile(r"\bn[ée]o\b|^\s*(?:(?:dis|hey|hé|ok)\s+)?l[ée]o\b|\bl[ée]o\s*[.!?]*\s*$", re.IGNORECASE)
 # Petits mots d'appel à ignorer devant le nom ("Dis Néo", "Hey Néo"...)
 MOTS_APPEL = re.compile(r"^(dis|hey|hé|eh|ok)\b[\s,]*", re.IGNORECASE)
 
@@ -25,7 +27,14 @@ FIN_CONVERSATION = {"c'est bon merci", "c'est bon", "merci c'est bon", "merci c'
 
 # « Stop » : pour interrompre Néo pendant qu'il parle (phrase courte contenant l'un de ces mots)
 MOTS_STOP = {"stop", "arrête", "arrete", "arrêtes", "tais", "taistoi", "chut", "suffit", "silence", "attends",
-             "stoppe", "pause"}
+             "stoppe", "pause",
+             # ce que Google écrit souvent quand « stop » ou « arrête » est mal entendu
+             "top", "tops", "stopp", "stope", "stoppez", "stopper", "arrêt", "arret", "arête", "arrêtez", "arrêter",
+             "chute", "chuuut", "attend", "silences"}
+# « tais-toi » mal entendu : « t'es toi », « tes toi », « tête toi »...
+TAIS_TOI = re.compile(r"\b(tais|tait|tai|t'es|t es|tes|tê?te|thé)[\s'-]*toi\b")
+# Les vrais mots d'arrêt, pour reconnaître une déformation proche (« stob », « arrète »)
+_STOP_REFERENCES = ("stop", "arrête", "silence", "suffit", "attends", "chut")
 
 
 def _mots(phrase):
@@ -45,7 +54,12 @@ def est_stop(phrase, deja_dit=""):
     (« il fera beau demain stop ») : on retire ses mots, et on regarde ce qui reste.
     """
     mots = _sans_echo(phrase, deja_dit)
-    return 0 < len(mots) <= 5 and any(m in MOTS_STOP for m in mots)
+    if not 0 < len(mots) <= 6:
+        return False
+    if any(m in MOTS_STOP for m in mots) or TAIS_TOI.search(" ".join(mots)):
+        return True
+    return any(len(m) >= 4 and difflib.SequenceMatcher(None, m, ref).ratio() >= 0.75
+               for m in mots for ref in _STOP_REFERENCES)
 
 
 def appel_pendant_parole(phrase, deja_dit=""):
@@ -75,6 +89,35 @@ def extraire_demande(phrase):
     apres = phrase[trouve.end():].strip(" ,.!?")
     avant = MOTS_APPEL.sub("", phrase[:trouve.start()]).strip(" ,.!?")
     return apres or avant   # "Néo, quel temps ?" ou "Quel temps demain, Néo ?"
+
+
+# Fins de conversation « naturelles » (comparées sans ponctuation, en minuscules)
+_POLI = r"(?:\s+(?:merci|merci beaucoup|néo|neo|léo|à toi|pour tout|c'est gentil))*"
+_FIN_FORTE = re.compile(r"^(?:(?:bon|ben|bah|bon ben|allez|ok|okay|d'accord|super|parfait|top|nickel|génial)\s+)*(?:"
+    r"(?:on|je) (?:arrête|s'arrête|a fini|ai fini|ai terminé|te laisse|vais te laisser|en reste)(?: là| ici)?"
+    r"(?: pour (?:le moment|l'instant|aujourd'hui|ce soir|maintenant))?"
+    r"|(?:je n'ai|j'ai|j'ai) plus besoin(?: de (?:toi|rien))?(?: pour (?:le moment|l'instant|aujourd'hui))?"
+    r"|laisse[- ]moi(?: tranquille)?|tu peux (?:arrêter|t'arrêter|te reposer|te mettre en veille|aller dormir)"
+    r"|à (?:plus|plus tard|tout à l'heure|tout de suite|demain|bientôt|la prochaine)"
+    r"|bonne (?:soirée|journée|fin de journée|après-midi)|fin de (?:la )?conversation|on en reste là"
+    r"|c'est fini(?: pour (?:le moment|aujourd'hui))?|ça suffit pour (?:le moment|aujourd'hui|maintenant)"
+    r")" + _POLI + r"$")
+# Fins plus ambiguës (« c'est bon », « non merci ») : pas quand Néo vient de poser une question
+_FIN_SIMPLE = re.compile(r"^(?:(?:bon|ben|bah|ok|okay|d'accord|super|parfait|top|nickel|génial|non|oui|ah)\s+)*(?:"
+    r"merci(?: beaucoup| bien)?|c'est (?:bon|tout|bien|ok|parfait|noté)|ça (?:ira|sera tout|suffit)|ce sera tout"
+    r"|rien|non rien|laisse tomber|non merci"
+    r")(?:\s+(?:merci|merci beaucoup|néo|neo|léo|c'est tout|ça ira|c'est bon|pour (?:le moment|l'instant|aujourd'hui)))*$")
+
+
+def est_fin_conversation(phrase, question_en_attente=False):
+    """True pour « c'est bon merci », « bon je te laisse », « à plus tard », « j'ai plus besoin de toi »...
+    question_en_attente : Néo vient de poser une question (« Tu confirmes ? ») : « c'est bon » y répond."""
+    commande = nettoyer_commande(phrase).replace("’", "'")
+    if commande in FIN_CONVERSATION and not question_en_attente:
+        return True
+    if _FIN_FORTE.match(commande):
+        return True
+    return not question_en_attente and bool(_FIN_SIMPLE.match(commande))
 
 
 def comprendre(phrase, en_conversation):
@@ -139,7 +182,7 @@ def lancer():
                 print(f"Toi : {demande}")
 
             commande = nettoyer_commande(demande)
-            if commande in FIN_CONVERSATION:
+            if est_fin_conversation(demande):
                 fin_conversation = 0
                 dire("D'accord.")
                 continue

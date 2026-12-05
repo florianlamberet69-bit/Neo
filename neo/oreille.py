@@ -3,7 +3,9 @@
 Le micro reste ouvert en continu et tout le son est mis en réserve : pendant que Google transcrit
 une phrase, la suite est gardée, rien n'est perdu (avant, on fermait et rouvrait le micro).
 """
+import audioop
 import collections
+import math
 import threading
 
 import sounddevice as sd
@@ -29,9 +31,15 @@ class _Flux:
         self._signal = threading.Condition()
 
     def _recu(self, donnees, _mesures, _temps, _statut):
+        donnees = bytes(donnees)
         with self._signal:
-            self._paquets.append(bytes(donnees))
+            self._paquets.append(donnees)
             self._signal.notify()
+        if surveillant is not None:
+            try:
+                surveillant(audioop.rms(donnees, 2))
+            except Exception:
+                pass
 
     def demarrer(self):
         if self._micro is None:
@@ -68,6 +76,7 @@ class _Flux:
 
 
 _flux = _Flux()
+surveillant = None    # fonction appelée avec le niveau sonore de chaque paquet (64 ms) : détecte ta voix
 
 
 class _Micro(sr.AudioSource):
@@ -122,17 +131,42 @@ _guetteur.operation_timeout = 5
 
 
 derniere_confiance = None   # 0 à 1 : à quel point Google est sûr de la dernière phrase (None = il ne l'a pas dit)
+dernieres_alternatives = []  # les autres transcriptions possibles de la dernière phrase (pour les mots mal entendus)
+derniere_force = None        # le volume de la voix dans la dernière phrase (pour reconnaître la tienne)
+
+
+def _force(donnees):
+    """Volume « de la voix » d'une phrase : le niveau typique de ses passages les plus forts.
+    (On ne regarde que le 1/5 le plus fort : le silence avant ou après la phrase ne compte pas,
+    même s'il est long — avant, une phrase courte paraissait bien plus faible qu'elle ne l'était.)"""
+    taille = PAQUET * 2
+    niveaux = sorted((audioop.rms(donnees[i:i + taille], 2) for i in range(0, len(donnees) - taille + 1, taille)),
+                     reverse=True)
+    if not niveaux:
+        return None
+    forts = niveaux[:max(3, len(niveaux) // 5)]
+    return forts[len(forts) // 2]
 
 
 def _transcrire(reconnaisseur, delai, duree_max):
-    global derniere_confiance
-    derniere_confiance = None
+    global derniere_confiance, dernieres_alternatives, derniere_force
+    derniere_confiance, dernieres_alternatives, derniere_force = None, [], None
     try:
         with _Micro() as micro:
             audio = reconnaisseur.listen(micro, timeout=delai, phrase_time_limit=duree_max)
     except sr.WaitTimeoutError:
         return None   # personne n'a parlé à temps
+    derniere_force = _force(audio.frame_data)
+    resultat = _reconnaitre(reconnaisseur, audio.frame_data)
+    if resultat is None:
+        return None
+    texte, derniere_confiance, dernieres_alternatives = resultat
+    return texte
 
+
+def _reconnaitre(reconnaisseur, donnees):
+    """Envoie un morceau de son à Google. Renvoie (texte, confiance, autres versions), ou None si rien compris."""
+    audio = sr.AudioData(donnees, TAUX, 2)
     try:
         resultat = reconnaisseur.recognize_google(audio, language="fr-FR", endpoint=ADRESSE_GOOGLE, show_all=True)
     except sr.UnknownValueError:
@@ -140,31 +174,153 @@ def _transcrire(reconnaisseur, delai, duree_max):
     if not isinstance(resultat, dict) or not resultat.get("alternative"):
         return None
     meilleure = resultat["alternative"][0]
-    derniere_confiance = meilleure.get("confidence")
-    return meilleure.get("transcript") or None
+    if not meilleure.get("transcript"):
+        return None
+    alternatives = [a["transcript"] for a in resultat["alternative"][1:6] if a.get("transcript")]
+    return meilleure["transcript"], meilleure.get("confidence"), alternatives
 
 
-def ecouter(delai=None, duree_max=config.DUREE_MAX_PHRASE):
+class _Ebauche:
+    """Ce que tu as dit jusqu'à ta dernière petite pause, transcrit en avance (pendant que tu te tais)."""
+
+    def __init__(self, donnees, sur_pause, sur_reprise):
+        self.valide = True            # passe à False dès que tu reprends la parole
+        self.resultat = None
+        self.force = _force(donnees)
+        self._fil = threading.Thread(target=self._transcrire, args=(donnees, sur_pause, sur_reprise), daemon=True)
+        self._fil.start()
+
+    def _transcrire(self, donnees, sur_pause, sur_reprise):
+        try:
+            self.resultat = _reconnaitre(_reconnaisseur, donnees)
+        except Exception:             # Google injoignable : on refera la transcription à la fin
+            self.resultat = None
+        if self.valide and self.resultat and sur_pause:
+            try:
+                sur_pause(*self.resultat, self.force)  # Néo commence à réfléchir (sans rien dire ni faire)
+                if not self.valide and sur_reprise:
+                    sur_reprise()     # tu as repris la parole pendant ce temps : on jette tout de suite
+            except Exception:
+                pass
+
+    def attendre(self):
+        self._fil.join(timeout=12)
+        return self.resultat
+
+
+def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None):
+    """Comme reconnaisseur.listen + Google, mais en surveillant tes petites pauses.
+
+    À chaque pause d'au moins config.SILENCE_ANTICIPATION seconde, ce que tu as déjà dit part chez Google
+    (et sur_pause(texte, confiance, autres versions, volume) est appelé) ; si tu reprends la parole, sur_reprise() est appelé et l'ébauche
+    est jetée. Si ta phrase s'arrête vraiment à cette pause, sa transcription est réutilisée : pas besoin
+    de rappeler Google, on gagne du temps.
+    """
+    global derniere_confiance, dernieres_alternatives, derniere_force
+    derniere_confiance, dernieres_alternatives, derniere_force = None, [], None
+    r = _reconnaisseur
+    duree_paquet = PAQUET / TAUX
+    paquets_pause = int(math.ceil(r.pause_threshold / duree_paquet))
+    paquets_phrase = int(math.ceil(r.phrase_threshold / duree_paquet))
+    paquets_bord = int(math.ceil(r.non_speaking_duration / duree_paquet))
+    paquets_ebauche = int(math.ceil(config.SILENCE_ANTICIPATION / duree_paquet))
+
+    def ajuster(energie):
+        if r.dynamic_energy_threshold:
+            amorti = r.dynamic_energy_adjustment_damping ** duree_paquet
+            r.energy_threshold = r.energy_threshold * amorti + energie * r.dynamic_energy_ratio * (1 - amorti)
+
+    _flux.demarrer()
+    ecoule = 0.0
+    while True:
+        # 1) On attend que tu commences à parler (en gardant un petit bout de silence avant)
+        paquets = collections.deque()
+        while True:
+            ecoule += duree_paquet
+            if delai and ecoule > delai:
+                return None
+            bloc = _flux.lire(PAQUET)
+            paquets.append(bloc)
+            if len(paquets) > paquets_bord:
+                paquets.popleft()
+            energie = audioop.rms(bloc, 2)
+            if energie > r.energy_threshold:
+                break
+            ajuster(energie)
+        paquets = list(paquets)
+
+        # 2) On enregistre jusqu'à un vrai silence, en préparant une ébauche à chaque petite pause
+        debut, en_pause, compte, ebauche = ecoule, 0, 0, None
+        while True:
+            ecoule += duree_paquet
+            if duree_max and ecoule - debut > duree_max:
+                break
+            bloc = _flux.lire(PAQUET)
+            paquets.append(bloc)
+            compte += 1
+            energie = audioop.rms(bloc, 2)
+            if energie > r.energy_threshold:
+                en_pause = 0
+                if ebauche is not None:        # tu reprends : l'ébauche ne vaut plus rien
+                    ebauche.valide = False
+                    ebauche = None
+                    if sur_reprise:
+                        sur_reprise()
+            else:
+                en_pause += 1
+            if en_pause > paquets_pause:
+                break
+            ajuster(energie)
+            if (config.ANTICIPATION and ebauche is None and en_pause == paquets_ebauche
+                    and compte - en_pause >= paquets_phrase * 2):
+                garder = len(paquets) - max(0, en_pause - paquets_bord)
+                ebauche = _Ebauche(b"".join(paquets[:garder]), sur_pause, sur_reprise)
+        if compte - en_pause >= paquets_phrase:
+            break                              # assez long pour être une phrase (sinon : un clic, on recommence)
+        if ebauche is not None:
+            ebauche.valide = False
+            if sur_reprise:
+                sur_reprise()
+
+    for _ in range(max(0, en_pause - paquets_bord)):
+        paquets.pop()                          # on retire le long silence de la fin
+    donnees = b"".join(paquets)
+    derniere_force = _force(donnees)
+    resultat = ebauche.attendre() if ebauche is not None else None
+    if resultat is None:                       # pas d'ébauche (ou elle a échoué) : transcription normale
+        resultat = _reconnaitre(r, donnees)
+    if resultat is None:
+        return None
+    texte, derniere_confiance, dernieres_alternatives = resultat
+    return texte
+
+
+def ecouter(delai=None, duree_max=config.DUREE_MAX_PHRASE, sur_pause=None, sur_reprise=None):
     """Attend que tu parles, enregistre ta phrase et renvoie le texte (ou None si rien compris).
 
     delai     : secondes d'attente maximum avant que tu commences à parler (None = sans limite)
     duree_max : durée maximum d'une phrase, en secondes
 
     Si la phrase semble inachevée (« je voudrais que tu... euh »), on attend la suite et on recolle.
+    sur_pause / sur_reprise : voir _ecouter_phrase (Néo réfléchit pendant tes petites pauses).
     """
-    global derniere_confiance
-    texte = _transcrire(_reconnaisseur, delai, duree_max)
-    confiance = derniere_confiance
+    global derniere_confiance, dernieres_alternatives, derniere_force
+    texte = _ecouter_phrase(delai, duree_max, sur_pause, sur_reprise)
+    confiance, alternatives, force = derniere_confiance, dernieres_alternatives, derniere_force
     for _ in range(5):                   # 5 reprises au maximum
         if not texte or not phrase_inachevee(texte):
             break
+        if sur_reprise:
+            sur_reprise()                # la phrase continue : une éventuelle ébauche ne vaut plus rien
         suite = _transcrire(_reconnaisseur, config.DELAI_SUITE_PHRASE, duree_max)
         if not suite:
             break                        # tu n'as pas repris : on garde ce qu'on a
+        alternatives = [f"{a} {suite}" for a in alternatives] + [f"{texte} {a}" for a in dernieres_alternatives]
         texte = f"{texte} {suite}"
         if confiance is not None and derniere_confiance is not None:
             confiance = min(confiance, derniere_confiance)
-    derniere_confiance = confiance
+    derniere_confiance, dernieres_alternatives = confiance, alternatives[:5]
+    derniere_force = max(f for f in (force, derniere_force) if f) if (force or derniere_force) else None
     return texte
 
 
@@ -192,4 +348,10 @@ def guetter(neo_parle=True):
         _guetteur.energy_threshold = max(_guetteur.energy_threshold, _reconnaisseur.energy_threshold * 1.3)
     else:
         _guetteur.energy_threshold = _reconnaisseur.energy_threshold
-    return _transcrire(_guetteur, 1.5, 2.5)
+    # Tranches courtes : ton « stop » n'est pas noyé dans une longue phrase de Néo
+    return _transcrire(_guetteur, 1.5, 1.8 if neo_parle else 2.5)
+
+
+def toutes_les_versions(texte):
+    """La meilleure transcription de la dernière phrase, puis les autres possibilités de Google."""
+    return [texte] + [a for a in dernieres_alternatives if a and a != texte]

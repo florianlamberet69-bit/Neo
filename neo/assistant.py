@@ -4,11 +4,12 @@ import anthropic
 from neo import cerveau, evenements, memoire, reponses_rapides
 
 
-def _appeler(conversation, vocal=False, automatique=None):
+def _appeler(conversation, vocal=False, automatique=None, porte=None, annulation=None):
     """Appelle le cerveau. Renvoie (texte de la réponse, outils utilisés, message d'erreur ou None)."""
     try:
         texte, outils = cerveau.repondre(conversation, memoire.charger_souvenirs_details(),
-                                         vocal=vocal, automatique=automatique)
+                                         vocal=vocal, automatique=automatique,
+                                         porte=porte, annulation=annulation)
         return texte, outils, None
     except anthropic.AuthenticationError:
         return "", [], "Ma clé API est absente ou invalide. Vérifie le fichier .env."
@@ -30,18 +31,28 @@ def _reponse(texte, outils):
     return message
 
 
-def demander(historique, question, vocal=False):
-    """Pose la question à Néo. Renvoie (texte de la réponse, message d'erreur ou None)."""
-    historique.append({"role": "user", "content": question})
+def demander(historique, question, vocal=False, note=None, porte=None, annulation=None):
+    """Pose la question à Néo. Renvoie (texte de la réponse, message d'erreur ou None).
+    note : détail de la transcription vocale (autres versions entendues), lu par Claude seulement.
+    porte / annulation : réponse préparée en avance (voir cerveau.repondre)."""
+    historique.append({"role": "user", "content": question, **({"transcription": note} if note else {})})
     # Une réponse instantanée (commande simple, heure, réponse mémorisée) : pas besoin d'appeler Claude
-    rapide = reponses_rapides.trouver(question)
+    # (jamais en anticipation : elle pourrait faire une action avant la fin de ta phrase)
+    rapide = reponses_rapides.trouver(question) if porte is None else None
     if rapide:
         evenements.emettre("texte", morceau=rapide)
         evenements.emettre("fin_reponse")
         historique.append({"role": "assistant", "content": rapide})
         memoire.sauver_historique(historique)
         return rapide, None
-    texte, outils, erreur = _appeler(memoire.messages_pour_claude(historique), vocal=vocal)
+    texte, outils, erreur = _appeler(memoire.messages_pour_claude(historique), vocal=vocal,
+                                     porte=porte, annulation=annulation)
+    if annulation is not None and annulation.is_set():
+        historique.pop()   # brouillon jeté : la question n'a jamais été posée
+        return "", None
+    if "pas_pour_moi" in outils:
+        historique.pop()   # ce n'était pas pour Néo : on oublie la phrase
+        return "", None
     if texte:
         historique.append(_reponse(texte, outils))
         memoire.sauver_historique(historique)

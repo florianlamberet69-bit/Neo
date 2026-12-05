@@ -63,7 +63,13 @@ VOIX_EDGE = "fr-FR-YvetteNeural"
 VITESSE_VOIX = "+15%"
 # Écoute : combien de secondes de silence signifient "j'ai fini de parler"
 # (plus grand = tu peux faire des pauses, mais Néo attend un peu plus avant de répondre)
-SILENCE_FIN_PHRASE = 1.3
+# (Néo prépare déjà sa réponse dès ta première petite pause : attendre plus longtemps ne le ralentit presque pas)
+SILENCE_FIN_PHRASE = 2.0
+# Anticipation : dès que tu marques une petite pause (SILENCE_ANTICIPATION secondes), Néo transcrit ce que
+# tu as dit et commence à préparer sa réponse, sans rien dire ni rien faire. Si c'était bien la fin de ta
+# phrase, il répond aussitôt ; si tu reprends la parole, il jette ce brouillon.
+ANTICIPATION = True
+SILENCE_ANTICIPATION = 0.45
 # Si ta phrase s'arrête sur un mot qui annonce une suite (« et », « de », « parce que », « euh »...),
 # Néo attend que tu reprennes, jusqu'à ce nombre de secondes, puis recolle les morceaux
 DELAI_SUITE_PHRASE = 4
@@ -73,6 +79,19 @@ DUREE_CONVERSATION = None
 # En conversation (sans dire « Néo »), une phrase dont Google est peu sûr (0 à 1) est ignorée :
 # ça évite de répondre à la télé ou à une discussion à côté. 0 = tout accepter
 CONFIANCE_MIN_CONVERSATION = 0.5
+# Pendant que Néo parle : s'il entend ta voix par-dessus la sienne, il se met en pause pour t'écouter
+# (comme quelqu'un qu'on interrompt). FACTEUR = combien ta voix doit dépasser l'écho de la sienne
+# (plus grand = moins sensible). False = désactivé
+PAUSE_SI_VOIX = True
+FACTEUR_VOIX = 2.2
+# Ta voix en priorité : en conversation (sans dire « Néo »), une voix bien plus faible que la tienne
+# d'habitude (télé, quelqu'un plus loin) est ignorée. RATIO : 0.45 = moins de 45 % de ton volume habituel
+VOIX_PRIORITAIRE = True
+VOIX_RATIO_MIN = 0.3
+# Combler les silences : si sa réponse tarde, Néo dit un petit mot (« Laisse-moi réfléchir. »)
+# au bout de DELAI_BOUCHE_TROU secondes, puis « Je cherche encore. » si ça dure encore
+BOUCHE_TROU = True
+DELAI_BOUCHE_TROU = 2.5
 # Durée maximale d'une demande vocale, en secondes
 DUREE_MAX_PHRASE = 60
 # Voix de secours, intégrée à Windows, utilisée si Edge ne répond pas (pas d'internet...)

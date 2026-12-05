@@ -53,6 +53,8 @@ def messages_pour_claude(historique):
     messages = []
     for m in messages_recents(historique):
         contenu = m["content"]
+        if m["role"] == "user" and m.get("transcription"):
+            contenu += f"\n\n[{m['transcription']}]"
         if m["role"] == "assistant" and m.get("outils"):
             contenu += "\n\n[Trace interne, invisible pour Florian — outils réellement utilisés pour cette réponse : " \
                        + " ; ".join(m["outils"]) + "]"
