@@ -10,9 +10,20 @@ import speech_recognition as sr
 
 from neo import assistant, config, evenements, memoire, oreille, parole_directe, terminal, voix
 
-# Le nom "Néo", avec ou sans accent (Néo, Neo, NÉO...)
-# Google entend parfois « Léo » au lieu de « Néo » : accepté seulement au début ou à la fin de la phrase
-NOM = re.compile(r"\bn[ée]o\b|^\s*(?:(?:dis|hey|hé|ok)\s+)?l[ée]o\b|\bl[ée]o\s*[.!?]*\s*$", re.IGNORECASE)
+# Le nom "Néo" et ce que Google entend à sa place.
+# - Les déformations qui ne veulent rien dire d'autre (Neo, Néau, Neaud, Néhaut...) : acceptées partout.
+_NEO = r"n[ée]h?[oô]s?|n[ée]h?aut?|neaud|n[ée]os|nez[ -]haut"
+# - Les mots qui sonnent pareil mais existent (Léo, Théo, Méo, Néon, Nero...) : seulement quand tu
+#   t'adresses à lui — en début de phrase, ou juste après « salut », « merci », « dis », « ok »...
+_SOSIES = r"l[ée]o|l[ée]au|l[ée]os|th[ée]o|m[ée]o|r[ée]o|n[ée]ro|n[ée]lo|n[ée]on|l[ée]on|g[ée]o|b[ée]o|d[ée]o"
+_INTERPELLE = (r"dis|dites|hey|hé|eh|ok|okay|oui|ouais|non|si|bon|ben|allez|écoute|salut|bonjour|bonsoir"
+               r"|coucou|merci|bravo|super|génial|parfait|alors|tiens|au fait|excuse-moi|pardon")
+NOM = re.compile(
+    rf"\b(?:{_NEO})\b"                                              # « Neo, ... » n'importe où
+    rf"|^\s*(?:(?:{_INTERPELLE})[\s,]+)*(?:{_SOSIES})\b"            # « Léo, ... » / « dis Théo ... »
+    rf"|\b(?:{_INTERPELLE})[\s,]+(?:{_SOSIES})\b"                    # « ... merci Léo c'est sympa »
+    rf"|\bl[ée]o\s*[.!?]*\s*$",                                     # « ... quel temps demain Léo ? »
+    re.IGNORECASE)
 # Petits mots d'appel à ignorer devant le nom ("Dis Néo", "Hey Néo"...)
 MOTS_APPEL = re.compile(r"^(dis|hey|hé|eh|ok)\b[\s,]*", re.IGNORECASE)
 
@@ -62,6 +73,24 @@ def est_stop(phrase, deja_dit=""):
                for m in mots for ref in _STOP_REFERENCES)
 
 
+# « Stop » suivi d'une nouvelle demande : on garde la demande
+_STOP_DEBUT = {"stop", "stoppe", "stopp", "arrête", "arrete", "attends", "attend", "chut"}
+_ARTICLES = {"le", "la", "les", "l", "de", "du", "des", "d", "un", "une", "mon", "ma", "mes", "ton", "ta", "tes",
+             "son", "sa", "ses", "ce", "cet", "cette", "ces", "tout", "toute", "tous", "toutes", "ça", "ca"}
+
+
+def retirer_stop_debut(demande):
+    """« Stop, est-ce que tu peux me dire... » → « est-ce que tu peux me dire... ».
+    Mais « arrête la musique dans le salon » reste tel quel (c'est la demande elle-même)."""
+    mots = (demande or "").split()
+    if len(mots) < 4 or mots[0].lower().strip(",.!?") not in _STOP_DEBUT:
+        return demande
+    suivant = mots[1].lower().strip(",.!?").split("'")[0]
+    if suivant in _ARTICLES and not mots[0].endswith(","):
+        return demande
+    return " ".join(mots[1:]).lstrip(" ,.!")
+
+
 def appel_pendant_parole(phrase, deja_dit=""):
     """Pendant que Néo parle : renvoie ce qui suit « Néo » si tu l'appelles ("" s'il n'y a que le nom),
     ou None si son nom n'a pas été prononcé par toi."""
@@ -79,6 +108,14 @@ def prochaine_fin_conversation():
     if duree is None:
         return float("inf")
     return time.time() + duree if duree > 0 else 0
+
+
+def version_avec_nom(phrase, alternatives):
+    """Google hésite souvent sur le nom : si la meilleure version ne contient pas « Néo » mais qu'une
+    des autres versions entendues le contient (« Sissi néo »), c'est que tu l'as appelé."""
+    if extraire_demande(phrase) is not None:
+        return phrase
+    return next((v for v in (alternatives or [])[:4] if v and extraire_demande(v) is not None), phrase)
 
 
 def extraire_demande(phrase):

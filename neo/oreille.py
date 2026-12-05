@@ -11,7 +11,7 @@ import threading
 import sounddevice as sd
 import speech_recognition as sr
 
-from neo import config
+from neo import config, deepgram
 
 # Adresse sécurisée (https) : ta voix voyage chiffrée jusqu'à Google
 ADRESSE_GOOGLE = "https://www.google.com/speech-api/v2/recognize"
@@ -165,7 +165,17 @@ def _transcrire(reconnaisseur, delai, duree_max):
 
 
 def _reconnaitre(reconnaisseur, donnees):
-    """Envoie un morceau de son à Google. Renvoie (texte, confiance, autres versions), ou None si rien compris."""
+    """Transcrit un morceau de son (Deepgram si possible, sinon Google).
+    Renvoie (texte, confiance, autres versions), ou None si rien compris."""
+    if deepgram.actif():
+        try:
+            return deepgram.transcrire(donnees, TAUX)
+        except RuntimeError:
+            pass                       # Deepgram en panne : Google prend le relais (noté dans le journal)
+    return _reconnaitre_google(reconnaisseur, donnees)
+
+
+def _reconnaitre_google(reconnaisseur, donnees):
     audio = sr.AudioData(donnees, TAUX, 2)
     try:
         resultat = reconnaisseur.recognize_google(audio, language="fr-FR", endpoint=ADRESSE_GOOGLE, show_all=True)
@@ -208,7 +218,7 @@ class _Ebauche:
         return self.resultat
 
 
-def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None):
+def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=None):
     """Comme reconnaisseur.listen + Google, mais en surveillant tes petites pauses.
 
     À chaque pause d'au moins config.SILENCE_ANTICIPATION seconde, ce que tu as déjà dit part chez Google
@@ -239,6 +249,8 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None):
             ecoule += duree_paquet
             if delai and ecoule > delai:
                 return None
+            if reveil is not None and reveil.is_set():
+                return None                    # (raccourci clavier : on arrête d'attendre)
             bloc = _flux.lire(PAQUET)
             paquets.append(bloc)
             if len(paquets) > paquets_bord:
@@ -295,7 +307,7 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None):
     return texte
 
 
-def ecouter(delai=None, duree_max=config.DUREE_MAX_PHRASE, sur_pause=None, sur_reprise=None):
+def ecouter(delai=None, duree_max=config.DUREE_MAX_PHRASE, sur_pause=None, sur_reprise=None, reveil=None):
     """Attend que tu parles, enregistre ta phrase et renvoie le texte (ou None si rien compris).
 
     delai     : secondes d'attente maximum avant que tu commences à parler (None = sans limite)
@@ -305,7 +317,7 @@ def ecouter(delai=None, duree_max=config.DUREE_MAX_PHRASE, sur_pause=None, sur_r
     sur_pause / sur_reprise : voir _ecouter_phrase (Néo réfléchit pendant tes petites pauses).
     """
     global derniere_confiance, dernieres_alternatives, derniere_force
-    texte = _ecouter_phrase(delai, duree_max, sur_pause, sur_reprise)
+    texte = _ecouter_phrase(delai, duree_max, sur_pause, sur_reprise, reveil)
     confiance, alternatives, force = derniere_confiance, dernieres_alternatives, derniere_force
     for _ in range(5):                   # 5 reprises au maximum
         if not texte or not phrase_inachevee(texte):
@@ -344,7 +356,7 @@ def phrase_inachevee(texte):
 def guetter(neo_parle=True):
     """Écoute un court instant pendant que Néo parle ou réfléchit (pour « stop », « Néo, ... »).
     Quand Néo se tait (il réfléchit), on écoute aussi finement que d'habitude : tu continues peut-être ta phrase."""
-    if neo_parle:
+    if neo_parle and not config.CASQUE:   # (avec un casque, le micro n'entend pas sa voix)
         _guetteur.energy_threshold = max(_guetteur.energy_threshold, _reconnaisseur.energy_threshold * 1.3)
     else:
         _guetteur.energy_threshold = _reconnaisseur.energy_threshold

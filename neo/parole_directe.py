@@ -7,6 +7,10 @@ from neo import evenements, voix
 # Une fin de phrase : un . ! ? ou … suivi d'un espace, ou un retour à la ligne
 FIN_DE_PHRASE = re.compile(r"(?<=[.!?…])\s+|\n+")
 TAILLE_GROUPE = 100   # après la 1re phrase, on regroupe les phrases jusqu'à ~100 caractères
+# Pour parler encore plus vite : le tout début de la réponse part dès la 1re virgule (pause naturelle à l'oral),
+# sans attendre la fin de la 1re phrase. Pas trop court, sinon la voix sonne haché.
+PAUSE_NATURELLE = re.compile(r"[,;:]\s+|\s+[—–-]\s+")
+DEBUT_MIN = 25
 
 _actif = False
 _tampon = ""                  # le texte reçu qui ne forme pas encore une phrase complète
@@ -54,6 +58,12 @@ def _ecouter_annonces(nom, d):
             phrase, _tampon = _tampon[:fin.start()], _tampon[fin.end():]
             if phrase.strip():
                 _envoyer_phrase(phrase.strip())
+        if not _premiere_dite:
+            # La 1re phrase est longue : on dit déjà son début, jusqu'à la 1re virgule
+            pause = next((p for p in PAUSE_NATURELLE.finditer(_tampon) if p.start() >= DEBUT_MIN), None)
+            if pause:
+                debut, _tampon = _tampon[:pause.start() + 1].strip(), _tampon[pause.end():]
+                _envoyer_phrase(debut)
     elif nom == "recherche_debut":
         _vider_tampon()          # d'abord finir ce qui était en cours...
         if not _recherche_annoncee:

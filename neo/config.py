@@ -69,6 +69,16 @@ SILENCE_FIN_PHRASE = 2.0
 # tu as dit et commence à préparer sa réponse, sans rien dire ni rien faire. Si c'était bien la fin de ta
 # phrase, il répond aussitôt ; si tu reprends la parole, il jette ce brouillon.
 ANTICIPATION = True
+# Qui transcrit ta voix : "deepgram" (plus précis, payant après 200 $ offerts ; clé DEEPGRAM_API_KEY dans .env)
+# ou "google" (gratuit). Sans clé Deepgram, ou s'il ne répond pas, Néo utilise Google automatiquement.
+TRANSCRIPTION = "deepgram"
+DEEPGRAM_MODELE = "nova-3"
+# Tu utilises un casque (ou des écouteurs) : le micro n'entend plus la voix de Néo, il peut donc t'entendre
+# beaucoup mieux pendant qu'il parle (« stop », te couper la parole). True = casque, False = haut-parleurs.
+CASQUE = False
+# Raccourci clavier global Ctrl+Alt+N : Néo t'écoute tout de suite (même fenêtre cachée), sans dire son nom.
+# Pendant qu'il parle, le même raccourci le coupe.
+RACCOURCI_APPEL = True
 SILENCE_ANTICIPATION = 0.45
 # Si ta phrase s'arrête sur un mot qui annonce une suite (« et », « de », « parce que », « euh »...),
 # Néo attend que tu reprennes, jusqu'à ce nombre de secondes, puis recolle les morceaux

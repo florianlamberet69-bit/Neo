@@ -195,6 +195,11 @@ flux.onmessage = (e) => {
     case "info":
       ajouterBulle("systeme", a.message);
       break;
+    case "hochement":             // tu marques une pause : Néo « hoche la tête » (il t'écoute, continue)
+      noyau.animate(
+        [{ filter: "brightness(1)" }, { filter: "brightness(1.6)" }, { filter: "brightness(1)" }],
+        { duration: 450, easing: "ease-out" });
+      break;
     case "suite_phrase": {        // tu continuais ta phrase : la bulle incomplète est remplacée par la phrase entière
       const bulles = conversation.querySelectorAll(".bulle.toi");
       if (bulles.length) bulles[bulles.length - 1].remove();

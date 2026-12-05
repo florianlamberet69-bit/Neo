@@ -1,4 +1,6 @@
 """Ce que les modes texte et voix ont en commun : poser une question à Néo et gérer l'historique."""
+from datetime import datetime
+
 import anthropic
 
 from neo import cerveau, evenements, memoire, reponses_rapides
@@ -25,7 +27,7 @@ def _appeler(conversation, vocal=False, automatique=None, porte=None, annulation
 
 def _reponse(texte, outils):
     """Le message de Néo à garder dans l'historique, avec la liste des outils qu'il a vraiment utilisés."""
-    message = {"role": "assistant", "content": texte}
+    message = {"role": "assistant", "content": texte, "moment": datetime.now().isoformat(timespec="seconds")}
     if outils:
         message["outils"] = outils
     return message
@@ -35,7 +37,8 @@ def demander(historique, question, vocal=False, note=None, porte=None, annulatio
     """Pose la question à Néo. Renvoie (texte de la réponse, message d'erreur ou None).
     note : détail de la transcription vocale (autres versions entendues), lu par Claude seulement.
     porte / annulation : réponse préparée en avance (voir cerveau.repondre)."""
-    historique.append({"role": "user", "content": question, **({"transcription": note} if note else {})})
+    historique.append({"role": "user", "content": question, "moment": datetime.now().isoformat(timespec="seconds"),
+                       **({"transcription": note} if note else {})})
     # Une réponse instantanée (commande simple, heure, réponse mémorisée) : pas besoin d'appeler Claude
     # (jamais en anticipation : elle pourrait faire une action avant la fin de ta phrase)
     rapide = reponses_rapides.trouver(question) if porte is None else None

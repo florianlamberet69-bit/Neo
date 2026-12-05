@@ -3,7 +3,7 @@ import json
 import re
 import threading
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from neo import config
 
@@ -46,13 +46,36 @@ def messages_recents(historique):
     return recents
 
 
+def _lire_moment(texte):
+    try:
+        return datetime.fromisoformat(texte) if texte else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _duree(ecart):
+    minutes = int(ecart.total_seconds() // 60)
+    if minutes < 60:
+        return f"{minutes} minutes"
+    heures = minutes // 60
+    if heures < 24:
+        return f"{heures} h {minutes % 60:02d}"
+    return f"{heures // 24} jour(s)"
+
+
 def messages_pour_claude(historique):
     """Les messages récents tels qu'envoyés à Claude : rôle et texte, plus la trace des outils utilisés."""
     # Pour Claude : seulement le rôle et le texte, plus la trace des outils utilisés pour chaque réponse
     # (sans elle, Néo croyait avoir inventé ses réponses passées et s'en excusait sans cesse)
     messages = []
+    precedent = None                         # le moment du message précédent (pour repérer les pauses)
     for m in messages_recents(historique):
         contenu = m["content"]
+        moment = _lire_moment(m.get("moment"))
+        if m["role"] == "user" and moment and precedent and moment - precedent >= timedelta(minutes=15):
+            # Florian revient après une pause : « on en était où ? » porte sur le sujet d'avant
+            contenu = f"[Florian revient après {_duree(moment - precedent)} sans parler]\n{contenu}"
+        precedent = moment or precedent
         if m["role"] == "user" and m.get("transcription"):
             contenu += f"\n\n[{m['transcription']}]"
         if m["role"] == "assistant" and m.get("outils"):

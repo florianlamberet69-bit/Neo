@@ -12,6 +12,17 @@ COMMANDES = re.compile(
     r"|passe|suivant|precedent|pause|verrouille|note|ajoute|rappelle[ -]moi|supprime|efface|montre"
     r"|quelle heure|quel jour|quelle date|on est (quel|le)|il est quelle heure|merci|salut|bonjour|bonsoir"
     r"|coucou|ca va|comment ca va|bonne nuit|a plus|ok|d'accord|super|parfait|genial|top)\b")
+# Le bavardage (« je vais bien merci », « c'est sympa », « ouais carrément ») : l'IA rapide répond aussi bien,
+# et presque instantanément
+BAVARDAGE = re.compile(
+    r"^(?:(?:oui|ouais|non|ok|okay|bon|ben|ah|oh|eh bien|super|genial|top|parfait|cool|magnifique|excellent"
+    r"|merci|d'accord|si si|bien sur|carrement|exactement|tout a fait|pas mal|haha|ahah|mdr|trop bien|nickel"
+    r"|je vais bien|ca va|moi aussi|toi aussi|bonne soiree|bonne journee|bonne nuit|a demain|a plus|bravo"
+    r"|c'est (?:sympa|gentil|cool|top|super|genial|parfait|pas mal|bien|vrai|drole|marrant|note|bon|beau"
+    r"|magnifique|interessant|dommage|nul))\b[\s,!.]*)+")
+QUESTION = re.compile(r"\b(quel|quelle|quels|quelles|quoi|comment|pourquoi|combien|ou|qui|est-ce|peux|pourrais"
+                      r"|sais|connais|dis-moi|explique)\b")
+POLITESSE = re.compile(r"^(merci|salut|bonjour|bonsoir|coucou|ok|d'accord|super|parfait|genial|top)\b")
 # Mots qui demandent de vraiment réfléchir, même dans une phrase courte
 REFLEXION = re.compile(r"\b(pourquoi|comment faire|explique|analyse|compare|resume|redige|ecris|calcule"
                        r"|conseil|avis|traduis|corrige|lis|regarde|cherche|trouve)\b")
@@ -31,7 +42,14 @@ def est_simple(question):
     texte = _normaliser(question)
     if not texte or len(texte.split()) > MOTS_MAX:
         return False
-    return bool(COMMANDES.match(texte)) and not REFLEXION.search(texte)
+    if REFLEXION.search(texte):
+        return False
+    if COMMANDES.match(texte):
+        # « super, et quel temps demain ? » : la politesse du début ne suffit pas, il y a une vraie question
+        sans_ca_va = re.sub(r"comment (ca va|vas[ -]?tu|tu vas|ca se passe)", "", texte)
+        return not (POLITESSE.match(texte) and QUESTION.search(sans_ca_va))
+    # Bavardage court, sans vraie question (« merci Léo c'est sympa », « ouais je veux bien »)
+    return len(texte.split()) <= 8 and bool(BAVARDAGE.match(texte)) and not QUESTION.search(texte)
 
 
 def modele_rapide(modele_choisi):

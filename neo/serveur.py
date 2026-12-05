@@ -19,7 +19,8 @@ from neo import (agenda, agents, assistant, cerveau, config, consommation, discu
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
 from neo.mode_vocal import (PAUSE, QUITTER, appel_pendant_parole, comprendre, est_fin_conversation, est_stop,
-                            extraire_demande, nettoyer_commande, prochaine_fin_conversation)
+                            extraire_demande, nettoyer_commande, prochaine_fin_conversation, retirer_stop_debut,
+                            version_avec_nom)
 
 HOTE, PORT = "127.0.0.1", 5000          # 127.0.0.1 = ton PC uniquement
 ADRESSE = f"http://{HOTE}:{PORT}"
@@ -765,15 +766,18 @@ class _DetecteurVoix:
             self.au_dessus = 0
             return
         bruit = oreille._reconnaisseur.energy_threshold
-        # On n'apprend que quand sa voix sort vraiment des haut-parleurs (pas le silence avant le son)
-        if niveau > bruit:
-            self.ecoute.append(niveau)
-        if len(self.ecoute) < 16:                       # ~1 s de sa vraie voix avant de juger quoi que ce soit
-            self.au_dessus = 0
-            return
-        tries = sorted(self.ecoute)
-        echo = tries[len(tries) * 3 // 4]               # ses passages forts, pas la moyenne
-        seuil = max(echo * config.FACTEUR_VOIX, bruit * 1.5, self.plancher)
+        if config.CASQUE:
+            echo, seuil = 0, bruit * 1.5                # casque : le micro n'entend pas sa voix
+        else:
+            # On n'apprend que quand sa voix sort vraiment des haut-parleurs (pas le silence avant le son)
+            if niveau > bruit:
+                self.ecoute.append(niveau)
+            if len(self.ecoute) < 16:                   # ~1 s de sa vraie voix avant de juger quoi que ce soit
+                self.au_dessus = 0
+                return
+            tries = sorted(self.ecoute)
+            echo = tries[len(tries) * 3 // 4]           # ses passages forts, pas la moyenne
+            seuil = max(echo * config.FACTEUR_VOIX, bruit * 1.5, self.plancher)
         self.au_dessus = self.au_dessus + 1 if niveau > seuil else 0
         if self.au_dessus >= 6:                         # ~0,4 s au-dessus : quelqu'un parle par-dessus
             voix.mettre_en_pause()
@@ -874,12 +878,15 @@ def _analyser_ebauche(phrase, confiance, alternatives, force, en_conversation):
     if corrigee != phrase:
         alternatives.insert(0, corrigee)
         confiance = min(confiance or 1, 0.84)
+    phrase = version_avec_nom(phrase, alternatives)
     sans_nom = extraire_demande(phrase) is None
     if en_conversation and sans_nom and not _question_en_attente() and profil_voix.trop_lointaine(force):
         return None
-    demande = comprendre(phrase, en_conversation)
+    demande = retirer_stop_debut(comprendre(phrase, en_conversation))
     if not demande:
         return None                         # pas pour Néo, ou juste « Néo »
+    if MODE_DISCRET.search(demande) or MODE_NORMAL.search(demande):
+        return None
     if (en_conversation and sans_nom and confiance is not None
             and confiance < config.CONFIANCE_MIN_CONVERSATION):
         return None
@@ -907,12 +914,13 @@ class _Anticipation:
 
     def rappels(self, en_conversation):
         """Les fonctions à donner à oreille.ecouter."""
-        if not config.ANTICIPATION:
-            return {}
         self._en_conversation = en_conversation
         return {"sur_pause": self._sur_pause, "sur_reprise": self._abandonner}
 
     def _sur_pause(self, texte, confiance, alternatives, force):
+        evenements.emettre("hochement")     # signe discret à l'écran : « je t'écoute, continue »
+        if not config.ANTICIPATION:
+            return
         with self._verrou:
             if self._fil is not None or not _micro_actif.is_set():
                 return
@@ -922,7 +930,7 @@ class _Anticipation:
                 return
             self.texte, (self.demande, note) = texte, analyse
             self._feu, self._annule = threading.Event(), threading.Event()
-            self._fil = threading.Thread(target=_traiter, args=(self.demande, True, note),
+            self._fil = threading.Thread(target=_traiter, args=(self.demande, not _discret.is_set(), note),
                                          kwargs={"feu_vert": self._feu, "annulation": self._annule}, daemon=True)
             self._fil.start()
         journal_vocal.noter(f"ANTICIPATION : je prépare déjà la réponse à « {texte} »")
@@ -953,6 +961,49 @@ class _Anticipation:
             self._jetes.pop().join(timeout=20)
 
 
+# Mode discret (« Néo, mode discret ») : il répond par écrit au lieu de parler
+_discret = threading.Event()
+MODE_DISCRET = re.compile(r"\b(mode (discret|silencieux|texte|écrit)|réponds?(-moi)? par écrit|écris[- ]moi plutôt"
+                          r"|arrête de parler à voix haute|ne parle plus à voix haute)\b")
+MODE_NORMAL = re.compile(r"\b(mode (normal|vocal|voix)|tu peux (re)?parler|reparle|réponds?(-moi)? à voix haute"
+                         r"|parle[- ]moi (à nouveau|de nouveau))\b")
+
+# Ctrl+Alt+N : Néo t'écoute tout de suite (ou se tait s'il parlait)
+_appel_clavier = threading.Event()
+
+
+def _raccourci_presse():
+    if _occupe.locked() or voix.parle():
+        interrompre()                       # il parlait : le raccourci le coupe
+    _appel_clavier.set()
+    journal_vocal.noter("RACCOURCI : Ctrl+Alt+N")
+    if not _micro_actif.is_set():           # micro éteint : on l'allume
+        global _micro_fil
+        _micro_actif.set()
+        if _micro_fil is None or not _micro_fil.is_alive():
+            _micro_fil = threading.Thread(target=_boucle_ecoute, daemon=True)
+            _micro_fil.start()
+        evenements.emettre("micro", actif=True)
+
+
+def _surveiller_raccourci():
+    """Enregistre Ctrl+Alt+N auprès de Windows et attend qu'on l'utilise (fonctionne même fenêtre cachée)."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, WM_HOTKEY = 0x0001, 0x0002, 0x4000, 0x0312
+    if not user32.RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, ord("N")):
+        print("   (raccourci Ctrl+Alt+N indisponible : déjà utilisé par un autre programme)")
+        return
+    message = wintypes.MSG()
+    while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+        if message.message == WM_HOTKEY:
+            try:
+                _raccourci_presse()
+            except Exception as erreur:
+                print(f"   (raccourci : {erreur})")
+
+
 def _boucle_ecoute():
     """Tourne en arrière-plan tant que le micro est allumé.
 
@@ -971,6 +1022,9 @@ def _boucle_ecoute():
     anticipation = _Anticipation()          # Néo réfléchit pendant tes petites pauses
 
     def dire(texte):
+        if _discret.is_set():               # mode discret : il l'écrit au lieu de le dire
+            evenements.emettre("info", message=texte)
+            return
         voix.parler(texte)
         oreille.vider()                     # on ne garde pas sa propre voix
 
@@ -998,6 +1052,10 @@ def _boucle_ecoute():
                 if _fin_demandee.is_set():  # « bon, je te laisse » : Néo repasse en veille
                     _fin_demandee.clear()
                     fin_conversation = 0
+            if _appel_clavier.is_set() and suivante is None:
+                _appel_clavier.clear()      # Ctrl+Alt+N : comme si tu avais dit « Néo »
+                suivante, est_une_suite = "", False
+                fin_conversation = prochaine_fin_conversation()
             en_conversation = time.time() < fin_conversation
             phrase_entendue = False         # la demande vient-elle directement de l'écoute principale ?
             if suivante is not None:
@@ -1015,7 +1073,8 @@ def _boucle_ecoute():
                 evenements.emettre("etat", etat="conversation" if en_conversation else "ecoute")
                 try:
                     # 3 s max, pour vérifier souvent l'interrupteur
-                    phrase = oreille.ecouter(delai=3, **anticipation.rappels(en_conversation))
+                    phrase = oreille.ecouter(delai=3, reveil=_appel_clavier,
+                                             **anticipation.rappels(en_conversation))
                 except sr.RequestError:
                     anticipation.annuler()
                     evenements.emettre("avertissement", message="Google ne répond pas, nouvel essai dans 5 s.")
@@ -1045,6 +1104,10 @@ def _boucle_ecoute():
                     # Piste, pas remplacement : « en jeu » peut être « Ange »… ou vraiment « en jeu »
                     alternatives.insert(0, corrigee)
                     confiance = min(confiance or 1, 0.84)
+                avec_nom = version_avec_nom(phrase, alternatives)
+                if avec_nom != phrase:
+                    journal_vocal.noter(f"NOM : tu as dit « Néo » (entendu dans une autre version : {avec_nom})")
+                    phrase = avec_nom
                 if extraire_demande(phrase) is not None:
                     profil_voix.apprendre(force)  # tu as dit « Néo » : c'est ta voix, on retient son volume
                 elif en_conversation and not _question_en_attente() and profil_voix.trop_lointaine(force):
@@ -1057,6 +1120,10 @@ def _boucle_ecoute():
                 if demande is None:
                     journal_vocal.noter("IGNORÉ : hors conversation et sans « Néo »")
                     continue                    # on n'a pas appelé Néo
+                sans_stop = retirer_stop_debut(demande)
+                if sans_stop != demande:
+                    journal_vocal.noter(f"« stop » retiré du début : {sans_stop}")
+                    demande = sans_stop
                 if (en_conversation and extraire_demande(phrase) is None and confiance is not None
                         and confiance < config.CONFIANCE_MIN_CONVERSATION):
                     # Google n'est pas sûr, et on n'a pas dit « Néo » : sans doute la télé ou une discussion à côté
@@ -1072,6 +1139,16 @@ def _boucle_ecoute():
                 if not demande:
                     continue
             commande = nettoyer_commande(demande)
+            if MODE_DISCRET.search(commande):
+                _discret.set()
+                fin_conversation = prochaine_fin_conversation()
+                evenements.emettre("info", message="🤫 Mode discret : je te réponds par écrit. "
+                                                   "Dis « mode normal » pour que je reparle.")
+                continue
+            if MODE_NORMAL.search(commande) and _discret.is_set():
+                _discret.clear()
+                dire("D'accord, je reparle.")
+                continue
             if est_fin_conversation(demande, _question_en_attente()):
                 fin_conversation = 0
                 dire("D'accord.")
@@ -1086,7 +1163,8 @@ def _boucle_ecoute():
                 note = _note_transcription(confiance, alternatives,
                                            sans_nom=en_conversation and extraire_demande(phrase) is None) \
                     if phrase_entendue else None
-                threading.Thread(target=_traiter, args=(demande, True, note), daemon=True).start()
+                threading.Thread(target=_traiter, args=(demande, not _discret.is_set(), note),
+                                 daemon=True).start()
                 reponse_lancee = True
     except Exception as erreur:             # micro débranché, introuvable...
         evenements.emettre("erreur", message=f"Micro indisponible : {erreur}")
@@ -1114,6 +1192,8 @@ def lancer():
     fiches.nettoyer_fichiers()                      # fichiers envoyés mais jamais rattachés à une fiche
     reponses_rapides.preparer_voix()                # le vocabulaire de Néo est prêt à être dit sans délai
     fichiers_pc.indexer_en_fond()                   # lit les documents en arrière-plan (recherche rapide)
+    if config.RACCOURCI_APPEL:
+        threading.Thread(target=_surveiller_raccourci, daemon=True).start()   # Ctrl+Alt+N
     threading.Timer(1.0, _ouvrir_fenetre).start()   # on laisse 1 seconde au serveur pour démarrer
     # La surveillance des rappels de l'agenda tourne en arrière-plan
     threading.Thread(target=agenda.boucle_rappels, args=(_annoncer_rappel,), daemon=True).start()

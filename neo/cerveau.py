@@ -1,11 +1,11 @@
 """Le cerveau de Néo : discute avec Claude et lui donne des outils (mémoire, recherche web)."""
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import anthropic
 
-from neo import (agenda, agents, config, consommation, discussions, evenements, fiches, fichiers_pc, memoire,
-                 meteo, pc, personnalite, reponses_rapides, routage, vocabulaire, voix)
+from neo import (agenda, agents, config, consommation, discussions, evenements, fiches, fichiers_pc, journal_vocal,
+                 memoire, meteo, pc, personnalite, reponses_rapides, routage, vocabulaire, voix)
 
 # La fiche "rubrique", commune aux outils memoriser et classer
 _RUBRIQUE = {
@@ -254,6 +254,15 @@ OUTILS = [
         },
     },
     {
+        "name": "bilan_ecoute",
+        "description": ("Bilan du journal d'écoute vocale (phrases comprises, ignorées et pourquoi, « stop », "
+                        "fausses alertes) sur les derniers jours. Sert à proposer à Florian des améliorations "
+                        "concrètes : mots à ajouter au vocabulaire, réglages à revoir. Lecture seule."),
+        "eager_input_streaming": True,
+        "input_schema": {"type": "object", "properties": {
+            "jours": {"type": "integer", "description": "Nombre de jours à regarder (7 par défaut)."}}},
+    },
+    {
         "name": "pas_pour_moi",
         "description": ("La phrase entendue ne t'était pas adressée (Florian parle à Ange, à quelqu'un d'autre, "
                         "la télé...). Néo reste silencieux et continue d'écouter. N'écris RIEN d'autre."),
@@ -408,6 +417,24 @@ _interruption = threading.Event()
 
 def interrompre():
     _interruption.set()
+
+
+def _bilan_a_proposer():
+    """Une fois par semaine au plus : le nombre de phrases ignorées, si ça vaut la peine d'en parler (sinon 0)."""
+    reglages = memoire._lire(config.FICHIER_REGLAGES)
+    reglages = reglages if isinstance(reglages, dict) else {}
+    dernier = reglages.get("bilan_propose")
+    try:
+        if dernier and datetime.now() - datetime.fromisoformat(dernier) < timedelta(days=7):
+            return 0
+    except ValueError:
+        pass
+    ignores = journal_vocal.compter_ignores(7)
+    if ignores < 3:
+        return 0
+    reglages["bilan_propose"] = datetime.now().isoformat(timespec="seconds")
+    memoire._ecrire(config.FICHIER_REGLAGES, reglages)
+    return ignores
 
 
 def _attendre_porte(porte, annulation):
@@ -681,6 +708,11 @@ def _executer_outil(bloc, automatique=False):
             return {**resultat, "content": "C'est appris : ce sera corrigé automatiquement."}
         return {**resultat, "is_error": True, "content": "Il faut « entendu » et « voulu » (différents)."}
 
+    if bloc.name == "bilan_ecoute":
+        jours = bloc.input.get("jours") if isinstance(bloc.input, dict) else None
+        jours = jours if isinstance(jours, int) and 1 <= jours <= 60 else 7
+        return {**resultat, "content": journal_vocal.bilan(jours)}
+
     if bloc.name == "pas_pour_moi":
         evenements.emettre("pas_pour_moi")
         return {**resultat, "content": "Ignoré. Ne réponds rien."}
@@ -779,11 +811,19 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
     else:
         assistant = agents.trouver_assistant(automatique["agent"]) if automatique.get("agent") else None
 
-    # On ajoute à la personnalité la date du jour et ce que Néo sait sur Florian
+    # Les consignes sont rangées de la plus stable à la plus changeante, pour que Claude puisse les garder
+    # en cache (prompt caching) : il répond plus vite et elles coûtent ~10 fois moins cher.
+    #  1) la personnalité (ne change jamais)   2) ce que Néo sait (change de temps en temps)
+    #  3) l'heure (change chaque minute) : à la toute fin, après la conversation
     maintenant = datetime.now()
-    systeme = personnalite.SYSTEME
-    systeme += (f"\n\nNous sommes le {agenda.JOURS[maintenant.weekday()]} {maintenant.strftime('%d/%m/%Y')}, "
-                f"il est {maintenant.strftime('%H:%M')}.")
+    fixe = personnalite.SYSTEME
+    if vocal:
+        fixe += personnalite.CONSIGNES_VOCALES   # réponses adaptées à l'oral
+    if automatique is not None:
+        fixe += (f"\n\nTÂCHE AUTOMATIQUE « {automatique['nom']} » : Florian n'est peut-être pas devant l'écran. "
+                 "Exécute la consigne directement, sans poser de question, et donne un résultat court et clair. "
+                 "Tu ne peux pas contrôler le PC pendant une tâche automatique.")
+    systeme = ""
     if souvenirs:
         systeme += "\n\nCe que tu sais sur Florian :\n" + "\n".join(
             f"- {s['texte']}  [rubrique : {s['rubrique']}]" + ("  (important pour Florian)" if s.get("important") else "")
@@ -812,19 +852,34 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
     if assistant:
         systeme += (f"\n\nRÔLE ACTUEL : tu es l'assistant spécialisé « {assistant['nom']} » de Florian "
                     f"(tu restes Néo, avec tous tes outils, mais tu suis ce rôle).\n{assistant['consignes']}")
-    if automatique is not None:
-        systeme += (f"\n\nTÂCHE AUTOMATIQUE « {automatique['nom']} » : Florian n'est peut-être pas devant l'écran. "
-                    "Exécute la consigne directement, sans poser de question, et donne un résultat court et clair. "
-                    "Tu ne peux pas contrôler le PC pendant une tâche automatique.")
-    if vocal:
-        systeme += personnalite.CONSIGNES_VOCALES   # réponses adaptées à l'oral
-        corrections = vocabulaire.charger()
-        if corrections:
-            systeme += "\n- " + vocabulaire.decrire() + " (pense aussi aux déformations proches)."
+    if vocal and vocabulaire.charger():
+        systeme += "\n\n" + vocabulaire.decrire() + " (pense aussi aux déformations proches)."
+    if vocal and automatique is None:
+        ignores = _bilan_a_proposer()
+        if ignores:
+            systeme += (f"\n\nCette semaine, l'écoute a ignoré {ignores} phrases de Florian. Propose-lui une seule "
+                        "fois, brièvement et au bon moment, de faire le bilan de l'écoute (outil bilan_ecoute).")
+    cache = {"type": "ephemeral"}
+    blocs_systeme = [{"type": "text", "text": fixe, "cache_control": cache}]
+    if systeme.strip():
+        blocs_systeme.append({"type": "text", "text": systeme.strip(), "cache_control": cache})
 
     # Copie de la conversation : les étapes "outil" servent pendant cette réponse,
     # mais on ne les garde pas dans l'historique (seul le texte final est sauvegardé)
     messages = list(conversation)
+    if messages and messages[-1].get("role") == "user":
+        # Repère de cache sur ta dernière question : au tour suivant, toute la conversation est déjà en cache
+        dernier = messages[-1]
+        contenu = dernier["content"]
+        if isinstance(contenu, str):
+            contenu = [{"type": "text", "text": contenu}]
+        if contenu and isinstance(contenu[-1], dict):
+            contenu = list(contenu[:-1]) + [{**contenu[-1], "cache_control": cache}]
+            messages[-1] = {**dernier, "content": contenu}
+    # L'heure, en tout dernier (elle change chaque minute : avant, elle empêchait toute mise en cache)
+    messages.append({"role": "system", "content":
+                     f"Nous sommes le {agenda.JOURS[maintenant.weekday()]} {maintenant.strftime('%d/%m/%Y')}, "
+                     f"il est {maintenant.strftime('%H:%M')}."})
     textes = []
     sources = {}   # les pages web citées par Néo (adresse → titre)
 
@@ -858,7 +913,7 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
             model=modele,
             max_tokens=config.MAX_TOKENS,
             output_config={"effort": config.EFFORT},
-            system=systeme,                    # la personnalité + la date + les souvenirs
+            system=blocs_systeme,              # la personnalité + les souvenirs (gardés en cache)
             tools=outils + [recherche_web],    # nos outils + la recherche web
             messages=messages,
             **reglages,
