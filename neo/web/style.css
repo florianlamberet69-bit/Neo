@@ -283,6 +283,30 @@ main.focus:not(.parle) .fenetre:not(.active):not(#p-conversation), main.focus:no
 .ia-carte.actif .ia-nom::before { content: "▶ "; }
 @media (max-width: 1500px) { .ia-tokens { display: none; } header { padding: 10px 18px; } }
 
+/* La rubrique « voix » : carte dans l'en-tête + panneau déroulant (compteur Deepgram, choix de la voix) */
+#voix-zone { position: relative; }
+#panneau-voix { position: absolute; top: calc(100% + 8px); right: 0; z-index: 50; width: 340px; padding: 12px 14px;
+  background: rgba(6, 14, 24, 0.96); border: 1px solid var(--violet); border-radius: 6px;
+  box-shadow: 0 0 24px rgba(180, 92, 255, 0.35); font-size: 12px; letter-spacing: 0.5px; }
+#panneau-voix[hidden] { display: none; }
+.voix-titre { margin: 4px 0 6px; font-size: 11px; letter-spacing: 2px; color: var(--violet-clair); }
+.voix-titre:not(:first-child) { margin-top: 12px; }
+.voix-info { opacity: 0.85; margin: 2px 0; font-variant-numeric: tabular-nums; }
+.voix-rangee { display: flex; align-items: stretch; gap: 6px; margin: 4px 0; }
+.voix-ecouter { flex: none; width: 30px; cursor: pointer; color: var(--cyan); background: var(--cyan-faible);
+  border: 1px solid var(--cyan-doux); border-radius: 4px; }
+.voix-ecouter:hover:not(:disabled) { box-shadow: 0 0 10px var(--cyan-doux); }
+.voix-choisir { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 5px 8px;
+  cursor: pointer; text-align: left; color: inherit; font: inherit; background: transparent;
+  border: 1px solid rgba(180, 92, 255, 0.25); border-radius: 4px; }
+.voix-choisir:hover:not(:disabled) { border-color: var(--violet); background: rgba(180, 92, 255, 0.12); }
+.voix-rangee.actif .voix-choisir { cursor: default; border-color: var(--violet); background: rgba(180, 92, 255, 0.12); }
+.voix-nom { color: var(--cyan); letter-spacing: 1.5px; }
+.voix-rangee.actif .voix-nom { color: var(--violet-clair); text-shadow: 0 0 8px var(--violet-doux); }
+.voix-desc { opacity: 0.7; font-size: 11px; }
+.voix-rangee.indisponible { opacity: 0.45; }
+.voix-rangee button:disabled { cursor: default; }
+
 /* ---------- Conversation ---------- */
 #conversation { padding-right: 6px; }
 .bulle { margin: 10px 0; padding: 10px 12px; font-family: "Segoe UI", sans-serif; font-size: 16px; white-space: pre-wrap; line-height: 1.45;
@@ -833,3 +857,8 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .recherche-type.discussion { color: var(--cyan); }
 .recherche-titre { font-family: "Segoe UI", sans-serif; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recherche-extrait { font-family: "Segoe UI", sans-serif; font-size: 12px; opacity: 0.7; overflow-wrap: anywhere; }
+.voix-curseur { display: grid; grid-template-columns: 62px 1fr 52px; align-items: center; gap: 8px; margin: 6px 0; font-size: 0.85em; }
+.voix-curseur input[type="range"] { accent-color: var(--violet); width: 100%; cursor: pointer; }
+.voix-valeur { text-align: right; opacity: 0.85; font-variant-numeric: tabular-nums; }
+.voix-conseil { margin-top: 6px; padding: 4px 10px; font: inherit; font-size: 0.8em; color: var(--violet-clair); background: transparent; border: 1px solid var(--violet-doux); border-radius: 6px; cursor: pointer; }
+.voix-conseil:hover { background: rgba(180, 92, 255, 0.12); }

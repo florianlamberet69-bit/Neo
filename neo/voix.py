@@ -100,7 +100,19 @@ def _nettoyer(texte):
     texte = re.sub(r"https?://\S+", "", texte)
     texte = re.sub(r"[*_#`>|]", "", texte)
     texte = re.sub(r"^\s*[-•]\s+", "", texte, flags=re.MULTILINE)
-    return texte.strip()
+    return _ponctuation_orale(texte.strip())
+
+
+def _ponctuation_orale(texte):
+    """Ponctuation adaptée à la voix : les « … » et tirets font de longs silences, les « !!! » sonnent faux."""
+    texte = re.sub(r"(?:\.{3,}|…)+\s*$", ".", texte)                   # « … » final → point
+    texte = re.sub(r"\s*(?:\.{3,}|…)+\s*(?=\S)", ", ", texte)          # « … » au milieu → virgule
+    texte = re.sub(r"\s+[—–]\s+|\s+-\s+", ", ", texte)                  # tiret d'incise → virgule
+    texte = re.sub(r"([!?])[!?.]+", r"\1", texte)                       # « !!! », « ?! », « !. » → un seul
+    texte = re.sub(r",\s*([,.!?])", r"\1", texte)                      # « , . » → « . »
+    texte = re.sub(r"^[,\s]+", "", texte)
+    texte = re.sub(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]\ufe0f?", "", texte)   # émojis
+    return re.sub(r"[ \t]{2,}", " ", texte).strip()
 
 
 # --- Interruption : chaque phrase porte un numéro de "génération" ; interrompre() passe à la suivante ---
@@ -210,6 +222,95 @@ def choisir_voix(nom):
     return True
 
 
+PHRASE_ESSAI = "Salut Florian ! C'est moi, Néo. Voilà ma voix… elle te plaît ?"
+
+# Réglage fin des voix Microsoft (Deepgram ne le permet pas en français) :
+# hauteur en Hz (négatif = plus grave, plus chaud), débit en % (ajouté à la vitesse générale), volume en %.
+REGLAGE_NEUTRE = {"hauteur": 0, "debit": 0, "volume": 0}
+REGLAGES_CONSEILLES = {
+    # Vivienne : un peu plus grave pour la chaleur, un peu plus vive pour l'entrain
+    "vivienne": {"hauteur": -4, "debit": 3, "volume": 5},
+}
+BORNES_REGLAGE = {"hauteur": (-20, 20), "debit": (-30, 30), "volume": (-30, 30)}
+
+
+def reglage_voix(nom=None):
+    """Hauteur / débit / volume d'une voix Microsoft (réglage de Florian, sinon celui conseillé)."""
+    nom = nom or voix_choisie()
+    reglages = memoire._lire(config.FICHIER_REGLAGES)
+    perso = reglages.get("reglages_voix", {}).get(nom) if isinstance(reglages, dict) else None
+    resultat = dict(REGLAGE_NEUTRE)
+    resultat.update(REGLAGES_CONSEILLES.get(nom, {}))
+    if isinstance(perso, dict):
+        for cle, (bas, haut) in BORNES_REGLAGE.items():
+            if isinstance(perso.get(cle), (int, float)) and not isinstance(perso.get(cle), bool):
+                resultat[cle] = int(max(bas, min(haut, perso[cle])))
+    return resultat
+
+
+def regler_voix(nom=None, hauteur=None, debit=None, volume=None, retour_conseil=False):
+    """Change la hauteur / le débit / le volume d'une voix Microsoft. Renvoie le nouveau réglage, ou None."""
+    nom = (nom or voix_choisie()).strip().lower().replace("é", "e")
+    if VOIX.get(nom, ("",))[0] != "edge":
+        return None
+    reglages = memoire._lire(config.FICHIER_REGLAGES)
+    reglages = reglages if isinstance(reglages, dict) else {}
+    tous = reglages.get("reglages_voix") if isinstance(reglages.get("reglages_voix"), dict) else {}
+    if retour_conseil:
+        tous.pop(nom, None)
+    else:
+        actuel = reglage_voix(nom)
+        for cle, valeur in (("hauteur", hauteur), ("debit", debit), ("volume", volume)):
+            if isinstance(valeur, (int, float)) and not isinstance(valeur, bool):
+                bas, haut = BORNES_REGLAGE[cle]
+                actuel[cle] = int(max(bas, min(haut, round(valeur))))
+        tous[nom] = actuel
+    reglages["reglages_voix"] = tous
+    memoire._ecrire(config.FICHIER_REGLAGES, reglages)
+    return reglage_voix(nom)
+
+
+def _nom_de(identifiant):
+    return next((nom for nom, (_m, i, _d) in VOIX.items() if i == identifiant), None)
+
+
+def _prosodie(identifiant):
+    """Les paramètres edge-tts (rate, pitch, volume) pour une voix Microsoft."""
+    nom = _nom_de(identifiant)
+    r = reglage_voix(nom) if nom else dict(REGLAGE_NEUTRE)
+    base = vitesse()
+    debit = max(-50, min(80, int(base[:-1]) + r["debit"]))
+    return {"rate": f"{debit:+d}%", "pitch": f"{r['hauteur']:+d}Hz", "volume": f"{r['volume']:+d}%"}
+
+
+def echantillon(nom):
+    """Le MP3 d'essai d'une voix (fabriqué une seule fois, puis gardé). Renvoie son chemin, ou None."""
+    if nom not in VOIX:
+        return None
+    moteur, identifiant, _ = VOIX[nom]
+    if moteur == "deepgram" and not deepgram.cle():
+        return None
+    if moteur == "edge":
+        r = reglage_voix(nom)
+        chemin = DOSSIER_CACHE / f"essai-{nom}_{r['hauteur']}_{r['debit']}_{r['volume']}_{vitesse()}.mp3"
+    else:
+        chemin = DOSSIER_CACHE / f"essai-{nom}.mp3"
+    if not (chemin.exists() and chemin.stat().st_size > 0):
+        DOSSIER_CACHE.mkdir(parents=True, exist_ok=True)
+        _vers_mp3(PHRASE_ESSAI, str(chemin), moteur, identifiant)
+    return chemin
+
+
+def liste_voix():
+    """Pour l'interface : les voix, laquelle est choisie, lesquelles sont disponibles."""
+    actuelle = voix_choisie()
+    return [{"id": nom, "nom": nom.capitalize().replace("Remy", "Rémy"), "description": desc,
+             "moteur": moteur, "actif": nom == actuelle, "disponible": moteur != "deepgram" or bool(deepgram.cle()),
+             "reglable": moteur == "edge", "reglage": reglage_voix(nom) if moteur == "edge" else None,
+             "conseil": {**REGLAGE_NEUTRE, **REGLAGES_CONSEILLES.get(nom, {})} if moteur == "edge" else None}
+            for nom, (moteur, _i, desc) in VOIX.items()]
+
+
 def _facteur_vitesse():
     """« +15% » → 1.15 (pour les voix Deepgram)."""
     try:
@@ -236,7 +337,7 @@ def _vers_mp3(texte, destination, moteur=None, identifiant=None):
         except RuntimeError as erreur:
             print(f"   ({erreur} → voix Microsoft)")
             identifiant = config.VOIX_EDGE   # Deepgram en panne : la voix de secours
-    asyncio.run(edge_tts.Communicate(texte, identifiant, rate=vitesse()).save(destination))
+    asyncio.run(edge_tts.Communicate(texte, identifiant, **_prosodie(identifiant)).save(destination))
 
 
 def _fabriquer_mp3(texte):
@@ -244,7 +345,8 @@ def _fabriquer_mp3(texte):
     global _ecritures
     if len(texte) <= CACHE_LONGUEUR_MAX:
         moteur, identifiant = _moteur()
-        cle = hashlib.sha1(f"{identifiant}|{vitesse()}|{texte}".encode("utf-8")).hexdigest()
+        reglage = _prosodie(identifiant) if moteur == "edge" else vitesse()
+        cle = hashlib.sha1(f"{identifiant}|{reglage}|{texte}".encode("utf-8")).hexdigest()
         chemin = DOSSIER_CACHE / f"{cle}.mp3"
         if chemin.exists() and chemin.stat().st_size > 0:
             try:

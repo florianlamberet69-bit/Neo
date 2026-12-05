@@ -20,6 +20,11 @@
     <div class="logo">◢ N É O ◣ <span id="statut" title="Système en ligne"></span></div>
     <!-- Les IA : tokens et coût du mois. Un clic = Néo passe sur cette IA -->
     <div id="ia-cartes"></div>
+    <!-- La voix de Néo et le compteur Deepgram. Un clic = le panneau pour changer de voix -->
+    <div id="voix-zone">
+      <button id="carte-voix" class="ia-carte" type="button"></button>
+      <div id="panneau-voix" hidden></div>
+    </div>
     <div class="entete-droite">
       <span id="horloge"></span>
       <button id="texte-moins" class="bouton-entete" type="button" title="Texte plus petit">A−</button>
@@ -307,6 +312,7 @@
   <script src="/notes.js"></script>
   <script src="/agenda.js"></script>
   <script src="/consommation.js"></script>
+  <script src="/voix.js"></script>
   <script src="/fiches.js"></script>
   <script src="/discussions.js"></script>
   <script src="/agents.js"></script>

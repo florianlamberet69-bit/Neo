@@ -4,13 +4,17 @@ import re
 
 from neo import evenements, voix
 
-# Une fin de phrase : un . ! ? ou … suivi d'un espace, ou un retour à la ligne
-FIN_DE_PHRASE = re.compile(r"(?<=[.!?…])\s+|\n+")
+# Une fin de phrase : un . ! ou ? suivi d'un espace, ou un retour à la ligne (pas « … » : la phrase continue)
+FIN_DE_PHRASE = re.compile(r"(?<=[.!?])\s+|\n+")
 TAILLE_GROUPE = 100   # après la 1re phrase, on regroupe les phrases jusqu'à ~100 caractères
 # Pour parler encore plus vite : le tout début de la réponse part dès la 1re virgule (pause naturelle à l'oral),
 # sans attendre la fin de la 1re phrase. Pas trop court, sinon la voix sonne haché.
 PAUSE_NATURELLE = re.compile(r"[,;:]\s+|\s+[—–-]\s+")
-DEBUT_MIN = 25
+DEBUT_MIN = 40
+# Le 1er morceau dit fait au moins PREMIER_MIN caractères : « Ça va bien ! » seul, puis « Merci, et toi ? »
+# à part, laissait un blanc entre les deux (le temps de fabriquer le 2e morceau). Les phrases courtes du début
+# sont donc dites ensemble ; une réponse plus courte que ça part d'un bloc à la fin (elle arrive très vite).
+PREMIER_MIN = 40
 
 _actif = False
 _tampon = ""                  # le texte reçu qui ne forme pas encore une phrase complète
@@ -26,13 +30,14 @@ def activer(oui):
 
 
 def _envoyer_phrase(phrase):
-    """La 1re phrase part seule (pour parler vite), les suivantes sont regroupées."""
+    """Le début part dès qu'il est assez long (pour parler vite), la suite est regroupée."""
     global _premiere_dite, _groupe
-    if not _premiere_dite:
-        voix.dire(phrase)
-        _premiere_dite = True
-        return
     _groupe = f"{_groupe} {phrase}".strip()
+    if not _premiere_dite:
+        if len(_groupe) >= PREMIER_MIN:
+            voix.dire(_groupe)
+            _groupe, _premiere_dite = "", True
+        return
     if len(_groupe) >= TAILLE_GROUPE:
         voix.dire(_groupe)
         _groupe = ""
@@ -60,7 +65,8 @@ def _ecouter_annonces(nom, d):
                 _envoyer_phrase(phrase.strip())
         if not _premiere_dite:
             # La 1re phrase est longue : on dit déjà son début, jusqu'à la 1re virgule
-            pause = next((p for p in PAUSE_NATURELLE.finditer(_tampon) if p.start() >= DEBUT_MIN), None)
+            pause = next((p for p in PAUSE_NATURELLE.finditer(_tampon) if len(_groupe) + p.start() >= DEBUT_MIN),
+                         None)
             if pause:
                 debut, _tampon = _tampon[:pause.start() + 1].strip(), _tampon[pause.end():]
                 _envoyer_phrase(debut)

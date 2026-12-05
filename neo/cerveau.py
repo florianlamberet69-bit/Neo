@@ -285,13 +285,20 @@ OUTILS = [
             "ta réponse. lire = lire un texte à voix haute, même quand Florian écrit au clavier. "
             "choisir = changer de voix pour de bon (agathe : femme chaleureuse, hector : homme posé et "
             "empathique, vivienne / remy : très naturelles et gratuites, yvette / denise / henri : classiques). "
-            "liste = les voix disponibles."
+            "liste = les voix disponibles. regler = ajuster la voix Microsoft actuelle (vivienne, remy...) : "
+            "hauteur en Hz (-20 à +20 ; négatif = plus grave et chaud), debit en % (-30 à +30, ajouté à la "
+            "vitesse), volume en % (-30 à +30) ; conseil=true revient au réglage conseillé. Ne marche pas "
+            "avec agathe / hector (Deepgram)."
         ),
         "eager_input_streaming": True,
         "input_schema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["vitesse", "lire", "choisir", "liste"]},
+                "action": {"type": "string", "enum": ["vitesse", "lire", "choisir", "liste", "regler"]},
+                "hauteur": {"type": "integer", "description": "Pour regler : hauteur en Hz (-20 à +20)."},
+                "debit": {"type": "integer", "description": "Pour regler : débit en % (-30 à +30)."},
+                "volume": {"type": "integer", "description": "Pour regler : volume en % (-30 à +30)."},
+                "conseil": {"type": "boolean", "description": "Pour regler : revenir au réglage conseillé."},
                 "voix": {"type": "string", "enum": ["agathe", "hector", "vivienne", "remy", "yvette", "denise",
                                                     "henri"], "description": "Pour choisir : la nouvelle voix."},
                 "vitesse": {"type": "string", "enum": ["tres_lente", "lente", "normale", "rapide", "tres_rapide"]},
@@ -733,6 +740,7 @@ def _executer_outil(bloc, automatique=False):
         if not voix.choisir_voix(bloc.input.get("voix")):
             return {**resultat, "is_error": True, "content": "Voix inconnue."}
         evenements.emettre("info", message=f"Nouvelle voix : {bloc.input.get('voix')}")
+        evenements.emettre("voix_modifiee")
         return {**resultat, "content": f"C'est fait : ta réponse sera déjà dite avec la voix {bloc.input.get('voix')}."}
 
     if bloc.name == "voix":
@@ -750,7 +758,16 @@ def _executer_outil(bloc, automatique=False):
                 return {**resultat, "is_error": True, "content": "Il manque le texte à lire."}
             voix.dire(texte, sous_titre=False)
             return {**resultat, "content": "Le texte est lu à voix haute. Ne le recopie pas dans ta réponse."}
-        return {**resultat, "is_error": True, "content": "Action inconnue : vitesse ou lire."}
+        if entree.get("action") == "regler":
+            r = voix.regler_voix(None, entree.get("hauteur"), entree.get("debit"), entree.get("volume"),
+                                 retour_conseil=entree.get("conseil") is True)
+            if r is None:
+                return {**resultat, "is_error": True,
+                        "content": "La voix actuelle (Deepgram) ne se règle pas : choisis vivienne ou remy pour ça."}
+            evenements.emettre("voix_modifiee")
+            return {**resultat, "content": f"Voix réglée : hauteur {r['hauteur']:+d} Hz, débit {r['debit']:+d} %, "
+                                           f"volume {r['volume']:+d} %. Ta réponse sera déjà dite comme ça."}
+        return {**resultat, "is_error": True, "content": "Action inconnue : vitesse, lire ou regler."}
 
     if bloc.name == "reponses_rapides":
         entree = bloc.input if isinstance(bloc.input, dict) else {}

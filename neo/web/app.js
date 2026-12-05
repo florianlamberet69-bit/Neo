@@ -195,6 +195,9 @@ flux.onmessage = (e) => {
     case "info":
       ajouterBulle("systeme", a.message);
       break;
+    case "voix_modifiee":         // voix changée (dans le panneau ou en le demandant à Néo)
+      if (typeof chargerVoix === "function") chargerVoix();
+      break;
     case "hochement":             // tu marques une pause : Néo « hoche la tête » (il t'écoute, continue)
       noyau.animate(
         [{ filter: "brightness(1)" }, { filter: "brightness(1.6)" }, { filter: "brightness(1)" }],

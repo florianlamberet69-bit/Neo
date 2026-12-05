@@ -15,7 +15,7 @@ from pathlib import Path
 import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
-from neo import (agenda, agents, assistant, cerveau, config, consommation, discussions, evenements, fiches,
+from neo import (agenda, agents, assistant, cerveau, config, consommation, deepgram, discussions, evenements, fiches,
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
 from neo.mode_vocal import (PAUSE, QUITTER, appel_pendant_parole, comprendre, est_fin_conversation, est_stop,
@@ -519,6 +519,50 @@ def position():
 @app.get("/consommation")
 def lire_consommation():
     return jsonify(consommation.resume())
+
+
+@app.get("/voix")
+def lire_voix():
+    """La rubrique « voix » de l'interface : les voix au choix et le compteur Deepgram."""
+    return jsonify(voix=voix.liste_voix(), deepgram=deepgram.resume(), taux=consommation.taux_euro())
+
+
+@app.post("/voix")
+def changer_voix():
+    d = request.get_json(silent=True)
+    nom = d.get("voix") if isinstance(d, dict) else None
+    if not isinstance(nom, str) or not voix.choisir_voix(nom):
+        return jsonify(erreur="Voix inconnue."), 400
+    evenements.emettre("voix_modifiee")
+    return jsonify(ok=True)
+
+
+@app.post("/voix/reglage")
+def regler_voix():
+    """Hauteur / débit / volume d'une voix Microsoft (ou retour au réglage conseillé)."""
+    d = request.get_json(silent=True)
+    d = d if isinstance(d, dict) else {}
+    nom = d.get("voix")
+    if not isinstance(nom, str):
+        return jsonify(erreur="Voix inconnue."), 400
+    r = voix.regler_voix(nom, d.get("hauteur"), d.get("debit"), d.get("volume"),
+                         retour_conseil=d.get("conseil") is True)
+    if r is None:
+        return jsonify(erreur="Cette voix ne se règle pas."), 400
+    evenements.emettre("voix_modifiee")
+    return jsonify(ok=True, reglage=r)
+
+
+@app.get("/voix/essai/<nom>")
+def essai_voix(nom):
+    """Le petit extrait audio d'une voix, pour l'écouter avant de la choisir."""
+    try:
+        chemin = voix.echantillon(nom)
+    except Exception:
+        chemin = None
+    if chemin is None:
+        return jsonify(erreur="Extrait indisponible."), 404
+    return send_from_directory(chemin.parent, chemin.name, mimetype="audio/mpeg")
 
 
 @app.post("/modele")

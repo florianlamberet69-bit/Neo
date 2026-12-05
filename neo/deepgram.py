@@ -15,7 +15,9 @@ import urllib.parse
 import urllib.request
 import wave
 
-from neo import config, journal_vocal, vocabulaire
+from datetime import date
+
+from neo import config, journal_vocal, memoire, vocabulaire
 
 ADRESSE = "https://api.deepgram.com/v1/listen"
 MOTS_CLES_FIXES = ["Néo"]          # toujours donnés à Deepgram
@@ -23,6 +25,50 @@ MOTS_CLES_MAX = 50                 # Deepgram conseille 20 à 50 mots-clés au m
 
 _panne_jusqua = 0.0                # après une erreur, on laisse Deepgram tranquille un moment (Google prend le relais)
 _verrou = threading.Lock()
+
+
+# --- Le compteur : ce qui est envoyé à Deepgram, ce mois-ci et depuis le début ---
+
+FICHIER_COMPTEUR = config.DOSSIER_DATA / "consommation_deepgram.json"
+_verrou_compteur = threading.Lock()
+
+
+def _compter(**ajouts):
+    """Ajoute au compteur (secondes de son transcrites, caractères dits par une voix Deepgram...)."""
+    mois = date.today().strftime("%Y-%m")
+    with _verrou_compteur:
+        compteur = memoire._lire(FICHIER_COMPTEUR)
+        compteur = compteur if isinstance(compteur, dict) else {}
+        if compteur.get("mois") != mois:
+            compteur["mois"], compteur["ce_mois"] = mois, {}
+        for periode in ("ce_mois", "total"):
+            totaux = compteur.setdefault(periode, {})
+            for nom, valeur in ajouts.items():
+                totaux[nom] = round(totaux.get(nom, 0) + valeur, 2)
+        memoire._ecrire(FICHIER_COMPTEUR, compteur)
+
+
+def _dollars(t):
+    prix = config.PRIX_DEEPGRAM
+    return (t.get("secondes_transcrites", 0) / 60 * prix["transcription_min"]
+            + t.get("secondes_mots_cles", 0) / 60 * prix["mots_cles_min"]
+            + t.get("secondes_flux", 0) / 60 * prix["flux_min"]
+            + t.get("caracteres_voix", 0) / 1000 * prix["voix_1000_car"])
+
+
+def resume():
+    """Pour l'interface : minutes transcrites, caractères dits, coût du mois, crédit offert restant (estimé)."""
+    compteur = memoire._lire(FICHIER_COMPTEUR)
+    compteur = compteur if isinstance(compteur, dict) else {}
+    mois = compteur.get("ce_mois", {}) if compteur.get("mois") == date.today().strftime("%Y-%m") else {}
+    total = compteur.get("total", {})
+    return {
+        "active": bool(cle()) and config.TRANSCRIPTION == "deepgram",
+        "minutes": round((mois.get("secondes_transcrites", 0) + mois.get("secondes_flux", 0)) / 60, 1),
+        "caracteres": int(mois.get("caracteres_voix", 0)),
+        "dollars_mois": round(_dollars(mois), 4),
+        "credit_restant": round(max(0.0, config.CREDIT_DEEPGRAM - _dollars(total)), 2),
+    }
 
 
 def cle():
@@ -81,6 +127,7 @@ def parler(texte, modele, destination, vitesse=1.0):
         raise RuntimeError(f"voix Deepgram : {e}") from e
     if not audio:
         raise RuntimeError("voix Deepgram : audio vide")
+    _compter(caracteres_voix=len(texte[:2000]))
     with open(destination, "wb") as f:
         f.write(audio)
 
@@ -125,6 +172,7 @@ class Tour:
         self.fini = threading.Event()
         self.texte, self.confiance = "", None
         self._erreur = None
+        self._octets = 0                         # pour le compteur
         try:
             self._ws = connect(f"{ADRESSE_FLUX}?{urllib.parse.urlencode(parametres)}",
                                additional_headers={"Authorization": f"Token {cle()}"},
@@ -182,6 +230,7 @@ class Tour:
             return
         try:
             self._ws.send(son)
+            self._octets += len(son)
         except Exception as e:
             self._erreur = str(e)[:200]
             self.fini.set()
@@ -194,6 +243,9 @@ class Tour:
             self._ws.close()
         except Exception:
             pass
+        if self._octets:
+            _compter(secondes_flux=self._octets / 32000)
+            self._octets = 0
 
 
 def transcrire(donnees, taux, largeur=2):
@@ -215,6 +267,8 @@ def transcrire(donnees, taux, largeur=2):
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
         _signaler_panne(str(e)[:80])
         raise RuntimeError(str(e)) from e
+    secondes = len(donnees) / (taux * largeur)
+    _compter(secondes_transcrites=secondes, secondes_mots_cles=secondes if _mots_cles() else 0)
     try:
         versions = resultat["results"]["channels"][0]["alternatives"]
     except (KeyError, IndexError, TypeError):

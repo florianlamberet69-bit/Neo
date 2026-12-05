@@ -85,6 +85,9 @@ ANTICIPATION = True
 # ou "google" (gratuit). Sans clé Deepgram, ou s'il ne répond pas, Néo utilise Google automatiquement.
 TRANSCRIPTION = "deepgram"
 DEEPGRAM_MODELE = "nova-3"
+# Prix Deepgram (pay-as-you-go, décembre 2026) et crédit offert à l'inscription, pour le compteur de l'interface
+PRIX_DEEPGRAM = {"transcription_min": 0.0043, "mots_cles_min": 0.0013, "voix_1000_car": 0.030, "flux_min": 0.0078}
+CREDIT_DEEPGRAM = 200
 # Flux (Deepgram) : la fin de ta phrase est reconnue au sens (« est-ce que l'homme deviendra... » n'est pas
 # finie, même après une pause). FLUX_FIN : certitude demandée pour finir (0.5 à 1 ; plus haut = plus patient).
 # FLUX_EBAUCHE : certitude à partir de laquelle Néo commence déjà à préparer sa réponse.
