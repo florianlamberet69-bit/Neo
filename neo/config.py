@@ -37,6 +37,8 @@ FICHIER_CONSOMMATION = DOSSIER_DATA / "consommation.json"
 FICHIER_REGLAGES = DOSSIER_DATA / "reglages.json"
 FICHIER_FICHES = DOSSIER_DATA / "fiches.json"          # Espace de travail, Life et Bibliothèque
 DOSSIER_FICHIERS = DOSSIER_DATA / "fichiers"           # les fichiers joints aux fiches
+FICHIER_DISCUSSIONS = DOSSIER_DATA / "discussions.json"  # les conversations sauvegardées
+FICHIER_AGENTS = DOSSIER_DATA / "agents.json"          # les assistants et les tâches automatiques
 
 # Rappels de l'agenda : combien de minutes avant, et si Néo le dit à voix haute
 RAPPEL_MINUTES = 15

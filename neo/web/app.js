@@ -62,7 +62,12 @@ function ajouterSources(liste) {
 
 async function chargerHistorique() {
   const messages = await (await fetch("/historique")).json();
-  for (const m of messages) ajouterBulle(m.role === "user" ? "toi" : "neo", m.content);
+  for (const m of messages) {
+    // La demande d'une tâche automatique s'affiche comme une annonce, pas comme un message de toi
+    const tache = m.role === "user" && m.content.match(/^\[Tâche automatique « (.+?) »\]/);
+    if (tache) ajouterBulle("systeme", "Tâche auto · " + tache[1]);
+    else ajouterBulle(m.role === "user" ? "toi" : "neo", m.content);
+  }
 }
 
 // --- Le canal d'annonces en direct venant de Python ---
@@ -145,6 +150,37 @@ flux.onmessage = (e) => {
       break;
     case "fiches_modifiees":
       rafraichirFiches(a.section, a.categorie);
+      break;
+    case "discussions_modifiees":
+      rafraichirDiscussions();
+      break;
+    case "discussion_rangee":
+      ajouterBulle("systeme", "Rangé dans Bibliothèque › Discussions : " + a.texte);
+      break;
+    case "conversation_effacee":
+      conversation.replaceChildren();
+      bulleNeo = null;
+      ajouterBulle("systeme", "Nouvelle discussion. L'ancienne est rangée dans Bibliothèque › Discussions.");
+      break;
+    case "conversation_reprise":
+      conversation.replaceChildren();
+      bulleNeo = null;
+      chargerHistorique();
+      break;
+    case "agents_modifies":
+      rafraichirAgents();
+      break;
+    case "assistant_change":
+      ajouterBulle("systeme", a.assistant ? "Assistant actif : " + a.assistant : "Retour à Néo.");
+      rafraichirAgents();
+      break;
+    case "tache_auto_debut":
+      ajouterBulle("systeme", "Tâche auto · " + a.tache);
+      bulleNeo = null;
+      sousTitres = false;
+      break;
+    case "tache_auto_rangee":
+      ajouterBulle("systeme", a.texte);
       break;
     case "consommation":
       chargerConsommation();

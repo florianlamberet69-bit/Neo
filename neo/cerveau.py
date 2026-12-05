@@ -3,7 +3,8 @@ from datetime import datetime
 
 import anthropic
 
-from neo import agenda, config, consommation, evenements, fiches, memoire, meteo, pc, personnalite
+from neo import (agenda, agents, config, consommation, discussions, evenements, fiches, memoire, meteo, pc,
+                 personnalite)
 
 # La fiche "rubrique", commune aux outils memoriser et classer
 _RUBRIQUE = {
@@ -203,7 +204,59 @@ OUTILS = [
             "required": ["action", "categorie"],
         },
     },
+    {
+        "name": "discussions",
+        "description": (
+            "Les discussions sauvegardées dans la Bibliothèque. « sauvegarder » range la conversation en cours "
+            "(avec un titre et un classement : travail, perso, idées, recherches, administratif... ; une conversation "
+            "déjà sauvegardée est mise à jour). « lister » donne les discussions, « lire » relit une ancienne discussion "
+            "(pour retrouver ce qui s'est dit), « classer » change le titre ou le classement."
+        ),
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["sauvegarder", "lister", "lire", "classer"]},
+                "id": {"type": "string", "description": "Pour lire / classer : l'identifiant entre crochets."},
+                "titre": {"type": "string", "description": "Un titre court et clair."},
+                "classement": {"type": "string", "description": "Un classement en un ou deux mots, en minuscules."},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "agents",
+        "description": (
+            "Les agents de Néo. Assistants spécialisés : « activer_assistant » (quand Florian demande à parler "
+            "à l'un d'eux, ex. « passe-moi le comptable ») et « revenir_a_neo ». Tâches automatiques (consignes que "
+            "tu exécutes seul à heure fixe) : « creer_tache », « modifier_tache », « supprimer_tache ». "
+            "« lister » donne les assistants et les tâches."
+        ),
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["lister", "activer_assistant", "revenir_a_neo",
+                                                      "creer_tache", "modifier_tache", "supprimer_tache"]},
+                "assistant": {"type": "string", "description": "Le nom de l'assistant (ou son identifiant). Pour une "
+                                                               "tâche : l'assistant qui l'exécute (vide = Néo)."},
+                "id": {"type": "string", "description": "Pour modifier / supprimer une tâche : son identifiant."},
+                "nom": {"type": "string", "description": "Le nom court de la tâche."},
+                "consigne": {"type": "string", "description": "Ce que tu devras faire à chaque exécution, écrit "
+                                                              "comme une demande de Florian."},
+                "frequence": {"type": "string", "enum": ["quotidien", "hebdomadaire", "mensuel"]},
+                "jour": {"type": "integer", "description": "Hebdomadaire : 0 = lundi ... 6 = dimanche. "
+                                                           "Mensuel : jour du mois, de 1 à 28."},
+                "heure": {"type": "string", "description": "Heure HH:MM."},
+                "actif": {"type": "boolean", "description": "true = la tâche tourne (par défaut à la création)."},
+                "voix": {"type": "boolean", "description": "true = tu lis le résultat à voix haute."},
+            },
+            "required": ["action"],
+        },
+    },
 ]
+OUTILS_INTERDITS_AUTO = {"pc", "agents"}     # une tâche automatique ne contrôle jamais le PC ni les agents
+_question_en_cours = None                    # la dernière question de Florian (pour sauvegarder la discussion)
 
 # Outil "serveur" : la recherche web est faite directement chez Anthropic
 RECHERCHE_WEB = {
@@ -307,9 +360,79 @@ def _outil_fiches(bloc, resultat):
     return {**resultat, "content": f"C'est fait : {fiches.decrire(section, categorie, fiche)}"}
 
 
-def _executer_outil(bloc):
+def _outil_discussions(bloc, resultat):
+    """Exécute l'outil des discussions sauvegardées."""
+    entree = bloc.input if isinstance(bloc.input, dict) else {}
+    action, identifiant = entree.get("action"), str(entree.get("id", "")).strip("[] ")
+    titre = entree.get("titre") if isinstance(entree.get("titre"), str) else None
+    classement = entree.get("classement") if isinstance(entree.get("classement"), str) else None
+    if action == "lister":
+        return {**resultat, "content": discussions.lister_texte()}
+    if action == "lire":
+        texte = discussions.lire_texte(identifiant)
+        if texte is None:
+            return {**resultat, "is_error": True, "content": "Discussion introuvable (liste-les d'abord)."}
+        return {**resultat, "content": texte}
+    if action == "sauvegarder":
+        messages = list(memoire.charger_historique())
+        if _question_en_cours:
+            messages.append({"role": "user", "content": _question_en_cours})
+        d, erreur = discussions.sauvegarder(messages, titre, classement)
+        if erreur:
+            return {**resultat, "is_error": True, "content": erreur}
+    elif action == "classer":
+        d = discussions.modifier(identifiant, titre, classement)
+        if d is None:
+            return {**resultat, "is_error": True, "content": "Discussion introuvable (liste-les d'abord)."}
+    else:
+        return {**resultat, "is_error": True, "content": f"Action inconnue : {action!r}."}
+    evenements.emettre("discussions_modifiees")
+    evenements.emettre("discussion_rangee", texte=f"{d['titre']} ({d['classement']})")
+    return {**resultat, "content": f"C'est rangé dans la Bibliothèque : « {d['titre']} », classement « {d['classement']} »."}
+
+
+def _outil_agents(bloc, resultat):
+    """Exécute l'outil des agents (assistants et tâches automatiques)."""
+    entree = bloc.input if isinstance(bloc.input, dict) else {}
+    action = entree.get("action")
+    if action == "lister":
+        return {**resultat, "content": agents.lister_texte()}
+    if action in ("activer_assistant", "revenir_a_neo"):
+        a, erreur = agents.activer(entree.get("assistant") if action == "activer_assistant" else None)
+        if erreur:
+            return {**resultat, "is_error": True, "content": f"{erreur}\n{agents.lister_texte()}"}
+        evenements.emettre("assistant_change", assistant=a["nom"] if a else None)
+        if a:
+            return {**resultat, "content": f"L'assistant « {a['nom']} » est activé : à partir du prochain message, "
+                                           f"tu suivras ses consignes. Présente-le en une phrase."}
+        return {**resultat, "content": "Tu redeviens Néo, sans assistant spécialisé."}
+    champs = {k: v for k, v in entree.items() if k in ("nom", "consigne", "frequence", "jour", "heure", "actif", "voix")}
+    if "assistant" in entree:
+        champs["agent"] = entree.get("assistant") or None
+    identifiant = str(entree.get("id", "")).strip("[] ")
+    if action == "creer_tache":
+        champs.setdefault("actif", True)
+        t, erreur = agents.ajouter_tache(champs)
+    elif action == "modifier_tache":
+        t, erreur = agents.modifier_tache(identifiant, champs)
+    elif action == "supprimer_tache":
+        t = agents.supprimer_tache(identifiant)
+        erreur = None if t else "Tâche introuvable (liste-les d'abord)."
+    else:
+        return {**resultat, "is_error": True, "content": f"Action inconnue : {action!r}."}
+    if erreur:
+        return {**resultat, "is_error": True, "content": erreur}
+    evenements.emettre("agents_modifies")
+    mot = {"creer_tache": "créée", "modifier_tache": "modifiée", "supprimer_tache": "supprimée"}[action]
+    evenements.emettre("tache_auto_rangee", texte=f"Tâche automatique {mot} : {t['nom']}")
+    return {**resultat, "content": f"Tâche {mot} : {agents.decrire_tache(t)}"}
+
+
+def _executer_outil(bloc, automatique=False):
     """Exécute l'outil demandé par Claude et prépare le compte rendu à lui renvoyer."""
     resultat = {"type": "tool_result", "tool_use_id": bloc.id}
+    if automatique and bloc.name in OUTILS_INTERDITS_AUTO:     # double sécurité
+        return {**resultat, "is_error": True, "content": "Outil interdit pendant une tâche automatique."}
 
     if bloc.name == "memoriser":
         fait = _lire_texte(bloc, "fait")
@@ -374,6 +497,12 @@ def _executer_outil(bloc):
     if bloc.name == "fiches":
         return _outil_fiches(bloc, resultat)
 
+    if bloc.name == "discussions":
+        return _outil_discussions(bloc, resultat)
+
+    if bloc.name == "agents":
+        return _outil_agents(bloc, resultat)
+
     if bloc.name == "pc":
         entree = bloc.input if isinstance(bloc.input, dict) else {}
         texte, erreur = pc.executer(entree.get("action"), entree.get("cible"),
@@ -386,12 +515,20 @@ def _executer_outil(bloc):
     return {**resultat, "is_error": True, "content": f"Outil inconnu : {bloc.name}"}
 
 
-def repondre(conversation, souvenirs, vocal=False):
-    """Envoie la conversation à Claude, exécute ses outils si besoin, et renvoie sa réponse."""
+def repondre(conversation, souvenirs, vocal=False, automatique=None):
+    """Envoie la conversation à Claude, exécute ses outils si besoin, et renvoie sa réponse.
+    automatique = une tâche automatique (dict) : son IA, son assistant, et pas d'accès au PC."""
+    global _question_en_cours
     # Le "client" est l'objet qui sait parler à l'API Claude.
     # Il trouve tout seul ta clé (chargée depuis .env par config.py).
     client = anthropic.Anthropic()
-    pc.nouveau_tour()            # un nouveau message de Florian (sert aux confirmations)
+    if automatique is None:
+        pc.nouveau_tour()        # un nouveau message de Florian (sert aux confirmations)
+        dernier = conversation[-1] if conversation else {}
+        _question_en_cours = dernier.get("content") if isinstance(dernier.get("content"), str) else None
+        assistant = agents.assistant_actif()
+    else:
+        assistant = agents.trouver_assistant(automatique["agent"]) if automatique.get("agent") else None
 
     # On ajoute à la personnalité la date du jour et ce que Néo sait sur Florian
     maintenant = datetime.now()
@@ -422,6 +559,13 @@ def repondre(conversation, souvenirs, vocal=False):
         systeme += "\n\nÉchéances dans les 30 jours (signale-les à Florian au début d'une conversation, " \
                    "sans te répéter) :\n" + "\n".join(
                        f"- {e['date']} {e['texte']}" + (" (DÉPASSÉE)" if e["depasse"] else "") for e in bientot)
+    if assistant:
+        systeme += (f"\n\nRÔLE ACTUEL : tu es l'assistant spécialisé « {assistant['nom']} » de Florian "
+                    f"(tu restes Néo, avec tous tes outils, mais tu suis ce rôle).\n{assistant['consignes']}")
+    if automatique is not None:
+        systeme += (f"\n\nTÂCHE AUTOMATIQUE « {automatique['nom']} » : Florian n'est peut-être pas devant l'écran. "
+                    "Exécute la consigne directement, sans poser de question, et donne un résultat court et clair. "
+                    "Tu ne peux pas contrôler le PC pendant une tâche automatique.")
     if vocal:
         systeme += personnalite.CONSIGNES_VOCALES   # réponses adaptées à l'oral
 
@@ -432,7 +576,9 @@ def repondre(conversation, souvenirs, vocal=False):
     sources = {}   # les pages web citées par Néo (adresse → titre)
 
     # L'IA choisie dans l'interface, et ses réglages
-    modele = consommation.modele_actuel()
+    modele = automatique.get("modele") if automatique and automatique.get("modele") in config.MODELES \
+        else consommation.modele_actuel()
+    outils = [o for o in OUTILS if automatique is None or o["name"] not in OUTILS_INTERDITS_AUTO]
     reglages = {}
     recherche_web = RECHERCHE_WEB
     if modele == "claude-haiku-5-5":
@@ -449,7 +595,7 @@ def repondre(conversation, souvenirs, vocal=False):
             max_tokens=config.MAX_TOKENS,
             output_config={"effort": config.EFFORT},
             system=systeme,                    # la personnalité + la date + les souvenirs
-            tools=OUTILS + [recherche_web],    # nos outils + la recherche web
+            tools=outils + [recherche_web],    # nos outils + la recherche web
             messages=messages,
             **reglages,
         ) as stream:
@@ -496,7 +642,7 @@ def repondre(conversation, souvenirs, vocal=False):
         # Claude a demandé un outil : on lui rend sa demande + le résultat, et il continue
         messages.append({"role": "assistant", "content": reponse.content})
         messages.append({"role": "user", "content": [
-            _executer_outil(bloc) for bloc in reponse.content if bloc.type == "tool_use"
+            _executer_outil(bloc, automatique is not None) for bloc in reponse.content if bloc.type == "tool_use"
         ]})
 
     evenements.emettre("fin_reponse")

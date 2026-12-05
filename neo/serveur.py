@@ -12,8 +12,8 @@ from pathlib import Path
 import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
-from neo import (agenda, assistant, config, consommation, evenements, fiches, memoire, meteo, oreille,
-                 parole_directe, voix)
+from neo import (agenda, agents, assistant, config, consommation, discussions, evenements, fiches, memoire,
+                 meteo, oreille, parole_directe, voix)
 from neo.mode_vocal import PAUSE, QUITTER, extraire_demande
 
 HOTE, PORT = "127.0.0.1", 5000          # 127.0.0.1 = ton PC uniquement
@@ -237,6 +237,192 @@ def exporter_fiches(section, categorie):
                     headers={"Content-Disposition": f'attachment; filename="{nom}"'})
 
 
+# --- Les discussions sauvegardées (Bibliothèque › Discussions) ---
+
+@app.get("/discussions")
+def lire_discussions():
+    return jsonify(discussions.charger())
+
+
+@app.get("/discussions/<identifiant>")
+def lire_discussion(identifiant):
+    d = discussions.lire(identifiant)
+    return jsonify(d) if d else (jsonify(erreur="Discussion introuvable."), 404)
+
+
+@app.post("/discussions/sauvegarder")
+def sauvegarder_discussion():
+    d = _champs_envoyes()
+    titre = d.get("titre") if isinstance(d.get("titre"), str) else None
+    classement = d.get("classement") if isinstance(d.get("classement"), str) else None
+    discussion, erreur = discussions.sauvegarder(_historique, titre, classement)
+    if erreur:
+        return jsonify(erreur=erreur), 400
+    evenements.emettre("discussions_modifiees")
+    return jsonify(titre=discussion["titre"], classement=discussion["classement"])
+
+
+def _ranger_conversation():
+    """Sauvegarde la conversation en cours (si elle n'est pas vide) avant de la remplacer."""
+    if _historique:
+        discussions.sauvegarder(_historique)
+
+
+@app.post("/discussions/effacer")
+def effacer_conversation():
+    """Vide la fenêtre Communication. La conversation est d'abord rangée dans la Bibliothèque."""
+    if not _occupe.acquire(blocking=False):
+        return jsonify(erreur="Néo réfléchit, attends la fin de sa réponse."), 409
+    try:
+        _ranger_conversation()
+        _historique.clear()
+        memoire.sauver_historique(_historique)
+        discussions.nouvelle_conversation()
+    finally:
+        _occupe.release()
+    evenements.emettre("conversation_effacee")
+    evenements.emettre("discussions_modifiees")
+    return jsonify(ok=True)
+
+
+@app.post("/discussions/<identifiant>/reprendre")
+def reprendre_discussion(identifiant):
+    """Une ancienne discussion revient dans la fenêtre Communication (la conversation actuelle est rangée)."""
+    if not _occupe.acquire(blocking=False):
+        return jsonify(erreur="Néo réfléchit, attends la fin de sa réponse."), 409
+    try:
+        if discussions.lire(identifiant) is None:
+            return jsonify(erreur="Discussion introuvable."), 404
+        _ranger_conversation()
+        _historique[:] = discussions.reprendre(identifiant)
+        memoire.sauver_historique(_historique)
+    finally:
+        _occupe.release()
+    evenements.emettre("conversation_reprise")
+    evenements.emettre("discussions_modifiees")
+    return jsonify(ok=True)
+
+
+@app.post("/discussions/<identifiant>")
+def modifier_discussion(identifiant):
+    d = _champs_envoyes()
+    if discussions.modifier(identifiant, d.get("titre"), d.get("classement")) is None:
+        return jsonify(erreur="Discussion introuvable."), 404
+    evenements.emettre("discussions_modifiees")
+    return jsonify(ok=True)
+
+
+@app.post("/discussions/<identifiant>/supprimer")
+def supprimer_discussion(identifiant):
+    if discussions.supprimer(identifiant) is None:
+        return jsonify(erreur="Discussion introuvable."), 404
+    evenements.emettre("discussions_modifiees")
+    return jsonify(ok=True)
+
+
+# --- Les agents : assistants spécialisés et tâches automatiques ---
+
+def _reponse_agents(objet, erreur):
+    if erreur:
+        return jsonify(erreur=erreur), 400
+    evenements.emettre("agents_modifies")
+    return jsonify(ok=True)
+
+
+@app.get("/agents")
+def lire_agents():
+    return jsonify(agents.charger())
+
+
+@app.post("/agents/actif")
+def activer_assistant():
+    identifiant = _champs_envoyes().get("id")
+    a, erreur = agents.activer(identifiant if isinstance(identifiant, str) else None)
+    if erreur:
+        return jsonify(erreur=erreur), 400
+    evenements.emettre("assistant_change", assistant=a["nom"] if a else None)
+    evenements.emettre("agents_modifies")
+    return jsonify(ok=True)
+
+
+@app.post("/agents/assistants")
+def ajouter_assistant():
+    return _reponse_agents(*agents.ajouter_assistant(_champs_envoyes()))
+
+
+@app.post("/agents/assistants/<identifiant>")
+def modifier_assistant(identifiant):
+    return _reponse_agents(*agents.modifier_assistant(identifiant, _champs_envoyes()))
+
+
+@app.post("/agents/assistants/<identifiant>/supprimer")
+def supprimer_assistant(identifiant):
+    if agents.supprimer_assistant(identifiant) is None:
+        return jsonify(erreur="Assistant introuvable."), 404
+    evenements.emettre("agents_modifies")
+    evenements.emettre("assistant_change", assistant=(agents.assistant_actif() or {}).get("nom"))
+    return jsonify(ok=True)
+
+
+@app.post("/agents/taches")
+def ajouter_tache():
+    return _reponse_agents(*agents.ajouter_tache(_champs_envoyes()))
+
+
+@app.post("/agents/taches/<identifiant>")
+def modifier_tache(identifiant):
+    return _reponse_agents(*agents.modifier_tache(identifiant, _champs_envoyes()))
+
+
+@app.post("/agents/taches/<identifiant>/supprimer")
+def supprimer_tache(identifiant):
+    if agents.supprimer_tache(identifiant) is None:
+        return jsonify(erreur="Tâche introuvable."), 404
+    evenements.emettre("agents_modifies")
+    return jsonify(ok=True)
+
+
+@app.post("/agents/taches/<identifiant>/lancer")
+def lancer_tache(identifiant):
+    """Bouton « Lancer maintenant » : pour essayer une tâche sans attendre son heure."""
+    t = agents.trouver_tache(identifiant)
+    if t is None:
+        return jsonify(erreur="Tâche introuvable."), 404
+    if _occupe.locked():
+        return jsonify(erreur="Néo réfléchit déjà, réessaie dans un instant."), 409
+    threading.Thread(target=_executer_tache, args=(t,), daemon=True).start()
+    return jsonify(ok=True)
+
+
+@app.post("/agents/journal/vider")
+def vider_journal():
+    agents.vider_journal()
+    evenements.emettre("agents_modifies")
+    return jsonify(ok=True)
+
+
+def _executer_tache(tache):
+    """Néo exécute une tâche automatique (il attend jusqu'à 5 minutes s'il est occupé)."""
+    if not _occupe.acquire(timeout=300):
+        agents.noter_resultat(tache, "", "Néo était occupé : tâche non exécutée.")
+        evenements.emettre("agents_modifies")
+        return
+    try:
+        evenements.emettre("tache_auto_debut", tache=tache["nom"])
+        evenements.emettre("etat", etat="reflexion")
+        texte, erreur = assistant.executer_tache(_historique, tache)
+        agents.noter_resultat(tache, texte, erreur)
+        evenements.emettre("agents_modifies")
+        if erreur:
+            evenements.emettre("erreur", message=f"Tâche « {tache['nom']} » : {erreur}")
+        elif tache.get("voix") and texte:
+            voix.dire(texte, sous_titre=False)
+            voix.attendre_fin()
+    finally:
+        evenements.emettre("etat", etat="ecoute" if _micro_actif.is_set() else "veille")
+        _occupe.release()
+
+
 @app.post("/position")
 def position():
     """La fenêtre Météo prête ta position à Néo (gardée en mémoire seulement)."""
@@ -417,4 +603,7 @@ def lancer():
     threading.Timer(1.0, _ouvrir_fenetre).start()   # on laisse 1 seconde au serveur pour démarrer
     # La surveillance des rappels de l'agenda tourne en arrière-plan
     threading.Thread(target=agenda.boucle_rappels, args=(_annoncer_rappel,), daemon=True).start()
+    # Les tâches automatiques : chacune s'exécute dans son propre fil, pour ne pas bloquer la surveillance
+    threading.Thread(target=agents.boucle, daemon=True, args=(
+        lambda t: threading.Thread(target=_executer_tache, args=(t,), daemon=True).start(),)).start()
     app.run(host=HOTE, port=PORT, threaded=True)

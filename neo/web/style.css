@@ -25,6 +25,9 @@
   --indigo: #8f8aff;
   --peche: #ffb08a;
   --sable: #e8c58a;
+  --lavande: #b9a6ff;
+  --corail: #ff6f91;
+  --jade: #4fe0a0;
   --fond: #010409;
   --texte: #c9f6ff;
 }
@@ -130,6 +133,7 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 [data-groupe="travail"] { --accent: var(--orange); }
 [data-groupe="life"] { --accent: var(--lime); }
 [data-groupe="biblio"] { --accent: var(--indigo); }
+[data-groupe="agents"] { --accent: var(--magenta); }
 
 /* Les fenêtres des onglets : cachées, puis ouvertes au milieu */
 .tiroir { display: none; }
@@ -170,6 +174,10 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 #p-liens, [data-fenetre="p-liens"] { --accent: var(--cyan); }
 #p-livres, [data-fenetre="p-livres"] { --accent: var(--sable); }
 #p-recettes, [data-fenetre="p-recettes"] { --accent: var(--peche); }
+#p-discussions, [data-fenetre="p-discussions"] { --accent: var(--lavande); }
+#p-assistants, [data-fenetre="p-assistants"] { --accent: var(--magenta); }
+#p-automatiques, [data-fenetre="p-automatiques"] { --accent: var(--corail); }
+#p-journal-auto, [data-fenetre="p-journal-auto"] { --accent: var(--jade); }
 main.focus .fenetre:not(.active), main.focus #centre { filter: blur(2px); opacity: 0.5; }
 #centre { transition: filter 0.25s, opacity 0.25s; }
 
@@ -451,6 +459,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .fiches-grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 12px; }
 .fiches-champ { display: flex; flex-direction: column; gap: 3px; font-size: 11px; letter-spacing: 1px; opacity: 0.95; }
 .fiches-champ.large { grid-column: 1 / -1; }
+.fiches-champ[hidden] { display: none; }
 .fiches-champ.case { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; }
 .fiches-champ :is(input, select, textarea) { padding: 6px 8px; font: inherit; font-family: "Segoe UI", sans-serif;
   font-size: 14px; letter-spacing: 0; color: var(--texte); color-scheme: dark; outline: none;
@@ -462,6 +471,54 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .fiches-form-boutons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .fiches-valider { color: var(--fond); background: var(--accent); }
 .fiches-valider:disabled { opacity: 0.5; cursor: wait; }
+
+/* ---------- Fenêtres Discussions, Assistants, Tâches auto, Journal ---------- */
+.fenetre-outil { width: 580px; height: 480px; max-width: 96%; max-height: 96%; }
+.outil-contenu { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.outil-aide { font-size: 12px; opacity: 0.7; }
+.disc-filtres { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.disc-filtre { padding: 2px 8px; font-size: 11px; letter-spacing: 1px; opacity: 0.75; }
+.disc-filtre.choisi { opacity: 1; color: var(--fond); background: var(--accent); }
+.disc-recherche { flex: none; margin-bottom: 4px; padding: 6px 10px; font-size: 13px; font-family: "Segoe UI", sans-serif; }
+.disc-carte { cursor: pointer; padding-right: 10px; }
+.disc-carte:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.disc-carte.en-cours { border-left-width: 4px; }
+.disc-entete { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.disc-titre { flex: 1; color: var(--accent); font-size: 15px; letter-spacing: 1px; overflow-wrap: anywhere; }
+.disc-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.disc-supprimer:hover { color: var(--fond); background: var(--rouge); border-color: var(--rouge); box-shadow: 0 0 10px var(--rouge); }
+.disc-edition { margin: 0 0 8px; }
+.disc-edition input { padding: 6px 10px; font-size: 13px; font-family: "Segoe UI", sans-serif; }
+.disc-messages .bulle { font-size: 14px; }
+.agent-carte { cursor: pointer; border-left-width: 3px; border-color: var(--accent) !important; }
+.agent-carte .fiche-titre { color: var(--accent); letter-spacing: 1px; }
+.agent-carte:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.agent-carte.actif { background: color-mix(in srgb, var(--accent) 14%, transparent);
+                     box-shadow: inset 0 0 18px color-mix(in srgb, var(--accent) 25%, transparent); cursor: default; }
+.fiche.terminee-legere { opacity: 0.6; }
+.tache-consigne { font-style: italic; opacity: 0.6; }
+.tache-lancer { flex: none; align-self: center; padding: 3px 8px; font-size: 11px; }
+.journal-carte { cursor: pointer; padding-right: 10px; }
+.journal-erreur { border-color: var(--rouge) !important; background: rgba(255, 92, 108, 0.08); }
+.journal-erreur .journal-texte { color: var(--rouge); opacity: 1; }
+.journal-texte { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.journal-carte.ouvert .journal-texte { display: block; opacity: 0.95; }
+
+/* La barre de la fenêtre Communication : assistant actif, SAUVEGARDER, EFFACER */
+#conversation-barre { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin: -4px 0 4px; }
+#assistant-actif { margin-right: auto; padding: 1px 8px; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; cursor: pointer;
+                   color: var(--accent); border: 1px solid var(--accent); box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 40%, transparent); }
+#assistant-actif[hidden] { display: none; }
+#assistant-actif:hover { color: var(--fond); background: var(--accent); }
+.conv-bouton { padding: 2px 8px; font-size: 10px; letter-spacing: 2px; color: var(--cyan); background: transparent;
+               border: 1px solid var(--cyan-doux); box-shadow: none; opacity: 0.75; }
+.conv-bouton:hover { opacity: 1; color: var(--fond); background: var(--cyan); }
+#conv-effacer:hover { background: var(--rouge); border-color: var(--rouge); }
+#conv-sauvegarde { margin: 0 0 6px; gap: 6px; }
+#conv-sauvegarde[hidden] { display: none; }
+#conv-sauvegarde input { padding: 5px 8px; font-size: 13px; font-family: "Segoe UI", sans-serif; }
+#conv-sauvegarde button { padding: 0 10px; font-size: 12px; }
+#p-conversation.petite :is(#conversation-barre, #conv-sauvegarde) { display: none; }
 .fiche-details a { color: var(--accent); text-decoration: none; }
 .fiche-details a:hover { text-decoration: underline; }
 .fiche-fichier svg { vertical-align: -1px; }

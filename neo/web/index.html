@@ -194,7 +194,16 @@
           <button class="onglet sous-onglet" type="button" data-fenetre="p-liens">Liens &amp; articles</button>
           <button class="onglet sous-onglet" type="button" data-fenetre="p-livres">Livres</button>
           <button class="onglet sous-onglet" type="button" data-fenetre="p-recettes">Fiches &amp; recettes</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-discussions">Discussions</button>
           <button class="onglet sous-onglet" type="button" data-fenetre="p-recherches">Recherches web</button>
+        </div>
+      </div>
+      <div class="groupe-menu" data-groupe="agents">
+        <button class="titre-groupe" type="button" title="Afficher / cacher">Agents</button>
+        <div class="sous-menu">
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-assistants">Assistants</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-automatiques">Tâches auto</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-journal-auto">Journal</button>
         </div>
       </div>
     </nav>
@@ -235,6 +244,12 @@
     <section class="panneau fenetre tiroir fiches-fenetre" id="p-livres" data-section="biblio" data-categorie="livres"><h2>◈ Livres</h2></section>
     <section class="panneau fenetre tiroir fiches-fenetre" id="p-recettes" data-section="biblio" data-categorie="recettes"><h2>◈ Fiches &amp; recettes</h2></section>
 
+    <!-- Les discussions sauvegardées (discussions.js) et les agents (agents.js) -->
+    <section class="panneau fenetre tiroir fenetre-outil" id="p-discussions"><h2>◈ Discussions</h2><div class="outil-contenu"></div></section>
+    <section class="panneau fenetre tiroir fenetre-outil" id="p-assistants"><h2>◈ Assistants</h2><div class="outil-contenu"></div></section>
+    <section class="panneau fenetre tiroir fenetre-outil" id="p-automatiques"><h2>◈ Tâches automatiques</h2><div class="outil-contenu"></div></section>
+    <section class="panneau fenetre tiroir fenetre-outil" id="p-journal-auto"><h2>◈ Journal des tâches</h2><div class="outil-contenu"></div></section>
+
     <!-- Les fenêtres libres : déplaçables par leur titre -->
     <section class="panneau fenetre" id="p-radar">
       <h2>◈ Radar</h2>
@@ -246,6 +261,17 @@
     </section>
     <section class="panneau fenetre" id="p-conversation">
       <h2>◈ Communication</h2>
+      <div id="conversation-barre">
+        <span id="assistant-actif" title="Clic : revenir à Néo"></span>
+        <button id="conv-sauver" class="conv-bouton" type="button" title="Ranger cette discussion dans la Bibliothèque">SAUVEGARDER</button>
+        <button id="conv-effacer" class="conv-bouton" type="button" title="Vider la fenêtre (la discussion est rangée dans la Bibliothèque)">EFFACER</button>
+      </div>
+      <form id="conv-sauvegarde" autocomplete="off" hidden>
+        <input id="conv-titre" maxlength="120" placeholder="Titre (facultatif)">
+        <input id="conv-classement" maxlength="30" list="liste-classements" placeholder="Classement">
+        <datalist id="liste-classements"></datalist>
+        <button type="submit" title="Sauvegarder">OK</button>
+      </form>
       <div id="conversation"></div>
       <form id="formulaire">
         <input id="saisie" autocomplete="off" maxlength="4000" placeholder="Parle à Néo...">
@@ -279,5 +305,7 @@
   <script src="/agenda.js"></script>
   <script src="/consommation.js"></script>
   <script src="/fiches.js"></script>
+  <script src="/discussions.js"></script>
+  <script src="/agents.js"></script>
 </body>
 </html>
