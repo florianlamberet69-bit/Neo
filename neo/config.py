@@ -40,6 +40,11 @@ DOSSIER_FICHIERS = DOSSIER_DATA / "fichiers"           # les fichiers joints aux
 FICHIER_DISCUSSIONS = DOSSIER_DATA / "discussions.json"  # les conversations sauvegardées
 FICHIER_AGENTS = DOSSIER_DATA / "agents.json"          # les assistants et les tâches automatiques
 
+# Les dossiers du PC où Néo peut chercher, lire et ouvrir des fichiers (sous-dossiers compris).
+# Par défaut : ton dossier personnel (Bureau, Documents, Téléchargements, OneDrive...).
+# Pour ajouter un autre disque : DOSSIERS_FICHIERS = [Path.home(), Path("D:/")]
+DOSSIERS_FICHIERS = [Path.home()]
+
 # Rappels de l'agenda : combien de minutes avant, et si Néo le dit à voix haute
 RAPPEL_MINUTES = 15
 RAPPEL_VOCAL = True

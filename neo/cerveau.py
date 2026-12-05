@@ -3,8 +3,8 @@ from datetime import datetime
 
 import anthropic
 
-from neo import (agenda, agents, config, consommation, discussions, evenements, fiches, memoire, meteo, pc,
-                 personnalite)
+from neo import (agenda, agents, config, consommation, discussions, evenements, fiches, fichiers_pc, memoire,
+                 meteo, pc, personnalite)
 
 # La fiche "rubrique", commune aux outils memoriser et classer
 _RUBRIQUE = {
@@ -194,6 +194,32 @@ OUTILS = [
         },
     },
     {
+        "name": "fichiers",
+        "description": (
+            "Les fichiers du PC de Florian (son dossier personnel : Bureau, Documents, Téléchargements, OneDrive...). "
+            "chercher = trouver un fichier ou dossier par des mots de son nom ; lister = voir le contenu d'un dossier ; "
+            "lire = lire le texte d'un document (txt, Word, PDF, Excel, LibreOffice...) pour le résumer ou répondre ; "
+            "ouvrir = l'ouvrir à l'écran avec son application habituelle (ou un dossier dans l'explorateur) ; "
+            "montrer = l'afficher sélectionné dans l'explorateur. Lecture seule : rien n'est modifié ni supprimé."
+        ),
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": list(fichiers_pc.ACTIONS)},
+                "chemin": {"type": "string",
+                           "description": ("Chemin complet du fichier ou dossier (tel que renvoyé par chercher/lister), "
+                                           "ou un nom de dossier connu : bureau, documents, téléchargements, images, "
+                                           "musique, vidéos, onedrive. Pour chercher : dossier où chercher (facultatif).")},
+                "recherche": {"type": "string",
+                              "description": "Pour chercher : un ou plusieurs mots du nom (ex. « facture edf »)."},
+                "debut": {"type": "integer", "minimum": 0,
+                          "description": "Pour lire la suite d'un long document : position indiquée par l'outil."},
+            },
+            "required": ["action"],
+        },
+    },
+    {
         "name": "fiches",
         "description": (
             "Gère l'Espace de travail (projets, heures, tâches, contacts, journal) et Life (dépenses, "
@@ -269,7 +295,8 @@ OUTILS = [
         },
     },
 ]
-OUTILS_INTERDITS_AUTO = {"pc", "agents"}     # une tâche automatique ne contrôle jamais le PC ni les agents
+# Une tâche automatique ne contrôle jamais le PC, ses fichiers ni les agents
+OUTILS_INTERDITS_AUTO = {"pc", "fichiers", "agents"}
 _question_en_cours = None                    # la dernière question de Florian (pour sauvegarder la discussion)
 
 # Outil "serveur" : la recherche web est faite directement chez Anthropic
@@ -532,6 +559,16 @@ def _executer_outil(bloc, automatique=False):
         if erreur:
             return {**resultat, "is_error": True, "content": erreur}
         evenements.emettre("pc_action", texte=texte.splitlines()[0] if entree.get("action") != "infos" else "infos lues")
+        return {**resultat, "content": texte}
+
+    if bloc.name == "fichiers":
+        entree = bloc.input if isinstance(bloc.input, dict) else {}
+        action = entree.get("action")
+        texte, erreur = fichiers_pc.executer(action, entree.get("chemin"), entree.get("recherche"), entree.get("debut"))
+        if erreur:
+            return {**resultat, "is_error": True, "content": erreur}
+        if action in ("ouvrir", "montrer"):
+            evenements.emettre("pc_action", texte=texte)
         return {**resultat, "content": texte}
 
     return {**resultat, "is_error": True, "content": f"Outil inconnu : {bloc.name}"}

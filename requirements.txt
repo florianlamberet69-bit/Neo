@@ -4,3 +4,4 @@ SpeechRecognition
 sounddevice
 edge-tts
 flask
+pypdf
