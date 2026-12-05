@@ -21,6 +21,13 @@
       <span id="horloge"></span>
       <button id="texte-moins" class="bouton-entete" type="button" title="Texte plus petit">A−</button>
       <button id="texte-plus" class="bouton-entete" type="button" title="Texte plus grand">A+</button>
+      <span class="reglage-opacite">
+        <button id="opacite" class="bouton-entete" type="button" title="Opacité de toutes les fenêtres">◐</button>
+        <span id="opacite-panneau" hidden>
+          <input id="opacite-curseur" type="range" min="40" max="100" step="5" aria-label="Opacité des fenêtres">
+          <span id="opacite-valeur"></span>
+        </span>
+      </span>
       <button id="plein-ecran" class="bouton-entete" type="button" title="Plein écran">⛶</button>
       <button id="reinitialiser" class="bouton-entete" type="button" title="Remettre les fenêtres à leur place">⟲</button>
     </div>
@@ -158,9 +165,38 @@
     <!-- Les onglets : juste des noms en colonne. Un clic ouvre la fenêtre au milieu -->
     <nav id="menu">
       <button class="onglet" type="button" data-fenetre="p-memoire">Mémoire</button>
-      <button class="onglet" type="button" data-fenetre="p-recherches">Recherches web</button>
       <button class="onglet" type="button" data-fenetre="p-agenda">Agenda</button>
       <button class="onglet" type="button" data-fenetre="p-notes">Notes</button>
+      <div class="groupe-menu" data-groupe="travail">
+        <button class="titre-groupe" type="button" title="Afficher / cacher">Espace de travail</button>
+        <div class="sous-menu">
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-projets">Projets</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-heures">Heures</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-taches">Tâches</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-contacts">Contacts</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-journal">Journal</button>
+        </div>
+      </div>
+      <div class="groupe-menu" data-groupe="life">
+        <button class="titre-groupe" type="button" title="Afficher / cacher">Life</button>
+        <div class="sous-menu">
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-depenses">Dépenses</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-documents">Documents</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-abonnements">Abonnements</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-vehicule">Véhicule</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-sante">Santé</button>
+        </div>
+      </div>
+      <div class="groupe-menu" data-groupe="biblio">
+        <button class="titre-groupe" type="button" title="Afficher / cacher">Bibliothèque</button>
+        <div class="sous-menu">
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-ressources">Documents</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-liens">Liens &amp; articles</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-livres">Livres</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-recettes">Fiches &amp; recettes</button>
+          <button class="onglet sous-onglet" type="button" data-fenetre="p-recherches">Recherches web</button>
+        </div>
+      </div>
     </nav>
 
     <!-- Les fenêtres des onglets : cachées tant qu'on ne les ouvre pas -->
@@ -182,6 +218,22 @@
         <button type="submit" title="Ajouter">+</button>
       </form>
     </section>
+
+    <!-- Espace de travail, Life et Bibliothèque : une fenêtre par sous-catégorie, remplie par fiches.js -->
+    <section class="panneau fenetre tiroir fiches-fenetre" id="p-projets" data-section="travail" data-categorie="projets"><h2>◈ Projets</h2></section>
+    <section class="panneau fenetre tiroir fiches-fenetre" id="p-heures" data-section="travail" data-categorie="heures"><h2>◈ Heures</h2></section>
+    <section class="panneau fenetre tiroir fiches-fenetre" id="p-taches" data-section="travail" data-categorie="taches"><h2>◈ Tâches</h2></section>
+    <section class="panneau fenetre tiroir fiches-fenetre" id="p-contacts" data-section="travail" data-categorie="contacts"><h2>◈ Contacts</h2></section>
+    <section class="panneau fenetre tiroir fiches-fenetre" id="p-journal" data-section="travail" data-categorie="journal"><h2>◈ Journal</h2></section>
+    <section class="panneau fenetre tiroir fiches-fenetre" id="p-depenses" data-section="life" data-categorie="depenses"><h2>◈ Dépenses</h2></section>
+    <section class="panneau fenetre tiroir fiches-fenetre" id="p-documents" data-section="life" data-categorie="documents"><h2>◈ Documents administratifs</h2></section>
+    <section class="panneau fenetre tiroir fiches-fenetre" id="p-abonnements" data-section="life" data-categorie="abonnements"><h2>◈ Abonnements</h2></section>
+    <section class="panneau fenetre tiroir fiches-fenetre" id="p-vehicule" data-section="life" data-categorie="vehicule"><h2>◈ Véhicule</h2></section>
+    <section class="panneau fenetre tiroir fiches-fenetre" id="p-sante" data-section="life" data-categorie="sante"><h2>◈ Santé</h2></section>
+    <section class="panneau fenetre tiroir fiches-fenetre" id="p-ressources" data-section="biblio" data-categorie="ressources"><h2>◈ Documents · bibliothèque</h2></section>
+    <section class="panneau fenetre tiroir fiches-fenetre" id="p-liens" data-section="biblio" data-categorie="liens"><h2>◈ Liens &amp; articles</h2></section>
+    <section class="panneau fenetre tiroir fiches-fenetre" id="p-livres" data-section="biblio" data-categorie="livres"><h2>◈ Livres</h2></section>
+    <section class="panneau fenetre tiroir fiches-fenetre" id="p-recettes" data-section="biblio" data-categorie="recettes"><h2>◈ Fiches &amp; recettes</h2></section>
 
     <!-- Les fenêtres libres : déplaçables par leur titre -->
     <section class="panneau fenetre" id="p-radar">
@@ -226,5 +278,6 @@
   <script src="/notes.js"></script>
   <script src="/agenda.js"></script>
   <script src="/consommation.js"></script>
+  <script src="/fiches.js"></script>
 </body>
 </html>

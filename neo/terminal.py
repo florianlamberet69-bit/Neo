@@ -25,6 +25,9 @@ def afficher(nom, d):
         print(f"\n   (🌦️ météo consultée : {d['lieu']})")
     elif nom == "pc_action":
         print(f"\n   (🖥️ PC : {d['texte']})")
+    elif nom in ("fiche_ajoutee", "fiche_modifiee", "fiche_supprimee"):
+        action = {"fiche_ajoutee": "ajouté", "fiche_modifiee": "modifié", "fiche_supprimee": "supprimé"}[nom]
+        print(f"\n   (🗂️ {action} : {d['texte']})")
     elif nom == "fin_reponse":
         print()
     elif nom == "sources":

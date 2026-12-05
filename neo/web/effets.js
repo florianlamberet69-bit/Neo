@@ -353,10 +353,6 @@ function dessinerRadar(t) {
     for (const [lettre, a] of [["N", -Math.PI / 2], ["E", 0], ["S", Math.PI / 2], ["O", Math.PI]]) {
       rctx.fillText(lettre, cx + Math.cos(a) * (R + 9), cy + Math.sin(a) * (R + 9));
     }
-    const azimut = Math.round(((balayage + Math.PI / 2) * 180) / Math.PI) % 360;   // 0° = nord
-    rctx.font = "9px Bahnschrift, sans-serif";
-    rctx.fillStyle = "rgba(61, 255, 168, 0.9)";
-    rctx.fillText("AZ " + String(azimut).padStart(3, "0") + "° · SCAN ACTIF", cx, cy + R * 0.42);
   }
   if (calme) setTimeout(() => requestAnimationFrame(dessinerRadar), 1000);   // animations réduites
   else requestAnimationFrame(dessinerRadar);
@@ -394,6 +390,48 @@ const zone = document.querySelector("main");
 let premierPlan = 10;
 
 const onglets = document.querySelectorAll(".onglet");
+
+// Le petit bouton ◐ dans le titre d'une fenêtre : règle l'opacité de cette fenêtre seulement (retenue).
+// Double-clic sur ◐ : la fenêtre reprend le réglage général (bouton ◐ de l'en-tête).
+function ajouterReglageOpacite(f, titre) {
+  const reglage = document.createElement("span");
+  reglage.className = "opacite-fenetre";
+  reglage.innerHTML = '<button type="button" class="bouton-opacite" title="Opacité de cette fenêtre (double-clic : réglage général)">◐</button>'
+    + '<span class="opacite-pop" hidden><input type="range" min="20" max="100" step="5" aria-label="Opacité de cette fenêtre"><span></span></span>';
+  titre.append(reglage);
+  const bouton = reglage.querySelector("button"), pop = reglage.querySelector(".opacite-pop");
+  const curseur = pop.querySelector("input"), valeur = pop.querySelector("span");
+  const cle = "opacite-" + f.id;
+  const appliquer = (v) => {
+    f.style.setProperty("--opacite", v / 100);
+    f.classList.add("opacite-perso");
+    curseur.value = v;
+    valeur.textContent = v + " %";
+    localStorage.setItem(cle, v);
+  };
+  const memo = Number(localStorage.getItem(cle));
+  if (memo) appliquer(memo);
+  else {
+    curseur.value = Number(localStorage.getItem("opacite")) || 80;
+    valeur.textContent = curseur.value + " %";
+  }
+  // Un clic sur le réglage ne doit ni déplacer ni replier la fenêtre
+  reglage.addEventListener("pointerdown", (e) => e.stopPropagation());
+  bouton.addEventListener("click", () => {
+    for (const autre of document.querySelectorAll(".opacite-pop")) if (autre !== pop) autre.hidden = true;
+    pop.hidden = !pop.hidden;
+  });
+  bouton.addEventListener("dblclick", () => {
+    localStorage.removeItem(cle);
+    f.style.removeProperty("--opacite");
+    f.classList.remove("opacite-perso");
+    pop.hidden = true;
+  });
+  curseur.addEventListener("input", () => appliquer(Number(curseur.value)));
+}
+document.addEventListener("pointerdown", () => {          // un clic ailleurs referme les curseurs des fenêtres
+  for (const pop of document.querySelectorAll(".opacite-pop")) pop.hidden = true;
+});
 
 function sauverFenetre(f) {
   localStorage.setItem("fenetre-" + f.id, JSON.stringify({
@@ -465,6 +503,7 @@ for (const f of document.querySelectorAll(".fenetre")) {
   });
 
   const titre = f.querySelector("h2");
+  ajouterReglageOpacite(f, titre);
   titre.addEventListener("pointerdown", (e) => {
     const depart = { x: e.clientX, y: e.clientY, left: f.offsetLeft, top: f.offsetTop };
     let bouge = false;
@@ -497,7 +536,10 @@ for (const f of document.querySelectorAll(".fenetre")) {
 
 // Bouton ⟲ : on oublie la disposition et on recharge la page
 document.getElementById("reinitialiser").addEventListener("click", () => {
-  for (const f of document.querySelectorAll(".fenetre")) localStorage.removeItem("fenetre-" + f.id);
+  for (const f of document.querySelectorAll(".fenetre")) {
+    localStorage.removeItem("fenetre-" + f.id);
+    localStorage.removeItem("opacite-" + f.id);
+  }
   location.reload();
 });
 
@@ -511,6 +553,22 @@ function appliquerTailleTexte(ecart) {
 appliquerTailleTexte(0);
 document.getElementById("texte-moins").addEventListener("click", () => appliquerTailleTexte(-0.1));
 document.getElementById("texte-plus").addEventListener("click", () => appliquerTailleTexte(0.1));
+
+// Bouton ◐ : l'opacité des fenêtres au premier plan (de 40 % à 100 %, 80 % au départ, retenue)
+const curseurOpacite = document.getElementById("opacite-curseur");
+const panneauOpacite = document.getElementById("opacite-panneau");
+function appliquerOpacite(pourcent) {
+  document.documentElement.style.setProperty("--opacite", pourcent / 100);
+  document.getElementById("opacite-valeur").textContent = pourcent + " %";
+  curseurOpacite.value = pourcent;
+  localStorage.setItem("opacite", pourcent);
+}
+appliquerOpacite(Number(localStorage.getItem("opacite")) || 80);
+curseurOpacite.addEventListener("input", () => appliquerOpacite(Number(curseurOpacite.value)));
+document.getElementById("opacite").addEventListener("click", () => { panneauOpacite.hidden = !panneauOpacite.hidden; });
+document.addEventListener("pointerdown", (e) => {          // un clic ailleurs referme le curseur
+  if (!e.target.closest(".reglage-opacite")) panneauOpacite.hidden = true;
+});
 
 // --- 8. Plein écran ---
 document.getElementById("plein-ecran").addEventListener("click", () => {

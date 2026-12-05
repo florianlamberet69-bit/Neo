@@ -1,4 +1,6 @@
 """L'interface de Néo : un mini-site web local, affiché dans une fenêtre Edge."""
+import base64
+import binascii
 import json
 import queue
 import subprocess
@@ -10,7 +12,7 @@ from pathlib import Path
 import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
-from neo import (agenda, assistant, config, consommation, evenements, memoire, meteo, oreille,
+from neo import (agenda, assistant, config, consommation, evenements, fiches, memoire, meteo, oreille,
                  parole_directe, voix)
 from neo.mode_vocal import PAUSE, QUITTER, extraire_demande
 
@@ -21,6 +23,8 @@ TAILLE_MAX = 4000                        # longueur maximale d'un message
 TAILLE_NOTE = 2000                       # longueur maximale d'une note
 
 app = Flask(__name__, static_folder=None)
+app.json.sort_keys = False               # garde l'ordre des sous-onglets et des totaux
+app.config["MAX_CONTENT_LENGTH"] = 21 * 1024 * 1024   # un fichier de 15 Mo fait ~20 Mo une fois encodé
 _pages = []                              # une "boîte aux lettres" par fenêtre ouverte
 _pages_verrou = threading.Lock()
 _occupe = threading.Lock()               # Néo ne traite qu'une demande à la fois
@@ -138,6 +142,99 @@ def supprimer_rdv(identifiant):
         return jsonify(erreur="Rendez-vous introuvable."), 404
     evenements.emettre("agenda_change")
     return jsonify(ok=True)
+
+
+# --- Espace de travail et Life (les fiches) ---
+
+def _verifier_categorie(section, categorie):
+    if fiches._categorie(section, categorie) is None:
+        abort(404)
+
+
+@app.get("/fiches/schema")
+def schema_fiches():
+    return jsonify(fiches.schema())
+
+
+@app.get("/fiches/<section>/<categorie>")
+def lire_fiches(section, categorie):
+    _verifier_categorie(section, categorie)
+    reponse = {"fiches": fiches.charger(section, categorie),
+               "stats": fiches.statistiques(section, categorie),
+               "echeances": [e for e in fiches.echeances() if e["section"] == section]}
+    if (section, categorie) == ("travail", "projets"):
+        reponse["details"] = fiches.details_projets()
+    return jsonify(reponse)
+
+
+def _champs_envoyes():
+    d = request.get_json(silent=True)
+    return d if isinstance(d, dict) else {}
+
+
+@app.post("/fiches/<section>/<categorie>")
+def ajouter_fiche(section, categorie):
+    _verifier_categorie(section, categorie)
+    _fiche, erreur = fiches.ajouter(section, categorie, _champs_envoyes(), "florian")
+    if erreur:
+        return jsonify(erreur=erreur), 400
+    evenements.emettre("fiches_modifiees", section=section, categorie=categorie)
+    return jsonify(ok=True)
+
+
+@app.post("/fiches/<section>/<categorie>/<identifiant>")
+def modifier_fiche(section, categorie, identifiant):
+    _verifier_categorie(section, categorie)
+    _fiche, erreur = fiches.modifier(section, categorie, identifiant, _champs_envoyes())
+    if erreur:
+        return jsonify(erreur=erreur), 400
+    evenements.emettre("fiches_modifiees", section=section, categorie=categorie)
+    return jsonify(ok=True)
+
+
+@app.post("/fiches/<section>/<categorie>/<identifiant>/supprimer")
+def supprimer_fiche(section, categorie, identifiant):
+    _verifier_categorie(section, categorie)
+    if fiches.supprimer(section, categorie, identifiant) is None:
+        return jsonify(erreur="Fiche introuvable."), 404
+    evenements.emettre("fiches_modifiees", section=section, categorie=categorie)
+    return jsonify(ok=True)
+
+
+@app.post("/piece-jointe")
+def envoyer_piece():
+    """Reçoit un fichier (scan, PDF, photo…) envoyé par l'interface, encodé en base64."""
+    d = _champs_envoyes()
+    nom, contenu = d.get("nom"), d.get("contenu")
+    if not isinstance(nom, str) or not nom.strip() or not isinstance(contenu, str):
+        return jsonify(erreur="Fichier invalide."), 400
+    try:
+        octets = base64.b64decode(contenu, validate=True)
+    except (binascii.Error, ValueError):
+        return jsonify(erreur="Fichier illisible."), 400
+    if not octets or len(octets) > fiches.TAILLE_FICHIER:
+        return jsonify(erreur="Fichier vide ou trop gros (15 Mo maximum)."), 400
+    return jsonify(fichier=fiches.enregistrer_fichier(nom, octets))
+
+
+@app.get("/piece-jointe/<nom>")
+def lire_piece(nom):
+    """Ouvre un fichier joint. « sandbox » : même une page piégée ne pourrait rien faire dans Néo."""
+    if not fiches.NOM_FICHIER.match(nom):
+        abort(404)
+    reponse = send_from_directory(config.DOSSIER_FICHIERS, nom)
+    reponse.headers["Content-Security-Policy"] = "sandbox"
+    reponse.headers["X-Content-Type-Options"] = "nosniff"
+    return reponse
+
+
+@app.get("/fiches/<section>/<categorie>/export.csv")
+def exporter_fiches(section, categorie):
+    """Télécharge la sous-catégorie en fichier CSV (s'ouvre avec Excel)."""
+    _verifier_categorie(section, categorie)
+    nom = f"neo-{section}-{categorie}-{time.strftime('%Y-%m-%d')}.csv"
+    return Response(fiches.exporter_csv(section, categorie), mimetype="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{nom}"'})
 
 
 @app.post("/position")
@@ -316,6 +413,7 @@ def _ouvrir_fenetre():
 
 def lancer():
     print(f"Interface de Néo : {ADRESSE}   (Ctrl+C ici pour arrêter)")
+    fiches.nettoyer_fichiers()                      # fichiers envoyés mais jamais rattachés à une fiche
     threading.Timer(1.0, _ouvrir_fenetre).start()   # on laisse 1 seconde au serveur pour démarrer
     # La surveillance des rappels de l'agenda tourne en arrière-plan
     threading.Thread(target=agenda.boucle_rappels, args=(_annoncer_rappel,), daemon=True).start()

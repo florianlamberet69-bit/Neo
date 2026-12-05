@@ -3,7 +3,7 @@ from datetime import datetime
 
 import anthropic
 
-from neo import agenda, config, consommation, evenements, memoire, meteo, pc, personnalite
+from neo import agenda, config, consommation, evenements, fiches, memoire, meteo, pc, personnalite
 
 # La fiche "rubrique", commune aux outils memoriser et classer
 _RUBRIQUE = {
@@ -178,6 +178,31 @@ OUTILS = [
             "required": ["action"],
         },
     },
+    {
+        "name": "fiches",
+        "description": (
+            "Gère l'Espace de travail (projets, heures, tâches, contacts, journal) et Life (dépenses, "
+            "documents administratifs, abonnements, véhicule, santé) et la Bibliothèque (ressources = documents, "
+            "liens & articles, livres, recettes = fiches & recettes) de Florian : lister, ajouter, modifier, "
+            "supprimer une fiche. Pour une question (« combien d'heures cette semaine ? »), utilise « lister » "
+            "avec les dates. Les champs de chaque sous-catégorie (* = obligatoire) :\n" + fiches.aide_champs()
+        ),
+        "eager_input_streaming": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["lister", "ajouter", "modifier", "supprimer"]},
+                "categorie": {"type": "string", "enum": list(fiches.SECTION_DE)},
+                "id": {"type": "string", "description": "Pour modifier / supprimer : l'identifiant entre crochets."},
+                "champs": {"type": "object",
+                           "description": "Pour ajouter / modifier : les champs, ex. {\"date\": \"2026-12-07\", "
+                                          "\"debut\": \"08:00\"}. En modification, une valeur vide efface le champ."},
+                "depuis": {"type": "string", "description": "Pour lister : date de début AAAA-MM-JJ (facultatif)."},
+                "jusqua": {"type": "string", "description": "Pour lister : date de fin AAAA-MM-JJ (facultatif)."},
+            },
+            "required": ["action", "categorie"],
+        },
+    },
 ]
 
 # Outil "serveur" : la recherche web est faite directement chez Anthropic
@@ -251,6 +276,37 @@ def _outil_meteo(bloc, resultat):
     return {**resultat, "content": texte}
 
 
+def _outil_fiches(bloc, resultat):
+    """Exécute l'outil des fiches (Espace de travail et Life)."""
+    entree = bloc.input if isinstance(bloc.input, dict) else {}
+    action, categorie = entree.get("action"), entree.get("categorie")
+    section = fiches.SECTION_DE.get(categorie)
+    if section is None or action not in ("lister", "ajouter", "modifier", "supprimer"):
+        return {**resultat, "is_error": True, "content": f"Action ou sous-catégorie invalide : {entree!r}."}
+    identifiant = str(entree.get("id", "")).strip("[] ")
+    if action == "lister":
+        depuis, jusqua = entree.get("depuis") or None, entree.get("jusqua") or None
+        for d in (depuis, jusqua):
+            if d is not None and (not isinstance(d, str) or not agenda.FORMAT_DATE.match(d)):
+                return {**resultat, "is_error": True, "content": "Les dates doivent être au format AAAA-MM-JJ."}
+        return {**resultat, "content": fiches.lister_texte(section, categorie, depuis, jusqua)}
+    if action == "ajouter":
+        fiche, erreur = fiches.ajouter(section, categorie, entree.get("champs"), "neo")
+    elif action == "modifier":
+        fiche, erreur = fiches.modifier(section, categorie, identifiant, entree.get("champs"))
+    else:
+        fiche = fiches.supprimer(section, categorie, identifiant)
+        erreur = None if fiche else "Fiche introuvable : vérifie l'identifiant entre crochets (liste d'abord)."
+    if erreur:
+        return {**resultat, "is_error": True, "content": erreur}
+    nom = fiches.SECTIONS[section]["categories"][categorie]["nom"]
+    titre = fiche.get(fiches.SECTIONS[section]["categories"][categorie]["titre"]) or fiche.get("date", "")
+    evenements.emettre("fiche_" + {"ajouter": "ajoutee", "modifier": "modifiee", "supprimer": "supprimee"}[action],
+                       texte=f"{nom} : {titre}".strip(" :"))
+    evenements.emettre("fiches_modifiees", section=section, categorie=categorie)
+    return {**resultat, "content": f"C'est fait : {fiches.decrire(section, categorie, fiche)}"}
+
+
 def _executer_outil(bloc):
     """Exécute l'outil demandé par Claude et prépare le compte rendu à lui renvoyer."""
     resultat = {"type": "tool_result", "tool_use_id": bloc.id}
@@ -315,6 +371,9 @@ def _executer_outil(bloc):
     if bloc.name == "meteo":
         return _outil_meteo(bloc, resultat)
 
+    if bloc.name == "fiches":
+        return _outil_fiches(bloc, resultat)
+
     if bloc.name == "pc":
         entree = bloc.input if isinstance(bloc.input, dict) else {}
         texte, erreur = pc.executer(entree.get("action"), entree.get("cible"),
@@ -350,6 +409,19 @@ def repondre(conversation, souvenirs, vocal=False):
     if rdv:
         systeme += "\n\nL'agenda de Florian (60 prochains jours) :\n" + "\n".join(
             f"- [{e['id']}] {agenda.decrire(e)}" for e in rdv)
+    projets = [p for p in fiches.charger("travail", "projets") if p.get("etat", "en cours") != "terminé"]
+    if projets:
+        systeme += "\n\nLes projets en cours de Florian (identifiant à utiliser dans le champ « projet ») :\n" + \
+            "\n".join(f"- [{p['id']}] {p['nom']}" for p in projets)
+    contacts = fiches.charger("travail", "contacts")[:40]
+    if contacts:
+        systeme += "\n\nSes contacts (identifiant pour le champ « client ») :\n" + \
+            "\n".join(f"- [{c['id']}] {c['nom']}" for c in contacts)
+    bientot = fiches.echeances(30)
+    if bientot:
+        systeme += "\n\nÉchéances dans les 30 jours (signale-les à Florian au début d'une conversation, " \
+                   "sans te répéter) :\n" + "\n".join(
+                       f"- {e['date']} {e['texte']}" + (" (DÉPASSÉE)" if e["depasse"] else "") for e in bientot)
     if vocal:
         systeme += personnalite.CONSIGNES_VOCALES   # réponses adaptées à l'oral
 

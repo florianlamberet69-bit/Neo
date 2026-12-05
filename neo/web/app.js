@@ -137,6 +137,15 @@ flux.onmessage = (e) => {
     case "pc_action":
       ajouterBulle("systeme", "PC : " + a.texte);
       break;
+    case "fiche_ajoutee":
+    case "fiche_modifiee":
+    case "fiche_supprimee":
+      ajouterBulle("systeme", { fiche_ajoutee: "Ajouté — ", fiche_modifiee: "Modifié — ",
+                                fiche_supprimee: "Supprimé — " }[a.type] + a.texte);
+      break;
+    case "fiches_modifiees":
+      rafraichirFiches(a.section, a.categorie);
+      break;
     case "consommation":
       chargerConsommation();
       break;
