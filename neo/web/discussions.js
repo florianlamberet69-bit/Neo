@@ -126,6 +126,8 @@
       bouton("", "REPRENDRE", async () => {
         if (await envoyer(`/discussions/${d.id}/reprendre`)) ajouterBulle("systeme", `Discussion reprise : « ${d.titre} »`);
       }, "La remettre dans la fenêtre Communication pour continuer"),
+      bouton("", "⤢ LIRE EN GRAND", () => ouvrirLiseuse(d.titre, d.messages.map((m) =>
+        (m.role === "user" ? "TOI" : "NÉO") + " ›\n" + m.content).join("\n\n────────\n\n")), "Toute la discussion dans la liseuse"),
       bouton("", "RENOMMER / CLASSER", () => { edition = !edition; afficher(); }),
       bouton("disc-supprimer", "SUPPRIMER", async () => {
         if (confirm(`Supprimer définitivement « ${d.titre} » ?`) && await envoyer(`/discussions/${d.id}/supprimer`)) {

@@ -150,7 +150,7 @@ ECHEANCES = {
     ("travail", "taches"): "echeance", ("life", "documents"): "expiration", ("life", "abonnements"): "prochaine",
     ("life", "vehicule"): "prochaine", ("life", "sante"): "prochaine",
 }
-TAILLES = {"texte": 300, "long": 5000, "url": 2000}
+TAILLES = {"texte": 300, "url": 2000}           # le texte long ("long") n'a pas de limite
 TAILLE_FICHIER = 15 * 1024 * 1024        # 15 Mo maximum par fichier joint
 NOM_FICHIER = re.compile(r"^[0-9a-f]{8}-[\w.\- ()]{1,80}$")   # ex. « a1b2c3d4-carte grise.pdf »
 _verrou = threading.Lock()
@@ -266,7 +266,7 @@ def verifier(section, categorie, champs, complet=True):
                     valeur = valeur.strip("[] ")
                     if not any(f["id"] == valeur for f in donnees.get("travail", {}).get(cible, [])):
                         return None, f"« {libelle} » : identifiant introuvable ({valeur})."
-                elif len(valeur) > TAILLES.get(type_, 300):
+                elif type_ != "long" and len(valeur) > TAILLES.get(type_, 300):
                     return None, f"« {libelle} » est trop long."
                 propres[cle] = valeur
         except (ValueError, TypeError):

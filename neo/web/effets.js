@@ -710,3 +710,18 @@ document.addEventListener("dblclick", (e) => {
   const titre = bulle.classList.contains("toi") ? "Toi" : bulle.classList.contains("neo") ? "Néo" : "Message";
   ouvrirLiseuse(titre, bulle.textContent);
 });
+
+// Un petit bouton ⤢ « Lire en grand » pour les cartes (fiches, agents, discussions…).
+// texte peut être une fonction : il est alors calculé au moment du clic.
+function boutonLiseuse(titre, texte, classe = "") {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "fiches-bouton bouton-liseuse " + classe;
+  b.textContent = "⤢";
+  b.title = "Lire en grand";
+  b.addEventListener("click", (e) => {
+    e.stopPropagation();   // ne déclenche pas le clic de la carte (ouvrir, activer…)
+    ouvrirLiseuse(titre, typeof texte === "function" ? texte() : texte);
+  });
+  return b;
+}

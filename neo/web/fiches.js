@@ -108,6 +108,22 @@
     }
   }
 
+  // Le texte complet d'une fiche pour la liseuse : un champ par ligne, les textes longs en entier
+  function texteComplet(cat, f, titre) {
+    const lignes = [];
+    for (const champ of cat.champs) {
+      const v = f[champ.cle];
+      if (v === undefined || v === null || v === "" || champ.cle === cat.titre) continue;
+      if (champ.type === "case") { if (v) lignes.push(champ.libelle); continue; }
+      let valeur;
+      if (champ.type === "fichier") valeur = nomAffiche(v);
+      else if (champ.type === "url" || champ.type === "long") valeur = v;
+      else valeur = valeurLisible(champ, v);
+      lignes.push(champ.type === "long" ? `${champ.libelle} :\n${valeur}\n` : `${champ.libelle} : ${valeur}`);
+    }
+    return [titre, "", ...lignes].join("\n").trim();
+  }
+
   // --- Chargement ---
 
   async function chargerLiens() {
@@ -241,6 +257,7 @@
     if (details.childNodes.length) corps.append(details);
     element.append(corps);
 
+    element.append(boutonLiseuse(titre, () => texteComplet(cat, f, titre)));   // tout le texte, sans rien couper
     const modifier = petitBouton("fiche-modifier", "", () => { s.edition = f; afficher(fenetre); }, "Modifier");
     modifier.innerHTML = crayon;
     const nom = f[cat.titre] || cat.nom;
@@ -269,7 +286,6 @@
       const valeur = fiche ? fiche[champ.cle] : undefined;
       if (champ.type === "long") {
         saisie = creerElement("textarea");
-        saisie.maxLength = 5000;
       } else if (["choix", "projet", "contact"].includes(champ.type)) {
         saisie = creerElement("select");
         saisie.append(new Option("—", ""));

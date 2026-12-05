@@ -96,7 +96,8 @@
       const corps = creerElement("div", "fiche-corps");
       corps.append(creerElement("div", "fiche-titre", a.nom + (actif ? "  · ACTIF" : "")),
                    creerElement("div", "fiche-details", a.description || ""));
-      carte.append(corps, ...boutonsCarte(
+      carte.append(corps, boutonLiseuse(a.nom,
+        [a.description, a.consignes ? "Consignes :\n" + a.consignes : ""].filter(Boolean).join("\n\n")), ...boutonsCarte(
         () => { editionAssistant = a; afficherAssistants(); },
         () => confirm(`Supprimer l'assistant « ${a.nom} » ?`) && envoyer(`/agents/assistants/${a.id}/supprimer`)));
       carte.title = actif ? "Assistant actif" : "Clic : parler à " + a.nom;
@@ -165,7 +166,8 @@
       const lancer = bouton("tache-lancer", "LANCER", async () => {
         if (await envoyer(`/agents/taches/${t.id}/lancer`)) ajouterBulle("systeme", `Tâche lancée : ${t.nom}`);
       }, "L'exécuter maintenant pour essayer");
-      carte.append(coche, corps, lancer, ...boutonsCarte(
+      const lire = boutonLiseuse(t.nom, details.filter(Boolean).join(" · ") + "\n\nConsigne :\n" + t.consigne);
+      carte.append(coche, corps, lancer, lire, ...boutonsCarte(
         () => { editionTache = t; afficherTaches(); },
         () => confirm(`Supprimer la tâche « ${t.nom} » ?`) && envoyer(`/agents/taches/${t.id}/supprimer`)));
       cartes.append(carte);
@@ -234,7 +236,7 @@
       const corps = creerElement("div", "fiche-corps");
       corps.append(creerElement("div", "fiche-titre", `${j.nom} · ${dateLisible(j.date)}`),
                    creerElement("div", "fiche-details journal-texte", j.erreur || j.texte));
-      carte.append(corps);
+      carte.append(corps, boutonLiseuse(`${j.nom} · ${dateLisible(j.date)}`, j.erreur || j.texte, "seul"));
       carte.addEventListener("click", () => {
         if (ouverts.has(j.id)) ouverts.delete(j.id); else ouverts.add(j.id);
         carte.classList.toggle("ouvert");
