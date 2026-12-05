@@ -7,6 +7,9 @@
   --or: #ffc65c;
   --or-doux: rgba(255, 198, 92, 0.4);
   --rouge: #ff5c6c;
+  --violet: #b45cff;
+  --magenta: #ff4fd8;
+  --vert: #3dffa8;
   --fond: #010409;
   --texte: #c9f6ff;
 }
@@ -20,6 +23,8 @@ body {
   font-family: "Bahnschrift", "Segoe UI", sans-serif;
   background:
     radial-gradient(ellipse at center, rgba(0, 120, 160, 0.2), transparent 65%),
+    radial-gradient(ellipse at 80% 85%, rgba(180, 92, 255, 0.13), transparent 50%),
+    radial-gradient(ellipse at 10% 20%, rgba(255, 79, 216, 0.06), transparent 45%),
     linear-gradient(var(--cyan-faible) 1px, transparent 1px) 0 0 / 40px 40px,
     linear-gradient(90deg, var(--cyan-faible) 1px, transparent 1px) 0 0 / 40px 40px,
     var(--fond);
@@ -53,7 +58,7 @@ main { flex: 1; position: relative; min-height: 0; }
 .panneau {
   position: relative; padding: 16px 18px; min-height: 0;
   background: linear-gradient(160deg, rgba(0, 229, 255, 0.06), rgba(0, 20, 30, 0.55));
-  border: 1px solid var(--cyan-doux);
+  border: 1px solid color-mix(in srgb, var(--accent, var(--cyan)) 38%, transparent);
   clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
   box-shadow: inset 0 0 40px rgba(0, 229, 255, 0.1);
 }
@@ -63,12 +68,12 @@ main { flex: 1; position: relative; min-height: 0; }
 }
 .panneau::before {   /* le petit trait doré en haut à gauche */
   content: ""; position: absolute; top: 0; left: 16px; width: 60px; height: 2px;
-  background: var(--or); box-shadow: 0 0 8px var(--or);
+  background: var(--accent, var(--or)); box-shadow: 0 0 8px var(--accent, var(--or));
 }
 h2 {
-  margin: 0 0 12px; padding-bottom: 8px; font-size: 13px; letter-spacing: 4px;
-  text-transform: uppercase; color: var(--cyan); text-shadow: 0 0 10px var(--cyan);
-  border-bottom: 1px solid var(--cyan-doux);
+  margin: 0 0 12px; padding-bottom: 8px; font-size: 14px; letter-spacing: 4px;
+  text-transform: uppercase; color: var(--accent, var(--cyan)); text-shadow: 0 0 10px var(--accent, var(--cyan));
+  border-bottom: 1px solid color-mix(in srgb, var(--accent, var(--cyan)) 40%, transparent);
 }
 ul { list-style: none; margin: 0; padding: 0; font-size: 14px; }
 li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animation: apparition 0.4s ease-out; }
@@ -83,14 +88,46 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 .fenetre.replie { height: auto !important; min-height: 0; resize: none; }
 #recherches, #conversation { flex: 1; min-height: 0; overflow-y: auto; }
 
+/* ---------- Les onglets : des noms en colonne, sans cadre, avec un tiret devant ---------- */
+#menu { position: absolute; left: 24px; top: 22px; z-index: 2; display: flex; flex-direction: column; gap: 6px; }
+.onglet { padding: 4px 0; text-align: left; font-size: 14px; letter-spacing: 3px; text-transform: uppercase;
+          color: var(--cyan); background: transparent; box-shadow: none; text-shadow: 0 0 8px var(--cyan-doux); }
+.onglet::before { content: "— "; color: var(--accent, var(--or)); text-shadow: 0 0 8px var(--accent, var(--or)); }
+.onglet:hover, .onglet.ouvert { color: var(--or); background: transparent; box-shadow: none;
+                                text-shadow: 0 0 10px var(--or-doux); }
+
+/* Les fenêtres des onglets : cachées, puis ouvertes au milieu */
+.tiroir { display: none; }
+.tiroir.ouverte { display: flex; animation: ouverture 0.25s ease-out; }
+.tiroir h2::after { content: none; }             /* pas de flèche : on ne les replie pas */
+@keyframes ouverture { from { opacity: 0; transform: scale(0.94); } }
+#agenda-ajout input { min-width: 0; }
+
 /* Positions et tailles de départ */
-#p-memoire       { left: 18px; top: 18px;  width: 240px; }
-#p-recherches    { left: 18px; top: 120px; width: 240px; height: 200px; }
-#p-radar         { left: 18px; top: 340px; width: 200px; height: 200px; }
+#p-memoire       { width: 300px; }
+#p-recherches    { width: 380px; height: 300px; }
+#p-radar         { left: 18px; top: 190px; width: 210px; height: 250px; }
 #p-conversation  { left: calc(100% - 358px); top: 18px; width: 340px; height: 380px; }
 
+/* ---------- Premier plan : la fenêtre choisie est nette et opaque, les autres floues ---------- */
+.fenetre { transition: filter 0.25s, opacity 0.25s; }
+.fenetre.active { background: linear-gradient(160deg, rgba(0, 229, 255, 0.1), rgba(1, 10, 18, 0.95));
+                  border-color: var(--accent, var(--cyan));
+                  box-shadow: inset 0 0 40px color-mix(in srgb, var(--accent, var(--cyan)) 22%, transparent); }
+/* La couleur de chaque fenêtre (et du tiret de son onglet) */
+#p-conversation { --accent: var(--cyan); }
+#p-meteo, #p-agenda, [data-fenetre="p-agenda"] { --accent: var(--vert); }
+#p-radar, #p-memoire, [data-fenetre="p-memoire"] { --accent: var(--violet); }
+#p-recherches, [data-fenetre="p-recherches"] { --accent: var(--or); }
+#p-notes, [data-fenetre="p-notes"] { --accent: var(--magenta); }
+main.focus .fenetre:not(.active), main.focus #centre { filter: blur(2px); opacity: 0.5; }
+#centre { transition: filter 0.25s, opacity 0.25s; }
+
+/* ---------- Taille du texte (boutons A− / A+) ---------- */
+.fenetre > :not(h2):not(.zone-radar) { zoom: var(--taille-texte, 1); }
+
 /* ---------- Centre : le noyau ---------- */
-#centre { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; }
+#centre { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
 
 #noyau { --couleur: var(--cyan); position: relative; width: 400px; height: 400px; }
 #noyau.parole { --couleur: var(--or); }   /* quand Néo parle, tout passe en doré */
@@ -140,23 +177,31 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 
 #etat { font-size: 15px; letter-spacing: 6px; color: var(--cyan); text-shadow: 0 0 8px var(--cyan-doux); }
 
-/* ---------- Indicateurs dorés ---------- */
-#indicateurs { display: flex; gap: 34px; }
-#indicateurs div { display: flex; flex-direction: column; align-items: center; padding: 8px 14px;
-                   border-top: 1px solid var(--or-doux); border-bottom: 1px solid var(--or-doux); }
-.valeur { font-size: 22px; color: var(--or); text-shadow: 0 0 8px var(--or-doux); font-variant-numeric: tabular-nums; }
-.libelle { font-size: 10px; letter-spacing: 3px; text-transform: uppercase; opacity: 0.7; }
+/* ---------- Les cartes des IA : tokens et coût du mois ---------- */
+#ia-cartes { display: flex; gap: 8px; }
+.ia-carte { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 92px; padding: 6px 10px;
+            font-size: 11px; letter-spacing: 1px; color: var(--texte); background: rgba(0, 20, 30, 0.45);
+            border: 1px solid var(--cyan-doux); box-shadow: none; transition: border-color 0.2s, box-shadow 0.2s; }
+.ia-carte:hover { background: rgba(180, 92, 255, 0.12); border-color: var(--violet); box-shadow: 0 0 12px rgba(180, 92, 255, 0.35); }
+.ia-nom { font-size: 12px; letter-spacing: 2px; color: var(--cyan); }
+.ia-role { font-size: 10px; opacity: 0.7; }
+.ia-tokens { margin-top: 3px; font-variant-numeric: tabular-nums; }
+.ia-cout { font-size: 14px; color: var(--or); text-shadow: 0 0 8px var(--or-doux); font-variant-numeric: tabular-nums; }
+.ia-carte.actif { cursor: default; border-color: var(--or); background: rgba(255, 198, 92, 0.08);
+                  box-shadow: 0 0 14px var(--or-doux), inset 0 0 12px rgba(255, 198, 92, 0.12); }
+.ia-carte.actif .ia-nom, .ia-carte.actif .ia-role { color: var(--or); opacity: 1; }
 
 /* ---------- Conversation ---------- */
 #conversation { padding-right: 6px; }
-.bulle { margin: 10px 0; padding: 10px 12px; white-space: pre-wrap; line-height: 1.45;
+.bulle { margin: 10px 0; padding: 10px 12px; font-family: "Segoe UI", sans-serif; font-size: 16px; white-space: pre-wrap; line-height: 1.45;
          border-left: 2px solid; background: rgba(0, 229, 255, 0.04); animation: apparition 0.35s ease-out; }
-.toi::before, .neo::before { display: block; margin-bottom: 4px; font-size: 10px; letter-spacing: 3px; opacity: 0.85; }
+.toi::before, .neo::before { display: block; margin-bottom: 4px; font-size: 11px; letter-spacing: 3px; opacity: 0.9;
+                              font-family: "Bahnschrift", sans-serif; }
 .toi { border-color: var(--or); background: rgba(255, 198, 92, 0.05); }
 .toi::before { content: "TOI ›"; color: var(--or); }
 .neo { border-color: var(--cyan); }
 .neo::before { content: "NÉO ›"; color: var(--cyan); }
-.systeme { border-color: var(--cyan-doux); background: none; font-size: 12px; opacity: 0.75; }
+.systeme { border-color: var(--violet); color: #e2c8ff; background: rgba(180, 92, 255, 0.06); font-size: 13px; opacity: 0.9; }
 .erreur { border-color: var(--rouge); color: var(--rouge); background: rgba(255, 92, 108, 0.06); }
 a { color: var(--or); }
 
@@ -170,12 +215,31 @@ button { padding: 0 18px; font: inherit; font-size: 18px; cursor: pointer; borde
          color: var(--fond); background: var(--cyan); box-shadow: 0 0 14px var(--cyan-doux); }
 button:hover { background: var(--or); box-shadow: 0 0 14px var(--or-doux); }
 
-/* ---------- Bouton micro ---------- */
-#micro { padding: 10px 22px; font-size: 13px; letter-spacing: 3px; box-shadow: none;
-         color: var(--cyan); background: transparent; border: 1px solid var(--cyan-doux); }
-#micro:hover { background: var(--cyan-faible); border-color: var(--cyan); }
-#micro.actif { color: var(--fond); background: var(--or); border-color: var(--or);
-               animation: halo 1.6s ease-in-out infinite; }
+/* La zone d'écriture de la Discussion, plus fine */
+#formulaire { margin-top: 8px; }
+#saisie { padding: 6px 10px; font-size: 14px; }
+#formulaire button { padding: 0 12px; font-size: 15px; }
+
+/* Fenêtre rapetissée : on cache sa zone d'écriture (elle revient quand on agrandit) */
+#p-conversation.petite #formulaire,
+#p-meteo.petite :is(#meteo-recherche, #meteo-suggestions, #meteo-retour) { display: none; }
+
+/* ---------- Bouton micro : un micro dessiné, ON / OFF ---------- */
+#micro { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0;
+         font-size: 10px; letter-spacing: 3px; color: var(--cyan); background: transparent; box-shadow: none; }
+#micro:hover { background: transparent; box-shadow: none; color: var(--texte); }
+.icone-micro { width: 44px; height: 44px; padding: 9px; border-radius: 50%; overflow: visible;
+               fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+               border: 1px solid var(--cyan-doux); background: rgba(0, 229, 255, 0.05); opacity: 0.75;
+               transition: color 0.2s, border-color 0.2s, opacity 0.2s; }
+#micro:hover .icone-micro { opacity: 1; border-color: var(--cyan); }
+.icone-micro .ondes { opacity: 0; }
+#micro.actif { color: var(--or); }
+#micro.actif .icone-micro { opacity: 1; border-color: var(--or); background: rgba(255, 198, 92, 0.1);
+                            filter: drop-shadow(0 0 6px var(--or)); animation: halo 1.6s ease-in-out infinite; }
+#micro.actif .barre-micro { display: none; }
+#micro.actif .ondes { animation: ondes-micro 1.4s ease-in-out infinite; }
+@keyframes ondes-micro { 50% { opacity: 1; } }
 @keyframes halo { 50% { box-shadow: 0 0 28px var(--or); } }
 
 /* ---------- Couches : particules au fond, contenu au milieu, scanlines par-dessus ---------- */
@@ -213,35 +277,35 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .panneau.replie h2 { margin: 0; padding: 0; border: none; }
 
 /* ---------- Fenêtre Notes ---------- */
-#p-notes { left: 276px; top: 18px; width: 260px; height: 280px; }
+#p-notes { width: 360px; height: 400px; }
 #notes-liste { flex: 1; min-height: 0; overflow-y: auto; }
 .note { position: relative; margin: 6px 0; padding: 8px 26px 6px 10px; border-left: 2px solid;
         background: rgba(0, 229, 255, 0.04); animation: apparition 0.35s ease-out; }
 .note.par-toi { border-color: var(--or); }
 .note.par-neo { border-color: var(--cyan); }
-.note-texte { font-size: 13px; line-height: 1.4; white-space: pre-wrap; cursor: text; }
-.note-infos { margin-top: 4px; font-size: 9px; letter-spacing: 2px; opacity: 0.55; }
+.note-texte { font-family: "Segoe UI", sans-serif; font-size: 14px; line-height: 1.4; white-space: pre-wrap; cursor: text; }
+.note-infos { margin-top: 4px; font-size: 11px; letter-spacing: 2px; opacity: 0.75; }
 .note-supprimer { position: absolute; top: 4px; right: 4px; padding: 0 6px; font-size: 14px;
                   color: var(--texte); background: transparent; box-shadow: none; opacity: 0.4; }
 .note-supprimer:hover { opacity: 1; color: var(--rouge); background: transparent; box-shadow: none; }
-.note-editeur { width: 100%; min-height: 60px; font: inherit; font-size: 13px; color: var(--texte); resize: vertical;
+.note-editeur { width: 100%; min-height: 60px; font: inherit; font-family: "Segoe UI", sans-serif; font-size: 14px; color: var(--texte); resize: vertical;
                 background: rgba(0, 10, 16, 0.8); border: 1px solid var(--cyan); outline: none; }
-.note-vide { font-size: 12px; opacity: 0.6; }
+.note-vide { font-size: 13px; opacity: 0.75; }
 #notes-ajout { margin: 6px 0 0; }
-#note-texte { padding: 6px 10px; font-size: 13px; }
+#note-texte { padding: 6px 10px; font-size: 14px; }
 #notes-ajout button { padding: 0 12px; font-size: 16px; }
 
 /* ---------- Fenêtre Agenda ---------- */
-#p-agenda { left: 276px; top: 316px; width: 300px; height: 420px; }
+#p-agenda { width: 340px; height: 460px; }
 #agenda-jour { flex: 1; min-height: 0; overflow-y: auto; margin-top: 8px; border-top: 1px dashed var(--cyan-doux); }
 .cal-entete { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
-.cal-mois { flex: 1; text-align: center; color: var(--or); font-size: 12px; letter-spacing: 2px; }
+.cal-mois { flex: 1; text-align: center; color: var(--or); font-size: 13px; letter-spacing: 2px; }
 .cal-nav { padding: 2px 8px; font-size: 12px; color: var(--cyan); background: transparent;
            border: 1px solid var(--cyan-doux); box-shadow: none; }
 .cal-nav:hover { background: var(--cyan-faible); }
 .cal-grille { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
-.cal-nom { padding: 2px 0; text-align: center; font-size: 10px; opacity: 0.5; }
-.cal-jour { position: relative; padding: 5px 0 9px; font-size: 12px; color: var(--texte);
+.cal-nom { padding: 2px 0; text-align: center; font-size: 11px; opacity: 0.7; }
+.cal-jour { position: relative; padding: 5px 0 9px; font-size: 13px; color: var(--texte);
             background: transparent; border: 1px solid transparent; box-shadow: none; }
 .cal-jour:hover { background: var(--cyan-faible); }
 .cal-jour.aujourdhui { color: var(--or); border-color: var(--or-doux); }
@@ -250,16 +314,16 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .cal-points i { width: 4px; height: 4px; border-radius: 50%; }
 .cal-points i.par-toi { background: var(--or); box-shadow: 0 0 4px var(--or); }
 .cal-points i.par-neo { background: var(--cyan); box-shadow: 0 0 4px var(--cyan); }
-.agenda-titre { margin: 8px 0 4px; color: var(--or); font-size: 11px; letter-spacing: 2px; }
-.agenda-vide { font-size: 12px; opacity: 0.6; }
-.rdv { position: relative; display: flex; gap: 8px; margin: 4px 0; padding: 6px 24px 6px 8px; font-size: 13px;
+.agenda-titre { margin: 8px 0 4px; color: var(--or); font-size: 12px; letter-spacing: 2px; }
+.agenda-vide { font-size: 13px; opacity: 0.75; }
+.rdv { position: relative; display: flex; gap: 8px; margin: 4px 0; padding: 6px 24px 6px 8px; font-family: "Segoe UI", sans-serif; font-size: 14px;
        border-left: 2px solid; background: rgba(0, 229, 255, 0.04); }
 .rdv.par-toi { border-color: var(--or); }
 .rdv.par-neo { border-color: var(--cyan); }
-.rdv-heure { flex: none; color: var(--cyan); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rdv-heure { flex: none; color: var(--cyan); font-size: 13px; font-variant-numeric: tabular-nums; }
 #agenda-ajout { margin: 6px 0 0; }
-#rdv-heure { flex: none; width: 92px; padding: 6px; font-size: 12px; color-scheme: dark; }
-#rdv-titre { padding: 6px 10px; font-size: 13px; }
+#rdv-heure { flex: none; width: 92px; padding: 6px; font-size: 13px; color-scheme: dark; }
+#rdv-titre { padding: 6px 10px; font-size: 14px; }
 #agenda-ajout button { padding: 0 12px; font-size: 16px; }
 #p-agenda.alerte { animation: alerte 1s ease-in-out 10; }
 @keyframes alerte { 50% { border-color: var(--or); box-shadow: inset 0 0 40px var(--or); } }
@@ -267,13 +331,13 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 /* ---------- Fenêtre Météo ---------- */
 #p-meteo { left: calc(100% - 418px); top: 416px; width: 400px; max-height: 75vh; }
 #meteo-recherche { margin: 6px 0 0; }
-#meteo-retour { margin-top: 6px; font-size: 10px; letter-spacing: 1px; opacity: 0.6; }
+#meteo-retour { margin-top: 6px; font-size: 11px; letter-spacing: 1px; opacity: 0.75; }
 #meteo-retour:empty { display: none; }     /* invisible quand il n'y a pas de compte à rebours */
-#meteo-ville { padding: 6px 10px; font-size: 13px; }
+#meteo-ville { padding: 6px 10px; font-size: 14px; }
 #meteo-ici { padding: 0 10px; font-size: 11px; letter-spacing: 2px; }
-#meteo-suggestions li { padding: 4px 6px; font-size: 12px; cursor: pointer; }
+#meteo-suggestions li { padding: 4px 6px; font-size: 13px; cursor: pointer; }
 #meteo-suggestions li:hover { background: var(--cyan-faible); color: var(--or); }
-#meteo { flex: 1; min-height: 0; overflow-y: auto; font-size: 13px; }
+#meteo { flex: 1; min-height: 0; overflow-y: auto; font-family: "Segoe UI", sans-serif; font-size: 14px; }
 .meteo-lieu { color: var(--or); letter-spacing: 2px; margin-bottom: 6px; }
 .meteo-actuel { display: flex; align-items: center; gap: 12px;
                 cursor: pointer; padding: 4px; border: 1px solid transparent; }
@@ -281,25 +345,25 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .meteo-details { margin: 6px 0 10px; opacity: 0.85; line-height: 1.4; }
 .meteo-jours { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px;
                padding-top: 8px; border-top: 1px solid var(--cyan-doux); }
-.meteo-jour { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px;
+.meteo-jour { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px;
               padding: 4px 0; cursor: pointer; border: 1px solid transparent; }
 .meteo-jour:hover, .meteo-actuel:hover { background: var(--cyan-faible); }
 .meteo-jour.choisi, .meteo-actuel.choisi { background: var(--cyan-faible); border-color: var(--cyan-doux); }
 .meteo-max { color: var(--texte); }
 .meteo-min { opacity: 0.55; }
 .meteo-heures { margin-top: 10px; border-top: 1px dashed var(--cyan-doux); }
-.meteo-titre-heures { margin: 8px 0 6px; color: var(--or); font-size: 11px; letter-spacing: 2px; }
-.meteo-heures table { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
-.meteo-heures th { padding: 2px 4px; text-align: left; font-weight: normal; letter-spacing: 1px; opacity: 0.6; }
+.meteo-titre-heures { margin: 8px 0 6px; color: var(--or); font-size: 12px; letter-spacing: 2px; }
+.meteo-heures table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.meteo-heures th { padding: 2px 4px; text-align: left; font-weight: normal; letter-spacing: 1px; opacity: 0.75; }
 .meteo-heures td { padding: 2px 4px; white-space: nowrap; vertical-align: middle;
                    border-top: 1px solid rgba(0, 229, 255, 0.08); }
 .meteo-heures .icone-meteo.petite { width: 18px; height: 18px; vertical-align: middle; }
 .meteo-heures tr.gel td { background: rgba(120, 180, 255, 0.1); }
-.badge-gel { margin-left: 4px; padding: 0 4px; font-size: 9px; color: var(--fond); background: #8fc6ff; }
+.badge-gel { margin-left: 4px; padding: 0 4px; font-size: 10px; color: var(--fond); background: #8fc6ff; }
 .fleche-vent { width: 10px; height: 10px; vertical-align: middle; fill: none;
                stroke: var(--cyan); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.meteo-source { margin-top: 6px; font-size: 10px; opacity: 0.6; }
-.meteo-lien { display: block; margin-top: 10px; font-size: 11px; letter-spacing: 2px; }
+.meteo-source { margin-top: 6px; font-size: 11px; opacity: 0.75; }
+.meteo-lien { display: block; margin-top: 10px; font-size: 12px; letter-spacing: 2px; }
 .icone-meteo .brume { animation: brume 4s ease-in-out infinite; }
 .icone-meteo .brume.decale { animation-delay: -2s; }
 @keyframes brume { 50% { transform: translateX(2px); } }
@@ -311,7 +375,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .icone-meteo .rayons { transform-origin: 12px 12px; animation: tourne 20s linear infinite; }
 
 /* ---------- Bouton de la carte de la mémoire ---------- */
-#carte-memoire { width: 100%; margin-top: 10px; padding: 6px; font-size: 11px; letter-spacing: 3px;
+#carte-memoire { width: 100%; margin-top: 10px; padding: 6px; font-size: 12px; letter-spacing: 3px;
                  color: var(--or); background: transparent; border: 1px solid var(--or-doux); box-shadow: none; }
 #carte-memoire:hover { background: rgba(255, 198, 92, 0.1); }
 
@@ -327,23 +391,17 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
               background: rgba(1, 4, 9, 0.92); border: 1px solid var(--cyan); }
 #bulle-info.visible { display: block; }
 
+/* ---------- Ta position, sous le radar ---------- */
+#position { flex: none; margin-top: 6px; text-align: center; font-size: 12px; line-height: 1.5; user-select: text; }
+#position-ville { color: var(--or); letter-spacing: 1px; }
+#position-coords { font-variant-numeric: tabular-nums; cursor: copy; opacity: 0.85; }
+#position-coords:hover { color: var(--cyan); opacity: 1; }
+#position-coords.copie::after { content: "  COPIÉ"; color: var(--or); letter-spacing: 2px; }
+
 /* ---------- Radar ---------- */
 .zone-radar { flex: 1; min-height: 0; container-type: size;
               display: flex; align-items: center; justify-content: center; }
-#radar { position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1; border-radius: 50%;   /* le plus grand cercle qui tient */
-         overflow: hidden; border: 1px solid var(--cyan-doux);
-         background:
-           radial-gradient(circle, transparent 32%, rgba(0, 229, 255, 0.2) 33% 34%, transparent 35% 65%,
-                           rgba(0, 229, 255, 0.2) 66% 67%, transparent 68%),
-           linear-gradient(rgba(0, 229, 255, 0.2), rgba(0, 229, 255, 0.2)) center / 1px 100% no-repeat,
-           linear-gradient(rgba(0, 229, 255, 0.2), rgba(0, 229, 255, 0.2)) center / 100% 1px no-repeat; }
-#radar .balayage { position: absolute; inset: 0;
-                   background: conic-gradient(from 0deg, rgba(0, 229, 255, 0.45), transparent 60deg);
-                   animation: tourne 4s linear infinite; }
-.point { position: absolute; width: 6px; height: 6px; margin: -3px; border-radius: 50%;
-         background: var(--cyan); box-shadow: 0 0 8px var(--cyan); animation: point 3s ease-out forwards; }
-.point.or { background: var(--or); box-shadow: 0 0 10px var(--or); }
-@keyframes point { from { opacity: 1; transform: scale(1.6); } to { opacity: 0; transform: scale(0.6); } }
+#radar { display: block; width: min(100cqw, 100cqh); aspect-ratio: 1; }   /* le plus grand carré qui tient */
 
 /* ---------- Onde sonore ---------- */
 #onde { width: 400px; height: 60px; }

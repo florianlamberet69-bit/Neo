@@ -6,8 +6,20 @@ from dotenv import load_dotenv
 # Lit le fichier .env et met ta clé API à disposition du programme
 load_dotenv()
 
-# Le modèle de Claude utilisé comme "cerveau"
+# Le modèle de Claude utilisé comme "cerveau" au premier démarrage
+# (ensuite, ton choix fait dans l'interface est retenu dans data/reglages.json)
 MODELE = "claude-opus-5-5"
+
+# Les IA entre lesquelles tu peux choisir, avec leurs prix officiels en dollars par million de tokens
+# (envoyés, reçus, relus depuis le cache). Haiku : prix valable jusqu'à 100 000 tokens par demande.
+MODELES = {
+    "claude-haiku-5-5":  {"nom": "Haiku 5.5",  "role": "rapide, éco",  "prix": (0.10, 0.50, 0.01)},
+    "claude-sonnet-5-5": {"nom": "Sonnet 5.5", "role": "équilibré",    "prix": (2, 10, 0.10)},
+    "claude-opus-5-5":   {"nom": "Opus 5.5",   "role": "polyvalent",   "prix": (4, 20, 0.20)},
+    "claude-fable-5-2":  {"nom": "Fable 5.2",  "role": "le plus fort", "prix": (8, 40, 0.20)},
+}
+PRIX_RECHERCHE_WEB = 10 / 1000       # 10 $ pour 1 000 recherches
+TAUX_EURO_SECOURS = 0.93             # 1 $ en euros, si le taux du jour est introuvable
 
 # Niveau de réflexion : "low" = rapide et économique, "high" = plus approfondi
 EFFORT = "low"
@@ -21,6 +33,8 @@ FICHIER_HISTORIQUE = DOSSIER_DATA / "historique.json"
 FICHIER_SOUVENIRS = DOSSIER_DATA / "souvenirs.json"
 FICHIER_NOTES = DOSSIER_DATA / "notes.json"
 FICHIER_AGENDA = DOSSIER_DATA / "agenda.json"
+FICHIER_CONSOMMATION = DOSSIER_DATA / "consommation.json"
+FICHIER_REGLAGES = DOSSIER_DATA / "reglages.json"
 
 # Rappels de l'agenda : combien de minutes avant, et si Néo le dit à voix haute
 RAPPEL_MINUTES = 15

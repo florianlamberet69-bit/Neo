@@ -122,6 +122,7 @@ async function chargerMeteo(lat, lon, nom) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lat: Number(lat), lon: Number(lon), ville: lieu.city || lieu.locality || "" }),
     }).catch(() => {});
+    afficherPosition({ ville: lieu.city || lieu.locality || "" });   // le nom de ta ville, sur le radar
   }
   afficherMeteo(m, lieu.city || lieu.locality || "Ta position");
 }
@@ -219,6 +220,8 @@ function localiser() {
   }
   navigator.geolocation.getCurrentPosition(
     (pos) => {
+      // Le radar affiche ta position précise (elle reste sur ton PC, rien n'est envoyé)
+      afficherPosition({ lat: pos.coords.latitude, lon: pos.coords.longitude, precision: pos.coords.accuracy });
       if (lieuChoisi) return;   // entre-temps, tu as choisi une ville : on ne l'écrase pas
       chargerMeteo(pos.coords.latitude, pos.coords.longitude)
         .catch(() => { zoneMeteo.textContent = "Météo indisponible (pas d'internet ?)."; });

@@ -10,7 +10,8 @@ from pathlib import Path
 import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
-from neo import agenda, assistant, config, evenements, memoire, meteo, oreille, parole_directe, voix
+from neo import (agenda, assistant, config, consommation, evenements, memoire, meteo, oreille,
+                 parole_directe, voix)
 from neo.mode_vocal import PAUSE, QUITTER, extraire_demande
 
 HOTE, PORT = "127.0.0.1", 5000          # 127.0.0.1 = ton PC uniquement
@@ -148,6 +149,22 @@ def position():
     if not all(isinstance(x, (int, float)) for x in (lat, lon)) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
         return jsonify(erreur="Position invalide."), 400
     meteo.position_actuelle = (round(lat, 2), round(lon, 2), ville[:80] if isinstance(ville, str) else "")
+    return jsonify(ok=True)
+
+
+@app.get("/consommation")
+def lire_consommation():
+    return jsonify(consommation.resume())
+
+
+@app.post("/modele")
+def changer_modele():
+    """Un clic sur une carte de l'interface : Néo passe sur cette IA."""
+    d = request.get_json(silent=True)
+    modele = d.get("modele") if isinstance(d, dict) else None
+    if not isinstance(modele, str) or not consommation.choisir_modele(modele):
+        return jsonify(erreur="IA inconnue."), 400
+    evenements.emettre("consommation")
     return jsonify(ok=True)
 
 

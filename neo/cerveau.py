@@ -3,7 +3,7 @@ from datetime import datetime
 
 import anthropic
 
-from neo import agenda, config, evenements, memoire, meteo, pc, personnalite
+from neo import agenda, config, consommation, evenements, memoire, meteo, pc, personnalite
 
 # La fiche "rubrique", commune aux outils memoriser et classer
 _RUBRIQUE = {
@@ -359,18 +359,27 @@ def repondre(conversation, souvenirs, vocal=False):
     textes = []
     sources = {}   # les pages web citées par Néo (adresse → titre)
 
+    # L'IA choisie dans l'interface, et ses réglages
+    modele = consommation.modele_actuel()
+    reglages = {}
+    recherche_web = RECHERCHE_WEB
+    if modele == "claude-haiku-5-5":
+        # Haiku : pas de modèle de secours, et seulement l'ancienne version de la recherche web
+        recherche_web = {**RECHERCHE_WEB, "type": "web_search_20250305"}
+    else:
+        # Si Claude refuse une demande, un autre modèle prend le relais
+        reglages = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+
     for _ in range(MAX_ETAPES):
         # "stream" = la réponse arrive morceau par morceau, comme quelqu'un qui tape
         with client.beta.messages.stream(
-            model=config.MODELE,
+            model=modele,
             max_tokens=config.MAX_TOKENS,
             output_config={"effort": config.EFFORT},
-            # Si Claude refuse une demande, un autre modèle prend le relais
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
             system=systeme,                    # la personnalité + la date + les souvenirs
-            tools=OUTILS + [RECHERCHE_WEB],    # nos outils + la recherche web
+            tools=OUTILS + [recherche_web],    # nos outils + la recherche web
             messages=messages,
+            **reglages,
         ) as stream:
             for evenement in stream:
                 # Un morceau de texte arrive → on l'annonce
@@ -383,6 +392,11 @@ def repondre(conversation, souvenirs, vocal=False):
                       and getattr(evenement.content_block, "name", None) == "web_search"):
                     evenements.emettre("recherche_debut")
             reponse = stream.get_final_message()
+
+        # On compte les tokens (au nom du modèle qui a vraiment répondu, en cas de relais)
+        servi = getattr(reponse, "model", None)
+        consommation.enregistrer(servi if servi in config.MODELES else modele, reponse.usage)
+        evenements.emettre("consommation")
 
         morceaux = []
         for bloc in reponse.content:

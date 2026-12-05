@@ -93,25 +93,172 @@ function dessinerOnde() {
 }
 if (!calme) dessinerOnde();
 
-// --- 4. Radar ---
+// --- 4. Radar (dessiné en continu sur un canvas) ---
 const radar = document.getElementById("radar");
+const rctx = radar.getContext("2d");
+const COULEURS_RADAR = ["#00e5ff", "#b45cff", "#ff4fd8", "#3dffa8"];   // cyan, violet, magenta, vert
+const TRAINEE = Math.PI / 2.5;                  // longueur de la traînée du balayage (72°)
+const pointsRadar = [];
+let tailleRadar = 0;
 
-// Fait apparaître un point sur le radar (doré = une recherche web)
+// Le canvas suit la taille de la fenêtre (net aussi sur les écrans haute définition)
+new ResizeObserver(() => {
+  tailleRadar = radar.clientWidth;
+  radar.width = radar.height = Math.round(tailleRadar * devicePixelRatio);
+  rctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+}).observe(radar);
+
+// Fait apparaître un point sur le radar (doré et plus gros = une recherche web)
 function pointRadar(important = false) {
-  const angle = Math.random() * 2 * Math.PI;
-  const distance = Math.random() * 42;          // en % du rayon, pour rester dans le cercle
-  const point = document.createElement("div");
-  point.className = important ? "point or" : "point";
-  point.style.left = 50 + distance * Math.cos(angle) + "%";
-  point.style.top = 50 + distance * Math.sin(angle) + "%";
-  radar.appendChild(point);
-  setTimeout(() => point.remove(), 3000);       // il s'efface après 3 secondes
+  pointsRadar.push({
+    angle: Math.random() * 2 * Math.PI, distance: 0.15 + Math.random() * 0.75, ne: performance.now(),
+    couleur: important ? "#ffc65c" : COULEURS_RADAR[Math.floor(Math.random() * COULEURS_RADAR.length)],
+    important, vie: important ? 7000 : 4500,
+  });
 }
-setInterval(pointRadar, 2500);                  // un petit point "d'ambiance" toutes les 2,5 s
+setInterval(pointRadar, 1800);                  // un point "d'ambiance" toutes les 1,8 s
+
+function anneauGradue(cx, cy, r, rotation, couleur) {
+  rctx.strokeStyle = couleur;
+  for (let i = 0; i < 72; i++) {                 // un trait tous les 5°, un grand tous les 30°
+    const a = rotation + (i * Math.PI) / 36, long = i % 6 === 0 ? 7 : 3;
+    rctx.globalAlpha = i % 6 === 0 ? 0.9 : 0.45;
+    rctx.beginPath();
+    rctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    rctx.lineTo(cx + Math.cos(a) * (r - long), cy + Math.sin(a) * (r - long));
+    rctx.stroke();
+  }
+  rctx.globalAlpha = 1;
+}
+
+function dessinerRadar(t) {
+  const s = tailleRadar, cx = s / 2, cy = s / 2, R = s / 2 - 16;
+  if (R > 10) {
+    const sec = t / 1000, balayage = (sec * 1.3) % (2 * Math.PI);
+    rctx.clearRect(0, 0, s, s);
+    rctx.lineWidth = 1;
+
+    // Le fond : un disque sombre avec un léger halo violet
+    const fond = rctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+    fond.addColorStop(0, "rgba(180, 92, 255, 0.14)");
+    fond.addColorStop(0.6, "rgba(0, 40, 60, 0.35)");
+    fond.addColorStop(1, "rgba(0, 229, 255, 0.08)");
+    rctx.fillStyle = fond;
+    rctx.beginPath(); rctx.arc(cx, cy, R, 0, 2 * Math.PI); rctx.fill();
+
+    // La grille : cercles et croix
+    rctx.strokeStyle = "rgba(0, 229, 255, 0.18)";
+    for (const f of [0.25, 0.5, 0.75]) { rctx.beginPath(); rctx.arc(cx, cy, R * f, 0, 2 * Math.PI); rctx.stroke(); }
+    rctx.beginPath();
+    rctx.moveTo(cx - R, cy); rctx.lineTo(cx + R, cy); rctx.moveTo(cx, cy - R); rctx.lineTo(cx, cy + R);
+    rctx.stroke();
+
+    // Les anneaux qui tournent : gradué (cyan), pointillés (violet), arcs (magenta)
+    anneauGradue(cx, cy, R, sec * 0.08, "#00e5ff");
+    rctx.strokeStyle = "rgba(180, 92, 255, 0.8)";
+    rctx.setLineDash([3, 6]);
+    rctx.lineDashOffset = -sec * 12;
+    rctx.beginPath(); rctx.arc(cx, cy, R * 0.88, 0, 2 * Math.PI); rctx.stroke();
+    rctx.setLineDash([]);
+    rctx.strokeStyle = "rgba(255, 79, 216, 0.75)";
+    rctx.lineWidth = 2;
+    for (let i = 0; i < 3; i++) {
+      const debut = -sec * 0.6 + (i * 2 * Math.PI) / 3;
+      rctx.beginPath(); rctx.arc(cx, cy, R * 0.62, debut, debut + 0.7); rctx.stroke();
+    }
+    rctx.lineWidth = 1;
+
+    // Le balayage : une traînée en dégradé cyan → violet, et sa ligne lumineuse
+    const trainee = rctx.createConicGradient(balayage - TRAINEE, cx, cy);
+    const fin = TRAINEE / (2 * Math.PI);
+    trainee.addColorStop(0, "rgba(180, 92, 255, 0)");
+    trainee.addColorStop(fin * 0.6, "rgba(180, 92, 255, 0.18)");
+    trainee.addColorStop(fin, "rgba(0, 229, 255, 0.55)");
+    trainee.addColorStop(Math.min(1, fin + 0.001), "rgba(0, 229, 255, 0)");
+    rctx.fillStyle = trainee;
+    rctx.beginPath(); rctx.moveTo(cx, cy); rctx.arc(cx, cy, R, balayage - TRAINEE, balayage); rctx.fill();
+    rctx.strokeStyle = "#00e5ff";
+    rctx.shadowColor = "#00e5ff"; rctx.shadowBlur = 8;
+    rctx.beginPath(); rctx.moveTo(cx, cy); rctx.lineTo(cx + Math.cos(balayage) * R, cy + Math.sin(balayage) * R);
+    rctx.stroke();
+
+    // Les points : ils s'illuminent quand le balayage passe dessus, et laissent une onde
+    for (let i = pointsRadar.length - 1; i >= 0; i--) {
+      const p = pointsRadar[i], age = t - p.ne;
+      if (age > p.vie) { pointsRadar.splice(i, 1); continue; }
+      const x = cx + Math.cos(p.angle) * p.distance * R, y = cy + Math.sin(p.angle) * p.distance * R;
+      const retard = (balayage - p.angle + 2 * Math.PI) % (2 * Math.PI);   // temps depuis le passage du balayage
+      const eclat = Math.max(0, 1 - retard / 1.2);
+      const fondu = Math.min(1, age / 300) * Math.min(1, (p.vie - age) / 800);
+      rctx.globalAlpha = fondu * (0.45 + 0.55 * eclat);
+      rctx.fillStyle = p.couleur; rctx.shadowColor = p.couleur; rctx.shadowBlur = 10;
+      rctx.beginPath(); rctx.arc(x, y, (p.important ? 3.5 : 2.2) + eclat * 1.5, 0, 2 * Math.PI); rctx.fill();
+      rctx.shadowBlur = 0;
+      rctx.strokeStyle = p.couleur;
+      for (let onde = 0; onde < (p.important ? 2 : 1); onde++) {      // l'onde qui s'élargit
+        const avance = ((age / 1600) + onde * 0.5) % 1;
+        rctx.globalAlpha = fondu * (1 - avance) * 0.8;
+        rctx.beginPath(); rctx.arc(x, y, 3 + avance * (p.important ? 18 : 11), 0, 2 * Math.PI); rctx.stroke();
+      }
+    }
+    rctx.globalAlpha = 1;
+
+    // Ta position au centre : un point doré qui pulse
+    const pouls = (Math.sin(sec * 3) + 1) / 2;
+    rctx.fillStyle = "#ffc65c"; rctx.shadowColor = "#ffc65c"; rctx.shadowBlur = 12;
+    rctx.beginPath(); rctx.arc(cx, cy, 3 + pouls, 0, 2 * Math.PI); rctx.fill();
+    rctx.shadowBlur = 0;
+    rctx.strokeStyle = `rgba(255, 198, 92, ${0.6 - pouls * 0.4})`;
+    rctx.beginPath(); rctx.arc(cx, cy, 6 + pouls * 6, 0, 2 * Math.PI); rctx.stroke();
+
+    // Les points cardinaux, et l'angle du balayage
+    rctx.font = "10px Bahnschrift, sans-serif";
+    rctx.textAlign = "center"; rctx.textBaseline = "middle";
+    rctx.fillStyle = "rgba(201, 246, 255, 0.85)";
+    for (const [lettre, a] of [["N", -Math.PI / 2], ["E", 0], ["S", Math.PI / 2], ["O", Math.PI]]) {
+      rctx.fillText(lettre, cx + Math.cos(a) * (R + 9), cy + Math.sin(a) * (R + 9));
+    }
+    const azimut = Math.round(((balayage + Math.PI / 2) * 180) / Math.PI) % 360;   // 0° = nord
+    rctx.font = "9px Bahnschrift, sans-serif";
+    rctx.fillStyle = "rgba(61, 255, 168, 0.9)";
+    rctx.fillText("AZ " + String(azimut).padStart(3, "0") + "° · SCAN ACTIF", cx, cy + R * 0.42);
+  }
+  if (calme) setTimeout(() => requestAnimationFrame(dessinerRadar), 1000);   // animations réduites
+  else requestAnimationFrame(dessinerRadar);
+}
+requestAnimationFrame(dessinerRadar);
+
+// Ta position sous le radar (envoyée par meteo.js) : ville + coordonnées, copiables d'un clic
+const positionRadar = {};
+const zoneCoords = document.getElementById("position-coords");
+
+function afficherPosition(infos) {
+  Object.assign(positionRadar, infos);
+  const { lat, lon, ville, precision } = positionRadar;
+  if (ville !== undefined) document.getElementById("position-ville").textContent = "◎ " + (ville || "Lieu inconnu");
+  if (lat === undefined) return;
+  const degres = (v, plus, moins) => Math.abs(v).toFixed(4).replace(".", ",") + "° " + (v >= 0 ? plus : moins);
+  zoneCoords.textContent = degres(lat, "N", "S") + " · " + degres(lon, "E", "O");
+  zoneCoords.title = "Cliquer pour copier" + (precision ? ` (précision : environ ${Math.round(precision)} m)` : "");
+}
+
+zoneCoords.addEventListener("click", async () => {
+  if (positionRadar.lat === undefined) return;
+  const texte = positionRadar.lat.toFixed(4) + ", " + positionRadar.lon.toFixed(4);   // format Google Maps
+  try {
+    await navigator.clipboard.writeText(texte);
+    zoneCoords.classList.add("copie");
+    setTimeout(() => zoneCoords.classList.remove("copie"), 1500);
+  } catch {
+    zoneCoords.title = "Copie impossible : sélectionne le texte et fais Ctrl+C";
+  }
+});
 
 // --- 7. Fenêtres : déplacer, replier, agrandir (et retenir ta disposition) ---
 const zone = document.querySelector("main");
 let premierPlan = 10;
+
+const onglets = document.querySelectorAll(".onglet");
 
 function sauverFenetre(f) {
   localStorage.setItem("fenetre-" + f.id, JSON.stringify({
@@ -120,14 +267,67 @@ function sauverFenetre(f) {
   }));
 }
 
+// Le nom de l'onglet s'allume en doré quand sa fenêtre est ouverte
+function majOnglets() {
+  for (const o of onglets) {
+    o.classList.toggle("ouvert", document.getElementById(o.dataset.fenetre).classList.contains("ouverte"));
+  }
+}
+
+// Le flou n'est mis que si au moins une fenêtre est au premier plan
+const majFlou = () => zone.classList.toggle("focus", Boolean(document.querySelector(".fenetre.active")));
+
+// Clic sur un onglet : sa fenêtre s'ouvre au milieu, en plus des autres (re-clic = la fermer)
+function basculerOnglet(f) {
+  if (f.classList.contains("ouverte")) {
+    f.classList.remove("ouverte", "active");
+  } else {
+    const decalage = 30 * document.querySelectorAll(".tiroir.ouverte").length;   // en cascade s'il y en a plusieurs
+    f.classList.add("ouverte", "active");
+    f.style.left = Math.max(0, (zone.clientWidth - f.offsetWidth) / 2 + decalage) + "px";
+    f.style.top = Math.max(0, (zone.clientHeight - f.offsetHeight) / 2 + decalage) + "px";
+    f.style.zIndex = ++premierPlan;
+  }
+  majFlou();
+  majOnglets();
+}
+
+for (const o of onglets) {
+  o.addEventListener("click", () => basculerOnglet(document.getElementById(o.dataset.fenetre)));
+}
+
+// Premier plan : une fenêtre cliquée rejoint le groupe net (Ctrl+clic = la retirer du groupe)
+function choisirFenetre(f, retirer) {
+  if (retirer) f.classList.toggle("active");
+  else f.classList.add("active");
+  majFlou();
+}
+
+// Un clic dans le vide (hors des fenêtres et des onglets) : les onglets se ferment, tout redevient net
+zone.addEventListener("pointerdown", (e) => {
+  if (e.target.closest(".fenetre, #menu")) return;
+  for (const t of document.querySelectorAll(".tiroir.ouverte")) t.classList.remove("ouverte");
+  for (const f of document.querySelectorAll(".fenetre.active")) f.classList.remove("active");
+  zone.classList.remove("focus");
+  majOnglets();
+});
+
 for (const f of document.querySelectorAll(".fenetre")) {
-  // On remet la fenêtre là où tu l'avais laissée
+  const tiroir = f.classList.contains("tiroir");     // fenêtre d'un onglet : elle s'ouvre toujours au milieu
+  // On remet la fenêtre comme tu l'avais laissée (pour un onglet : seulement sa taille)
   const memo = JSON.parse(localStorage.getItem("fenetre-" + f.id) || "null");
   if (memo) {
-    Object.assign(f.style, { left: memo.left, top: memo.top, width: memo.width, height: memo.height });
-    f.classList.toggle("replie", memo.replie);
+    Object.assign(f.style, { width: memo.width, height: memo.height });
+    if (!tiroir) {
+      Object.assign(f.style, { left: memo.left, top: memo.top });
+      f.classList.toggle("replie", memo.replie);
+    }
   }
-  f.addEventListener("pointerdown", () => { f.style.zIndex = ++premierPlan; });   // passe devant
+
+  f.addEventListener("pointerdown", (e) => {
+    f.style.zIndex = ++premierPlan;                 // passe devant
+    choisirFenetre(f, e.ctrlKey);
+  });
 
   const titre = f.querySelector("h2");
   titre.addEventListener("pointerdown", (e) => {
@@ -145,15 +345,19 @@ for (const f of document.querySelectorAll(".fenetre")) {
     const lacher = () => {
       titre.removeEventListener("pointermove", deplacer);
       titre.removeEventListener("pointerup", lacher);
-      if (!bouge) f.classList.toggle("replie");       // clic sans bouger = replier / déplier
+      if (!bouge && !e.ctrlKey && !tiroir) f.classList.toggle("replie");   // clic sans bouger = replier
       sauverFenetre(f);
     };
     titre.addEventListener("pointermove", deplacer);
     titre.addEventListener("pointerup", lacher);
   });
 
-  // Quand tu tires le coin pour agrandir, on retient la nouvelle taille
-  new ResizeObserver(() => sauverFenetre(f)).observe(f);
+  // Quand tu tires le coin pour agrandir, on retient la nouvelle taille.
+  // Fenêtre petite (moins de 220 px de haut) : on cache sa zone d'écriture
+  new ResizeObserver(() => {
+    if (!f.classList.contains("replie")) f.classList.toggle("petite", Boolean(f.style.height) && f.offsetHeight < 220);
+    sauverFenetre(f);
+  }).observe(f);
 }
 
 // Bouton ⟲ : on oublie la disposition et on recharge la page
@@ -161,6 +365,17 @@ document.getElementById("reinitialiser").addEventListener("click", () => {
   for (const f of document.querySelectorAll(".fenetre")) localStorage.removeItem("fenetre-" + f.id);
   location.reload();
 });
+
+// Boutons A− / A+ : la taille du texte des fenêtres (de 80 % à 150 %, retenue)
+let tailleTexte = Number(localStorage.getItem("taille-texte")) || 1;
+function appliquerTailleTexte(ecart) {
+  tailleTexte = Math.min(1.5, Math.max(0.8, Math.round((tailleTexte + ecart) * 10) / 10));
+  document.documentElement.style.setProperty("--taille-texte", tailleTexte);
+  localStorage.setItem("taille-texte", tailleTexte);
+}
+appliquerTailleTexte(0);
+document.getElementById("texte-moins").addEventListener("click", () => appliquerTailleTexte(-0.1));
+document.getElementById("texte-plus").addEventListener("click", () => appliquerTailleTexte(0.1));
 
 // --- 8. Plein écran ---
 document.getElementById("plein-ecran").addEventListener("click", () => {

@@ -7,16 +7,11 @@ const noyau = document.getElementById("noyau");
 const etat = document.getElementById("etat");
 const statut = document.getElementById("statut");
 const horloge = document.getElementById("horloge");
-const nbSouvenirs = document.getElementById("nb-souvenirs");
-const nbRecherches = document.getElementById("nb-recherches");
-const duree = document.getElementById("duree");
 const boutonMicro = document.getElementById("micro");
 let microActif = false;
 
 let bulleNeo = null;       // la bulle de Néo en train de s'écrire
 let sousTitres = false;    // true quand Néo parle : le texte s'affiche au rythme de la voix
-let recherches = 0;        // nombre de recherches web depuis l'ouverture
-let debutReponse = null;   // moment où tu as envoyé ton message
 
 // Écrit un nombre sur 2 chiffres : 7 → "07"
 const deuxChiffres = (n) => String(n).padStart(2, "0");
@@ -65,11 +60,6 @@ function ajouterSources(liste) {
   }
 }
 
-async function chargerSouvenirs() {
-  const souvenirs = await (await fetch("/souvenirs")).json();
-  nbSouvenirs.textContent = deuxChiffres(souvenirs.length);
-}
-
 async function chargerHistorique() {
   const messages = await (await fetch("/historique")).json();
   for (const m of messages) ajouterBulle(m.role === "user" ? "toi" : "neo", m.content);
@@ -85,7 +75,6 @@ flux.onmessage = (e) => {
     case "message_utilisateur":
       ajouterBulle("toi", a.texte);
       bulleNeo = null;
-      debutReponse = performance.now();   // on lance le chronomètre
       sousTitres = Boolean(a.vocal);
       break;
     case "texte":
@@ -96,10 +85,6 @@ flux.onmessage = (e) => {
       break;
     case "etat":
       changerEtat(a.etat);
-      if ((a.etat === "veille" || a.etat === "ecoute") && debutReponse !== null) {   // réponse terminée : on arrête le chrono
-        duree.textContent = ((performance.now() - debutReponse) / 1000).toFixed(1) + " s";
-        debutReponse = null;
-      }
       if (a.etat === "veille" || a.etat === "ecoute") sousTitres = false;
       break;
     case "parole_phrase":         // Néo commence à dire une phrase → on l'affiche
@@ -113,16 +98,13 @@ flux.onmessage = (e) => {
       break;
     case "recherche":
       ajouterRecherche(a.requete);
-      nbRecherches.textContent = deuxChiffres(++recherches);
       pointRadar(true);          // un point doré sur le radar
       break;
     case "souvenir_ajoute":
       ajouterBulle("systeme", "💾 Retenu : " + a.fait);
-      chargerSouvenirs();
       break;
     case "souvenir_oublie":
       ajouterBulle("systeme", "🗑️ Oublié : " + a.souvenir);
-      chargerSouvenirs();
       break;
     case "souvenir_classe":
       ajouterBulle("systeme", "🗂️ Rangé dans « " + a.rubrique + " » : " + a.souvenir);
@@ -154,6 +136,9 @@ flux.onmessage = (e) => {
     case "pc_action":
       ajouterBulle("systeme", "PC : " + a.texte);
       break;
+    case "consommation":
+      chargerConsommation();
+      break;
     case "rappel":
       ajouterBulle("systeme", "RAPPEL : " + a.texte);
       signalerRappel();
@@ -177,7 +162,8 @@ flux.onmessage = (e) => {
 function afficherMicro(actif) {
   microActif = actif;
   boutonMicro.classList.toggle("actif", actif);
-  boutonMicro.textContent = actif ? "🎤 MICRO : ON · dis « Néo »" : "🎤 MICRO : OFF";
+  document.getElementById("micro-etat").textContent = actif ? "ON" : "OFF";
+  boutonMicro.title = actif ? "Micro allumé : dis « Néo » puis ta demande" : "Micro éteint : clique pour l'allumer";
 }
 
 boutonMicro.addEventListener("click", async () => {
@@ -221,6 +207,5 @@ function mettreAJourHorloge() {
 setInterval(mettreAJourHorloge, 1000);
 
 mettreAJourHorloge();
-chargerSouvenirs();
 chargerHistorique();
 chargerEtatMicro();
