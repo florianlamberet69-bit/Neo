@@ -12,7 +12,7 @@
 // 3 minutes sans rien ; ses souvenirs s'allument dans le cerveau quand ils servent ; il grésille si la connexion se perd.
 // On peut aussi le tourner à la souris : il reste où tu le laisses.
 // Tests : ?avatar_angle= (figé) avec avatar_emotion=, avatar_rire, avatar_sommeil=, avatar_glitch=, avatar_eclair,
-//         avatar_ecart=, avatar_respire=, avatar_expression=, avatar_levres=, avatar_voix=, avatar_souris=x,y
+//         avatar_ecart=, avatar_respire=, avatar_expression=, avatar_levres=, avatar_bouche=, avatar_voix=, avatar_souris=x,y
 (() => {
   const toile = document.getElementById("avatar");
   if (!toile) return;
@@ -20,6 +20,7 @@
   const parametres = new URLSearchParams(location.search);
   const EXPRESSION = parametres.get("avatar_expression");          // (tests : forcer une expression)
   const LEVRES_TEST = parametres.has("avatar_levres") ? Number(parametres.get("avatar_levres")) : null;
+  const BOUCHE_TEST = parametres.has("avatar_bouche") ? Number(parametres.get("avatar_bouche")) : null;   // (ouverture 0..1)
   const VOIX_TEST = parametres.has("avatar_voix") ? Number(parametres.get("avatar_voix")) : null;
   const FIGE = parametres.has("avatar_angle") ? Number(parametres.get("avatar_angle")) : null;   // pour les tests
 
@@ -217,12 +218,46 @@
       if (Math.random() < 0.6) lien(pos, proche[0], 0.08, Math.random(), proche[1], 0.25);
     }
   }
+  // Le contour des lèvres : un trait fin (le bord des lèvres, avec l'arc de Cupidon en haut). Chaque point prend la
+  // place, la normale et le poids de mâchoire de la peau juste dessous : il suit la bouche quand elle bouge.
+  // (courbes mesurées sur le scan remodelé : bord du haut vers y -0,425 au centre, du bas vers -0,575, coins vers ±0,2)
+  const bordHautLevre = (ax) => -0.425 + 0.01 * Math.exp(-(((ax - 0.045) / 0.025) ** 2)) - 0.004 * Math.exp(-((ax / 0.015) ** 2))
+                                - 3.0 * Math.max(0, ax - 0.05) ** 2;
+  const bordBasLevre = (ax) => -0.575 + 1.75 * ax * ax;
+  function contourLevres(peau) {
+    const proche = (x, y) => {
+      let mieux = null, d = 1e9;
+      for (const q of peau) {
+        const e = (q[0][0] - x) ** 2 + (q[0][1] - y) ** 2 - 0.02 * q[0][2];   // (à égalité : la surface de devant)
+        if (e < d) { d = e; mieux = q; }
+      }
+      return mieux;
+    };
+    if (!peau.length) return;
+    for (const cote of [-1, 1]) {
+      for (let ax0 = 0; ax0 <= 0.205; ax0 += 0.0026) {
+        // le bord extérieur de chaque lèvre, puis leur bord intérieur (la fente de la bouche) : bouche fermée, les deux
+        // bords intérieurs se touchent ; quand il parle, celui du bas descend avec la mâchoire et la bouche s'ouvre
+        const fente = -0.49 - 0.25 * ax0 * ax0;
+        const [xb, yb] = retrecirBouche(cote * ax0, bordBasLevre(ax0), 0.7);
+        const poidsBas = (proche(xb, yb) || [0, 0, 0])[2];                  // (la lèvre du bas bouge d'un bloc)
+        for (const [y0, poids, interieur] of [[bordHautLevre(ax0), 0, 0], [bordBasLevre(ax0), poidsBas, 0],
+                                              [fente + 0.0025, 0, 1], [fente - 0.0025, poidsBas, 1]]) {
+          const [x, y] = retrecirBouche(cote * ax0, y0, 0.7);                // (les courbes ont été mesurées avant la réduction)
+          const q = proche(x, y);
+          if (!q) continue;
+          ajouter([x, y, q[0][2] + 0.003], q[1], interieur ? 0.66 : 0.65, poids);
+        }
+      }
+    }
+  }
   // ---------- 4. La fabrication (petit à petit : la tête se matérialise) ----------
   function* fabriquer(scan) {
     construireCarte(scan);
     yield;
     // a) La peau : lignes de scan et poussière
     let i = 0;
+    const autourBouche = [];                                         // (pour poser le contour des lèvres sur la peau)
     for (const s of scan) {
       const [x, y, z] = s.p;
       const morceau = eclat(s.p);                                     // le crâne qui part en morceaux
@@ -241,11 +276,13 @@
       const machoire = lisse(-0.53, -0.59, by) * (1 - lisse(-0.88, -1.02, by)) * lisse(0.1, 0.35, bz) * (1 - lisse(0.3, 0.5, Math.abs(bx)));
       const levre = Math.hypot(bx / 0.2, (by + 0.555) / 0.07) < 1 && bz > 0.6 ? 0.3 : 0;   // les lèvres
       ajouter(s.p, s.n, s.genre + levre, machoire);
+      if (z > 0.5 && Math.abs(x) < 0.27 && y < -0.33 && y > -0.68) autourBouche.push([s.p, s.n, machoire]);
       if (z < -0.35 && x < 0.25 && y > -0.7 && y < 0.5 && Math.random() < 0.05) ajouter(s.p, s.n, 3, Math.random());
       if (++i % 6000 === 0) yield;
     }
     globes();
     sourcils();
+    contourLevres(autourBouche);
     yield;
     // b) Le cerveau, l'anneau
     yield* cortex();
@@ -296,10 +333,13 @@
     x *= cou; z = -0.2 + (z + 0.2) * cou;
     z -= 0.035 * lisse(-0.62, -0.8, y) * lisse(0.3, 0.6, z);                  // menton moins avancé
     const nez = 1 - lisse(0.5, 1.0, Math.hypot(x / 0.2, (y + 0.15) / 0.27));
-    if (nez > 0) { z -= nez * Math.max(0, z - 0.56) * 0.6; x *= 1 - 0.4 * nez; y += nez * (y + 0.15) * -0.08; }   // nez plus petit et plus fin
+    // nez plus fin et un peu moins long, mais qui garde sa projection (pointe vers 0,80 au lieu de 0,86 sur le scan)
+    if (nez > 0) { z -= nez * Math.max(0, z - 0.62) * 0.25; x *= 1 - 0.3 * nez; y += nez * (y + 0.15) * -0.06; }
+    const arete = Math.exp(-(((y + 0.02) / 0.13) ** 2)) * Math.exp(-((x / 0.09) ** 2));
+    x *= 1 - 0.12 * arete;                                                     // arête du nez plus étroite
     z -= 0.035 * lisse(0.06, 0.13, y) * (1 - lisse(0.22, 0.32, y)) * (1 - lisse(0.3, 0.45, Math.abs(x))) * lisse(0.5, 0.58, z);  // arcade
     const levres = 1 - lisse(0.55, 1.0, Math.hypot(x / 0.23, (y + 0.55) / 0.11));
-    if (levres > 0) { z += 0.03 * levres; y += (y + 0.54) * 0.18 * levres; x *= 1 - 0.05 * levres; }   // lèvres pleines
+    if (levres > 0) { z += 0.018 * levres; y += (y + 0.54) * 0.18 * levres; x *= 1 - 0.05 * levres; }   // lèvres pleines
     for (const [cx, cy] of YEUX) {                                             // grands yeux
       const w = 1 - lisse(0.45, 1.0, Math.hypot((x - cx) / 0.14, (y - cy) / 0.1));
       if (w > 0) { x = cx + (x - cx) * (1 + 0.15 * w); y = cy + (y - cy) * (1 + 0.3 * w); }
@@ -310,9 +350,12 @@
     const devant = lisse(0.0, 0.25, z);
     z += 0.022 * pommette * devant; x *= 1 + 0.025 * pommette * devant;            // pommettes hautes
     const ailes = Math.exp(-(((y + 0.29) / 0.085) ** 2) - ((x / 0.22) ** 2));
-    x *= 1 - 0.27 * ailes;                                                          // ailes du nez resserrées
+    x *= 1 - 0.36 * ailes;                                                          // ailes du nez resserrées
     const pointe = Math.exp(-(((y + 0.24) / 0.06) ** 2) - ((x / 0.07) ** 2));
-    y += 0.012 * pointe * lisse(0.55, 0.72, z);                                    // pointe du nez un peu relevée
+    y += 0.022 * pointe * lisse(0.55, 0.72, z);                                    // pointe du nez un peu relevée
+    x *= 1 - 0.12 * pointe * lisse(0.6, 0.75, z);                                  // et plus fine
+    const creuxArete = Math.exp(-(((y + 0.07) / 0.06) ** 2) - ((x / 0.06) ** 2)) * lisse(0.62, 0.72, z);
+    z -= 0.012 * creuxArete;                                                       // l'arête très légèrement creusée
     // angles de la mâchoire plus fins, joues un peu creusées sous les pommettes, menton mieux dessiné
     const angleMachoire = Math.exp(-(((y + 0.68) / 0.16) ** 2) - (((ax - 0.42) / 0.14) ** 2)) * lisse(-0.45, 0.1, z);
     x *= 1 - 0.07 * angleMachoire;
@@ -327,7 +370,14 @@
     x *= 1 - 0.04 * lisse(-0.05, 0.35, y) * (1 - oreille);
     y += 0.085 * bas;                                                          // bas du visage plus court
     z -= 0.05 * lisse(-0.2, -0.7, y) * lisse(0.15, 0.5, z);                    // et moins saillant de profil
+    [x, y] = retrecirBouche(x, y, z);
     return affinerNuque([x, y, z]);
+  }
+  // La bouche, plus petite (elle était trop grande pour le visage) : moins large, un peu moins haute
+  const BOUCHE = { y: -0.49, largeur: 0.15, hauteur: 0.1 };
+  function retrecirBouche(x, y, z) {
+    const zb = Math.exp(-((x / 0.3) ** 2) - (((y - BOUCHE.y) / 0.13) ** 2)) * lisse(0.35, 0.6, z);
+    return [x * (1 - BOUCHE.largeur * zb), BOUCHE.y + (y - BOUCHE.y) * (1 - BOUCHE.hauteur * zb)];
   }
   // La nuque : le scan d'origine (un homme) a un cou épais qui descend tout droit du crâne. On la creuse sous
   // l'os du crâne, puis elle redescend en pente douce vers les épaules (profils mesurés : arrière d'origine → voulu).
@@ -430,16 +480,34 @@
       }
     }
   }
-  // Les sourcils : sur l'arcade, une fine bande de points arquée et effilée vers la tempe
+  // Les sourcils : de vrais poils, posés sur l'arcade. Ils commencent au-dessus du coin intérieur de l'œil et
+  // dépassent son coin extérieur ; l'arc est aux deux tiers. Côté nez les poils se dressent, puis ils se couchent
+  // vers la tempe ; épais au départ, effilés au bout. (type 6.35 ; valeur = 0 à la racine → 1 à la pointe)
+  const SOURCIL = { debut: OEIL_X - AMANDE[0] - 0.012, fin: OEIL_X + AMANDE[0] + 0.05, bas: OEIL_Y + AMANDE[1] * ARC + 0.03 };
+  function ligneSourcil(u) {                                             // hauteur du milieu du sourcil (u : 0 nez → 1 tempe)
+    const SOMMET = 0.66;
+    return u < SOMMET ? SOURCIL.bas + 0.006 + 0.03 * Math.sin((u / SOMMET) * Math.PI / 2)
+                      : SOURCIL.bas + 0.036 - 0.042 * ((u - SOMMET) / (1 - SOMMET)) ** 1.4;
+  }
   function sourcils() {
+    const largeur = SOURCIL.fin - SOURCIL.debut;
     for (const cote of [-1, 1]) {
-      for (let k = 0; k < 800; k++) {
-        const u = Math.random();                                             // 0 = côté du nez, 1 = vers la tempe
-        const x = cote * (0.085 + u * 0.23);
-        const epais = 0.011 * (1 - 0.65 * u);
-        const y = 0.028 + 0.035 * Math.sin(Math.min(1, u * 1.35) * Math.PI * 0.75) - 0.025 * u * u + (Math.random() - 0.5) * epais;
-        const c = surCasque(y, angleDe(x, 0.55), -0.006);
-        if (c) ajouter(c[0], c[1], 6.3, 0);
+      for (let k = 0; k < 300; k++) {
+        const u = Math.random() ** 0.9;                                      // (un peu plus dense côté nez)
+        const epais = 0.017 * (1 - u) + 0.005 * u;
+        const v = (Math.random() - 0.5) * 2;                                // -1 bas … +1 haut du sourcil
+        const x0 = SOURCIL.debut + u * largeur, y0 = ligneSourcil(u) + v * epais / 2;
+        // l'angle du poil : dressé au départ, puis couché le long du sourcil (les poils du haut et du bas se croisent)
+        const pente = (ligneSourcil(Math.min(1, u + 0.02)) - ligneSourcil(Math.max(0, u - 0.02))) / (0.04 * largeur);
+        const couche = Math.atan(pente) - 0.12 * v;
+        const theta = u < 0.12 ? 1.25 : u < 0.4 ? 1.25 + (couche - 1.25) * lisse(0.12, 0.4, u) : couche;
+        const long = (0.011 + 0.008 * Math.sin(Math.min(1, u * 1.6) * Math.PI / 2) - 0.006 * lisse(0.75, 1, u)) * (0.8 + 0.4 * Math.random());
+        for (let j = 0; j <= 5; j++) {
+          const t = j / 5, courbe = -0.15 * t * t;                          // (le poil se recourbe un peu vers le bas)
+          const x = x0 + Math.cos(theta + courbe) * long * t, y = y0 + Math.sin(theta + courbe) * long * t;
+          const c = surCasque(y, angleDe(cote * x, 0.55), -0.007);
+          if (c) ajouter(c[0], c[1], 6.35, t);
+        }
       }
     }
   }
@@ -462,6 +530,16 @@
     uniform vec4 uAmande;                   // l'ouverture de l'œil : demi-largeur, demi-hauteur, courbe de la paupière
     uniform vec4 uEclairs[4];               // souvenirs qui s'allument : position, âge en secondes (< 0 : rien)
     varying vec3 vCouleur;
+    // Les lèvres : la zone entre leurs deux bords (mêmes courbes que le contour, bouche réduite comprise)
+    float dansLevres(vec3 q) {
+      if (q.z < 0.5) return 0.0;
+      float ax = abs(q.x) / 0.85, y = -0.49 + (q.y + 0.49) / 0.9;
+      float haut = -0.425 + 0.01 * exp(-pow((ax - 0.045) / 0.025, 2.0)) - 0.004 * exp(-pow(ax / 0.015, 2.0))
+                   - 3.0 * pow(max(0.0, ax - 0.05), 2.0);
+      float bas = -0.575 + 1.75 * ax * ax;
+      return smoothstep(0.004, -0.004, y - haut) * smoothstep(-0.004, 0.004, y - bas) * (1.0 - smoothstep(0.195, 0.21, ax));
+    }
+    const vec3 ROSE_LISERE = vec3(0.92, 0.28, 0.78);   // le liseré du côté droit : un rose qui tire sur le violet
     float hasard(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
     void main() {
       float type = aInfo.x, g = aInfo.y;
@@ -480,23 +558,23 @@
         if (p.z > 0.3) {                                                // le sourire : coins de la bouche et pommettes qui montent
           float ax = abs(aPos.x), ay = aPos.y;
           // les lèvres s'étirent en courbe : plus on va vers les coins, plus elles montent et s'écartent
-          float bande = exp(-pow((ay + 0.56) / 0.085, 2.0)) * (1.0 - smoothstep(0.24, 0.36, ax));
-          float courbe = pow(min(ax / 0.22, 1.15), 2.0) * bande;
-          float coins = exp(-pow((ax - 0.22) / 0.07, 2.0) - pow((ay + 0.56) / 0.06, 2.0));       // les coins, creusés
+          float bande = exp(-pow((ay + 0.56) / 0.085, 2.0)) * (1.0 - smoothstep(0.2, 0.31, ax));
+          float courbe = pow(min(ax / 0.187, 1.15), 2.0) * bande;
+          float coins = exp(-pow((ax - 0.187) / 0.06, 2.0) - pow((ay + 0.56) / 0.06, 2.0));       // les coins, creusés
           float joues = exp(-pow((ax - 0.32) / 0.12, 2.0) - pow((ay + 0.3) / 0.11, 2.0));        // les pommettes
           float sillon = exp(-pow((ax - 0.27) / 0.05, 2.0) - pow((ay + 0.45) / 0.1, 2.0));       // le pli du sourire
           p += vec3(sign(aPos.x) * (0.026 * courbe + 0.008 * joues),
                     0.05 * courbe + 0.012 * coins + 0.02 * joues + 0.008 * sillon,
                     -0.018 * coins + 0.026 * joues - 0.01 * sillon) * uSourire;
           // la forme des lèvres selon le son : étirées (i, é) ou arrondies et avancées (o, u, ou)
-          float zoneBouche = exp(-pow((ay + 0.56) / 0.1, 2.0)) * (1.0 - smoothstep(0.2, 0.34, ax));
+          float zoneBouche = exp(-pow((ay + 0.56) / 0.1, 2.0)) * (1.0 - smoothstep(0.17, 0.29, ax));
           float etire = max(uLevres, 0.0), rond = max(-uLevres, 0.0);
           p.x *= 1.0 + zoneBouche * (0.07 * etire - 0.17 * rond);
           p.z += zoneBouche * 0.022 * rond * (1.0 - smoothstep(0.0, 0.22, ax));
         }
       }
       if (type > 6.2 && type < 6.4) {                                   // les sourcils : levés quand il t'écoute, froncés quand il réfléchit
-        float interieur = smoothstep(0.32, 0.1, abs(p.x));
+        float interieur = smoothstep(0.36, 0.14, abs(p.x));
         p.y += uSourcil > 0.0 ? uSourcil * 0.02 * (0.6 + 0.4 * interieur) : uSourcil * 0.03 * interieur;
         p.x += sign(p.x) * min(uSourcil, 0.0) * 0.014 * interieur;
       }
@@ -583,7 +661,7 @@
         alpha = fract(type) > 0.3 ? (0.03 + 0.9 * uVoix) * (1.0 - 0.6 * g) : 0.12 + 0.45 * uVoix;
       } else if (type > 14.5) {                           // les éclats du crâne : la matière de la peau, bords lumineux
         float f = fract(type);
-        couleur = mix(couleur, vec3(1.0, 0.22, 0.55), rose);
+        couleur = mix(couleur, ROSE_LISERE, rose);
         float lum = 0.035 + 0.26 * cle + 0.75 * pow(bord, 2.4) + 0.5 * scan;
         if (ndv < 0.0) lum *= 0.3;
         if (f > 0.5) { couleur = vec3(0.45, 0.35, 0.9); lum = 0.35; }                 // la tranche de l'os
@@ -623,7 +701,7 @@
         alpha = (aPos.z > 0.5 ? 0.9 : 0.28 * tiret) * (ndv > 0.0 ? 1.0 : 0.3);
       } else if (type > 8.5) {                            // les yeux : ils s'allument quand Néo t'écoute
         if (fract(type) < 0.5) {                          // le globe : la même matière que la peau…
-          couleur = mix(couleur, vec3(1.0, 0.22, 0.55), rose);
+          couleur = mix(couleur, ROSE_LISERE, rose);
           float lum = (0.03 + 0.16 * cle) * (1.0 - smoothstep(0.7, 1.1, g));   // le blanc, discret, qui s'efface vers les coins
           float th = g;                                   // (angle depuis l'axe du regard)
           float azimut = atan(aPos.y - uGlobe.y, aPos.x - sign(aPos.x) * uGlobe.x);
@@ -649,7 +727,7 @@
             couleur = vec3(0.5, 0.55, 0.95);
             alpha *= 0.26 * (0.3 + 0.7 * g) * (0.3 + 0.7 * coin);
           } else {                                        // la peau des paupières
-            couleur = mix(couleur, vec3(1.0, 0.22, 0.55), rose);
+            couleur = mix(couleur, ROSE_LISERE, rose);
             float lum = 0.035 + 0.24 * cle + 0.45 * pow(bord, 2.4);
             if (f9 > 0.75) {
               float trait = smoothstep(0.045, 0.0, g) * coin;                    // le bord des cils : un trait fin
@@ -666,22 +744,40 @@
         }
       } else if (type < 2.5) {                            // la peau : lignes de scan lumineuses
         float levre = step(0.2, fract(type));
-        couleur = mix(couleur, vec3(1.0, 0.22, 0.55), max(rose, 0.75 * levre));
+        bool traitLevres = abs(type - 0.655) < 0.01;                  // (0.65 bord extérieur, 0.66 bord intérieur)
+        couleur = mix(couleur, ROSE_LISERE, rose);
+        float teinteLevres = dansLevres(aPos);                          // les lèvres : lilas, comme le bord des iris
+        couleur = mix(couleur, vec3(0.6, 0.42, 1.0), 0.8 * teinteLevres);
         float narines = smoothstep(0.2, 0.1, abs(aPos.x)) * smoothstep(0.1, 0.03, abs(aPos.y + 0.3)) * step(0.4, aPos.z);
         float sousOeil = exp(-pow((abs(aPos.x) - 0.234) / 0.1, 2.0) - pow((aPos.y + 0.1) / 0.035, 2.0)) * step(0.35, aPos.z);
         float lum = 0.035 + 0.26 * cle + (0.75 * pow(bord, 2.4) + 0.9 * smoothstep(0.8, 0.97, bord)) * (1.0 - 0.8 * narines) * (1.0 - 0.6 * sousOeil);   // intérieur sombre, contour net
-        lum *= 1.0 + 0.9 * levre;
-        if (type > 0.5 && type < 1.5) lum *= 0.55;                        // méridiens plus discrets
+        lum *= 1.0 + 0.55 * teinteLevres;
+        if (aPos.z > 0.45) {                                              // le relief de la bouche (mesuré sur le scan)
+          float ax = abs(aPos.x);
+          float jonction = exp(-pow((aPos.y + 0.495 + 1.65 * aPos.x * aPos.x) / 0.013, 2.0)) * (1.0 - smoothstep(0.13, 0.19, ax));
+          float sousLevre = exp(-pow((aPos.y + 0.63) / 0.025, 2.0)) * (1.0 - smoothstep(0.06, 0.16, ax));     // le creux du menton
+          float philtrum = exp(-pow((ax - 0.035) / 0.012, 2.0)) * smoothstep(-0.41, -0.37, aPos.y) * (1.0 - smoothstep(-0.34, -0.31, aPos.y));
+          lum *= (1.0 - 0.8 * jonction) * (1.0 - 0.35 * sousLevre) * (1.0 + 0.35 * philtrum);
+        }
+        if (type > 0.5 && type < 1.5 && !traitLevres) lum *= 0.55;       // méridiens plus discrets
         if (type > 1.5) lum *= 0.45 + 0.55 * step(0.93, fract(hasard(p) + uTemps * 0.15));   // poussière qui scintille
         float flux = smoothstep(0.82, 1.0, fract(p.y * 2.2 - uTemps * 0.35)); // une onde de lumière qui parcourt la tête
         lum *= 1.0 + 0.45 * flux;
         if (ndv < 0.0) lum *= 0.22;                                       // l'arrière, vu à travers
+        if (traitLevres) {                                                // le contour des lèvres : un trait fin, rosé
+          couleur = vec3(0.72, 0.58, 1.0);
+          lum = ndv > 0.0 ? 0.42 * smoothstep(0.183, 0.145, abs(aPos.x)) : 0.0;
+          if (type > 0.655) { couleur = vec3(0.55, 0.4, 0.95); lum *= 0.5 + 0.8 * min(1.0, uBouche * 3.0); }   // la fente : discrète fermée, plus nette ouverte
+        }
         lum += 0.7 * scan;
         alpha *= lum * smoothstep(-1.78, -1.4, p.y - uFlotte);            // le buste s'efface vers le bas
       } else if (type > 4.5 && type < 5.5) {             // le sol
         float onde = uVoix * smoothstep(0.55, 1.0, sin(length(p.xz) * 8.0 - uTemps * 5.0));
         alpha = (0.2 + 0.9 * onde) * smoothstep(2.5, 0.5, length(p.xz));
         couleur = mix(vec3(0.18, 0.7, 0.7), vec3(0.6, 0.5, 1.0), onde);
+      } else if (type > 6.32 && type < 6.4) {            // les poils des sourcils : fins, plus clairs vers la pointe
+        couleur = mix(vec3(0.35, 0.55, 0.95), vec3(0.4, 0.95, 0.9), g);
+        alpha = (ndv > 0.0 ? 0.03 : 0.003) * (1.0 - 0.55 * g);
       } else if (type > 5.5 && type < 6.5) {             // lumières cyan (circuits, anneaux)
         couleur = vec3(0.25, 1.0, 0.85);
         alpha = ndv > 0.0 ? 1.15 : 0.12;
@@ -702,7 +798,7 @@
       vCouleur = mix(couleur, uTeinte, uMelange) * alpha * uLumiere;
       gl_PointSize = uTaille * (type > 14.5 ? 1.0 : type > 3.5 && type < 4.5 ? 1.8 : type > 5.5 && type < 7.5 ? 1.35 : type > 13.5 ? 0.85 : type > 12.5 ? (aNorm.z > 0.5 ? 2.4 : 1.5) * (1.0 + 1.6 * min(1.0, foyer)) : type > 11.5 ? 0.85 : type > 10.5 ? (aPos.z > 0.5 ? 1.6 : 1.0) : type > 8.5 ? 0.8 : 1.0) * (4.5 / clip.w);
       if (uPasse > 0.5) {                                 // passe de profondeur : seule la peau, en gros points, un peu reculée
-        if (type > 2.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; }
+        if (type > 2.5 || abs(type - 0.655) < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; }
         else { gl_Position = uPV * vec4(w + normalize(w - uOeil) * 0.07, 1.0); gl_PointSize *= 2.6; }
       }
     }`;
@@ -1290,6 +1386,7 @@
                              emotion && emotion.nom === "surpris" ? 0.18 * poidsEmotion.v : 0);
     }
     bouche += (cibleBouche - bouche) * (statique ? 1 : Math.min(1, dt * (cibleBouche > bouche ? 30 : 16)));
+    if (BOUCHE_TEST !== null) bouche = BOUCHE_TEST;
 
     // Le regard : vers toi (il compense la rotation de la tête), avec de petits mouvements d'yeux, parfois un coup
     // d'œil ailleurs (la tête suit un peu), et des clignements

@@ -549,7 +549,7 @@ document.getElementById("p-conversation").addEventListener("focusin", conversati
 
 // Un clic dans le vide (hors des fenêtres et des onglets) : les onglets se ferment, tout redevient net
 zone.addEventListener("pointerdown", (e) => {
-  if (e.target.closest(".fenetre, #menu")) return;
+  if (e.target.closest(".fenetre, #menu, #p-radar")) return;
   for (const t of document.querySelectorAll(".tiroir.ouverte")) t.classList.remove("ouverte");
   for (const f of document.querySelectorAll(".fenetre.active")) f.classList.remove("active");
   zone.classList.remove("focus");
@@ -626,8 +626,93 @@ document.getElementById("reinitialiser").addEventListener("click", () => {
     localStorage.removeItem("fenetre-" + f.id);
     localStorage.removeItem("opacite-" + f.id);
   }
+  localStorage.removeItem("radar-disposition");
   location.reload();
 });
+
+// --- Le radar (sans cadre) : on le déplace en le tirant, on change sa taille avec le coin ◢ ---
+// Le lieu et les coordonnées suivent : même place, taille proportionnelle. Disposition retenue.
+(() => {
+  const bloc = document.getElementById("p-radar");
+  if (!bloc) return;
+  const LARGEUR = 210, RAPPORT = 240 / 210, MIN = 110, MAX = 520;
+  const poignee = document.createElement("div");
+  poignee.className = "poignee-radar";
+  poignee.title = "Tirer pour agrandir ou réduire le radar";
+  poignee.textContent = "◢";
+  bloc.append(poignee);
+
+  function taille(l) {
+    l = Math.round(Math.max(MIN, Math.min(MAX, l)));
+    bloc.style.width = l + "px";
+    bloc.style.height = Math.round(l * RAPPORT) + "px";
+    bloc.style.setProperty("--echelle-radar", (l / LARGEUR).toFixed(3));
+  }
+  function garderDansLEcran() {
+    if (!bloc.style.left || !bloc.offsetWidth) return;
+    bloc.style.left = Math.max(0, Math.min(bloc.offsetLeft, zone.clientWidth - bloc.offsetWidth)) + "px";
+    bloc.style.top = Math.max(0, Math.min(bloc.offsetTop, zone.clientHeight - bloc.offsetHeight)) + "px";
+  }
+  const sauver = () => localStorage.setItem("radar-disposition", JSON.stringify(
+    { left: bloc.style.left, top: bloc.style.top, largeur: bloc.offsetWidth }));
+  const memo = JSON.parse(localStorage.getItem("radar-disposition") || "null");
+  if (memo) {
+    taille(memo.largeur || LARGEUR);
+    if (memo.left) Object.assign(bloc.style, { left: memo.left, top: memo.top, bottom: "auto" });
+    requestAnimationFrame(garderDansLEcran);
+  }
+  addEventListener("resize", garderDansLEcran);
+
+  // Le menu de gauche s'arrête au-dessus du radar quand le radar est sous lui (sinon il prend toute la hauteur)
+  const menu = document.getElementById("menu");
+  function ajusterMenu() {
+    if (!menu || surTelephone()) { if (menu) menu.style.maxHeight = ""; return; }
+    menu.style.maxHeight = "";
+    const m = menu.getBoundingClientRect(), r = bloc.getBoundingClientRect();
+    const dessous = r.width && r.left < m.right && r.right > m.left && r.top > m.top;
+    if (dessous) menu.style.maxHeight = Math.max(160, r.top - m.top - 12) + "px";
+  }
+  addEventListener("resize", ajusterMenu);
+  requestAnimationFrame(ajusterMenu);
+
+  // Glisser pour déplacer (un simple clic sur les coordonnées les copie toujours)
+  bloc.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || surTelephone()) return;
+    const agrandir = e.target === poignee;
+    const depart = { x: e.clientX, y: e.clientY, left: bloc.offsetLeft, top: bloc.offsetTop, largeur: bloc.offsetWidth };
+    let bouge = false;
+    try { bloc.setPointerCapture(e.pointerId); } catch { /* (événement simulé) */ }
+    const suivre = (ev) => {
+      const dx = ev.clientX - depart.x, dy = ev.clientY - depart.y;
+      if (!bouge && Math.hypot(dx, dy) < 5) return;
+      bouge = true;
+      bloc.classList.add("deplace");
+      if (agrandir) {                        // le coin haut-gauche reste en place
+        bloc.style.left = depart.left + "px"; bloc.style.top = depart.top + "px"; bloc.style.bottom = "auto";
+        taille(depart.largeur + Math.max(dx, dy / RAPPORT));
+      } else {
+        bloc.style.left = Math.min(Math.max(0, depart.left + dx), zone.clientWidth - 40) + "px";
+        bloc.style.top = Math.min(Math.max(0, depart.top + dy), zone.clientHeight - 40) + "px";
+        bloc.style.bottom = "auto";
+      }
+    };
+    const lacher = () => {
+      bloc.removeEventListener("pointermove", suivre);
+      bloc.removeEventListener("pointerup", lacher);
+      bloc.removeEventListener("pointercancel", lacher);
+      bloc.classList.remove("deplace");
+      if (bouge) { garderDansLEcran(); sauver(); ajusterMenu(); }
+    };
+    bloc.addEventListener("pointermove", suivre);
+    bloc.addEventListener("pointerup", lacher);
+    bloc.addEventListener("pointercancel", lacher);
+  });
+  // (après un glissement, le « clic » sur les coordonnées ne doit pas les copier)
+  let glisse = false;
+  bloc.addEventListener("pointermove", (e) => { if (e.buttons) glisse = bloc.classList.contains("deplace") || glisse; });
+  bloc.addEventListener("click", (e) => { if (glisse) { e.stopPropagation(); glisse = false; } }, true);
+  bloc.addEventListener("pointerdown", () => { glisse = false; }, true);
+})();
 
 // Boutons A− / A+ : la taille du texte des fenêtres (de 80 % à 150 %, retenue)
 let tailleTexte = Number(localStorage.getItem("taille-texte")) || 1;

@@ -108,7 +108,8 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 
 /* ---------- Les onglets : des noms en colonne, sans cadre, avec un tiret devant ---------- */
 #menu { position: absolute; left: 24px; top: 22px; z-index: 2; display: flex; flex-direction: column; gap: 6px;
-        max-height: calc(100% - 40px); overflow-y: auto; scrollbar-width: none; }
+        max-height: calc(100% - 40px); overflow-y: auto; scrollbar-width: thin;
+        scrollbar-color: color-mix(in srgb, var(--cyan) 35%, transparent) transparent; }   /* (raccourci par effets.js si le radar est dessous) */
 .onglet { padding: 4px 0; text-align: left; font-size: 14px; letter-spacing: 3px; text-transform: uppercase;
           color: var(--cyan); background: transparent; box-shadow: none; text-shadow: 0 0 8px var(--cyan-doux); }
 .onglet::before { content: "— "; color: var(--accent, var(--or)); text-shadow: 0 0 8px var(--accent, var(--or)); }
@@ -144,7 +145,14 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 
 /* Positions et tailles de départ */
 #p-recherches    { width: 380px; height: 300px; }
-#p-radar         { left: 18px; bottom: 18px; width: 210px; height: 250px; }
+#p-radar         { position: absolute; z-index: 2; left: 18px; bottom: 18px; width: 210px; height: 240px;
+                   display: flex; flex-direction: column; cursor: grab; touch-action: none; --echelle-radar: 1; }
+                   /* sans cadre ni titre : juste le radar et ta position ; on le tire pour le déplacer */
+#p-radar.deplace { cursor: grabbing; }
+#p-radar #position { font-size: calc(12px * var(--echelle-radar)); margin-top: calc(6px * var(--echelle-radar)); }
+.poignee-radar { position: absolute; right: 0; bottom: 0; padding: 2px 4px; font-size: 12px; line-height: 1;
+                 color: var(--violet); cursor: nwse-resize; opacity: 0; transition: opacity 0.2s; user-select: none; }
+#p-radar:hover .poignee-radar, #p-radar.deplace .poignee-radar { opacity: 0.8; }
 #p-conversation  { left: calc(100% - 358px); top: 18px; width: 340px; height: 380px; }
 
 /* ---------- Premier plan : la fenêtre choisie est nette et opaque, les autres floues ---------- */
