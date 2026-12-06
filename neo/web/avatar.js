@@ -313,9 +313,32 @@
     x *= 1 - 0.27 * ailes;                                                          // ailes du nez resserrées
     const pointe = Math.exp(-(((y + 0.24) / 0.06) ** 2) - ((x / 0.07) ** 2));
     y += 0.012 * pointe * lisse(0.55, 0.72, z);                                    // pointe du nez un peu relevée
+    // angles de la mâchoire plus fins, joues un peu creusées sous les pommettes, menton mieux dessiné
+    const angleMachoire = Math.exp(-(((y + 0.68) / 0.16) ** 2) - (((ax - 0.42) / 0.14) ** 2)) * lisse(-0.45, 0.1, z);
+    x *= 1 - 0.07 * angleMachoire;
+    const creux = Math.exp(-(((y + 0.42) / 0.1) ** 2) - (((ax - 0.4) / 0.1) ** 2)) * lisse(0.1, 0.4, z);
+    z -= 0.018 * creux; x *= 1 - 0.015 * creux;
+    const menton = Math.exp(-(((y + 0.86) / 0.09) ** 2) - ((x / 0.14) ** 2)) * lisse(0.3, 0.55, z);
+    z += 0.022 * menton;
     y += 0.085 * bas;                                                          // bas du visage plus court
     z -= 0.05 * lisse(-0.2, -0.7, y) * lisse(0.15, 0.5, z);                    // et moins saillant de profil
-    return [x, y, z];
+    return affinerNuque([x, y, z]);
+  }
+  // La nuque : le scan d'origine (un homme) a un cou épais qui descend tout droit du crâne. On la creuse sous
+  // l'os du crâne, puis elle redescend en pente douce vers les épaules (profils mesurés : arrière d'origine → voulu).
+  const NUQUE = [   // y, arrière d'origine, arrière voulu
+    [-0.4, -0.991, -0.99], [-0.5, -0.9, -0.84], [-0.6, -0.906, -0.66], [-0.7, -0.889, -0.54], [-0.8, -0.862, -0.48],
+    [-0.9, -0.812, -0.45], [-1.0, -0.773, -0.44], [-1.1, -0.827, -0.5], [-1.2, -0.92, -0.62], [-1.3, -1.03, -0.82],
+    [-1.4, -1.097, -1.0], [-1.5, -1.135, -1.135]];
+  const PIVOT_NUQUE = -0.12;
+  function affinerNuque([x, y, z]) {
+    if (z >= PIVOT_NUQUE || y > -0.4 || y < -1.5) return [x, y, z];
+    const i = Math.min(NUQUE.length - 2, Math.floor((-0.4 - y) / 0.1));
+    const t = (NUQUE[i][0] - y) / 0.1;
+    const avant = NUQUE[i][1] + (NUQUE[i + 1][1] - NUQUE[i][1]) * t, apres = NUQUE[i][2] + (NUQUE[i + 1][2] - NUQUE[i][2]) * t;
+    const k = (apres - PIVOT_NUQUE) / (avant - PIVOT_NUQUE);
+    const vers = lisse(PIVOT_NUQUE, PIVOT_NUQUE - 0.25, z);                 // (les côtés du cou bougent moins que l'arrière)
+    return [x * (1 - 0.06 * vers * (1 - k)), y, PIVOT_NUQUE + (z - PIVOT_NUQUE) * (1 + (k - 1) * (0.35 + 0.65 * vers))];
   }
 
   // Le scan : 10 octets par point (x, y, z en int16 ÷ 10000 ; normale en int8 ÷ 127 ; genre)
@@ -361,7 +384,7 @@
       }
       // la paupière supérieure : couvre le haut de l'amande ; valeur = 0 au bord des cils → 1 en haut (le pli vers 0,8)
       const RP = R + 0.004;
-      const bordCils = (dx) => AMANDE[1] * (0.62 * Math.sqrt(Math.max(0, 1 - (dx / AMANDE[0]) ** 2)) - 0.1) + 0.006 * (dx * cote / AMANDE[0]);
+      const bordCils = (dx) => AMANDE[1] * (0.62 * Math.sqrt(Math.max(0, 1 - (dx / AMANDE[0]) ** 2)) - 0.1) + 0.011 * (dx * cote / AMANDE[0]);   // (coin extérieur relevé)
       const surPaupiere = (dx, y, plus = 0) => {
         const zz = (RP + plus) ** 2 - dx * dx - y * y;
         return zz > 0 ? [c[0] + dx, c[1] + y, c[2] + Math.sqrt(zz)] : null;
@@ -388,7 +411,7 @@
       }
       // la paupière inférieure : une bande fine sur le bas de l'œil, la ligne d'eau à peine marquée
       for (let dx = -AMANDE[0]; dx <= AMANDE[0]; dx += 0.0032) {
-        const bas = -AMANDE[1] * 0.92 * Math.sqrt(Math.max(0, 1 - (dx / AMANDE[0]) ** 2));
+        const bas = -AMANDE[1] * 0.92 * Math.sqrt(Math.max(0, 1 - (dx / AMANDE[0]) ** 2)) + 0.006 * (dx * cote / AMANDE[0]);
         for (let e = 0; e <= 0.0091; e += 0.003) {
           const q = surPaupiere(dx, bas + e);
           if (q) ajouter(q, q.map((v, i) => (v - c[i]) / RP), 9.7, e / 0.009);
@@ -428,7 +451,7 @@
     uniform float uPasse;
     uniform vec3 uTeinte, uOeil;
     uniform mat3 uRotCorps;                 // le buste tourne moins que la tête
-    uniform float uRespire, uMiClos, uGlitch, uEcart, uLumiere;
+    uniform float uRespire, uMiClos, uGlitch, uEcart, uLumiere, uPupille;
     uniform vec4 uEclairs[4];               // souvenirs qui s'allument : position, âge en secondes (< 0 : rien)
     varying vec3 vCouleur;
     float hasard(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
@@ -594,11 +617,16 @@
           couleur = mix(couleur, vec3(1.0, 0.22, 0.55), rose);
           float lum = (0.03 + 0.16 * cle) * (1.0 - smoothstep(0.7, 1.1, g));   // le blanc, discret, qui s'efface vers les coins
           float th = g;                                   // (angle depuis l'axe du regard)
-          if (th < 0.19) {                                // … la pupille, sombre
+          float azimut = atan(aPos.y - uGlobe.y, aPos.x - sign(aPos.x) * uGlobe.x);
+          float pupille = 0.19 * uPupille;                // (elle s'élargit quand il est attentif, se serre au repos)
+          if (th < pupille) {                             // … la pupille, sombre
             lum *= 0.12;
-          } else if (th < 0.49) {                         // … l'iris, en couleur : bleu électrique, plus clair près de la pupille
-            couleur = mix(vec3(0.35, 0.5, 1.0), vec3(0.65, 0.9, 1.0), smoothstep(0.34, 0.2, th));
-            lum = (0.5 + 0.3 * cle) * uYeux;
+          } else if (th < 0.49) {                         // … l'iris : des fibres en rayons, un anneau clair autour de la pupille
+            float r = (th - pupille) / (0.49 - pupille);
+            float fibres = 0.75 + 0.25 * sin(azimut * 23.0 + 3.0 * sin(azimut * 7.0)) * sin(azimut * 41.0 + r * 4.0);
+            couleur = mix(vec3(0.3, 0.45, 1.0), vec3(0.7, 0.95, 1.0), smoothstep(0.45, 0.0, r));
+            couleur = mix(couleur, vec3(0.95, 0.85, 0.55), 0.35 * smoothstep(0.18, 0.0, r));   // (un éclat doré près de la pupille)
+            lum = (0.5 + 0.3 * cle) * uYeux * fibres * (1.0 - 0.35 * smoothstep(0.7, 1.0, r));
           } else if (th < 0.55) {                         // … son bord, violet
             couleur = vec3(0.62, 0.38, 1.0);
             lum = 0.75 * uYeux;
@@ -631,7 +659,8 @@
         float levre = step(0.2, fract(type));
         couleur = mix(couleur, vec3(1.0, 0.22, 0.55), max(rose, 0.75 * levre));
         float narines = smoothstep(0.2, 0.1, abs(aPos.x)) * smoothstep(0.1, 0.03, abs(aPos.y + 0.3)) * step(0.4, aPos.z);
-        float lum = 0.035 + 0.26 * cle + (0.75 * pow(bord, 2.4) + 0.9 * smoothstep(0.8, 0.97, bord)) * (1.0 - 0.8 * narines);   // intérieur sombre, contour net
+        float sousOeil = exp(-pow((abs(aPos.x) - 0.234) / 0.1, 2.0) - pow((aPos.y + 0.1) / 0.035, 2.0)) * step(0.35, aPos.z);
+        float lum = 0.035 + 0.26 * cle + (0.75 * pow(bord, 2.4) + 0.9 * smoothstep(0.8, 0.97, bord)) * (1.0 - 0.8 * narines) * (1.0 - 0.6 * sousOeil);   // intérieur sombre, contour net
         lum *= 1.0 + 0.9 * levre;
         if (type > 0.5 && type < 1.5) lum *= 0.55;                        // méridiens plus discrets
         if (type > 1.5) lum *= 0.45 + 0.55 * step(0.93, fract(hasard(p) + uTemps * 0.15));   // poussière qui scintille
@@ -701,7 +730,7 @@
   attribut("aNorm", 3, 12);
   attribut("aInfo", 2, 24);
   const u = {};
-  for (const nom of ["uRotCorps", "uRespire", "uMiClos", "uGlitch", "uEcart", "uLumiere", "uEclairs", "uPV", "uRot", "uTemps", "uBouche", "uScan", "uTaille", "uFlotte", "uMelange", "uTeinte", "uOeil", "uRegard", "uPaupiere", "uYeux", "uActivite", "uGlobe", "uPasse", "uSourcil", "uSourire", "uVoix", "uLevres"]) {
+  for (const nom of ["uPupille", "uRotCorps", "uRespire", "uMiClos", "uGlitch", "uEcart", "uLumiere", "uEclairs", "uPV", "uRot", "uTemps", "uBouche", "uScan", "uTaille", "uFlotte", "uMelange", "uTeinte", "uOeil", "uRegard", "uPaupiere", "uYeux", "uActivite", "uGlobe", "uPasse", "uSourcil", "uSourire", "uVoix", "uLevres"]) {
     u[nom] = gl.getUniformLocation(programme, nom);
   }
   gl.enable(gl.DEPTH_TEST);              // la peau cache ce qui est derrière elle (passe de profondeur)
@@ -802,7 +831,7 @@
     }
     return [borne(x, REGARD_X), borne(y, REGARD_Y)];
   }
-  let sourcil = 0, sourire = 0, voixFond = 0, levres = 0, ecart = 0, phaseRespire = 0, teteRegard = 0, teteCible = 0;
+  let sourcil = 0, sourire = 0, voixFond = 0, levres = 0, ecart = 0, pupille = 1, phaseRespire = 0, teteRegard = 0, teteCible = 0;
   const RESPIRE_TEST = parametres.has("avatar_respire") ? Number(parametres.get("avatar_respire")) : 0;
   const ECART_TEST = parametres.has("avatar_ecart") ? Number(parametres.get("avatar_ecart")) : null;
   // (matrices 3×3 rangées par lignes ; colonnes() les met dans l'ordre attendu par WebGL)
@@ -1292,7 +1321,11 @@
     const cibleSourire = Math.max(baseSourire * (1 - poidsEmotion.v) * (1 - sommeil) + emo.sourire, 1.1 * gestes.rire);
     sourcil += (cibleSourcil - sourcil) * (statique ? 1 : Math.min(1, dt * 5));
     sourire += (cibleSourire - sourire) * (statique ? 1 : Math.min(1, dt * 3));
-    const miClos = Math.min(0.85, Math.max(-0.2, emo.miClos + 0.32 * gestes.rire + 0.62 * sommeil));
+    // (au repos, la paupière couvre un peu le haut de l'iris : un regard doux plutôt que fixe)
+    const miClos = Math.min(0.85, Math.max(-0.2, 0.05 + emo.miClos + 0.32 * gestes.rire + 0.62 * sommeil));
+    const ciblePupille = (/ecoute|conversation/.test(etat) ? 1.18 : etat === "reflexion" ? 1.08 : 1.0)
+                       + (emotion && /joie|amuse|curieux/.test(emotion.nom) ? 0.1 * poidsEmotion.v : 0) - 0.15 * sommeil;
+    pupille += (ciblePupille - pupille) * (statique ? 1 : Math.min(1, dt * 1.2));
     const forme = formeVoix(maintenant);
     const formeSon = forme !== null ? forme : etat === "parole" ? 0.5 * Math.sin(t * 4.3) * Math.sin(t * 2.1 + 1) : 0;
     const cibleLevres = LEVRES_TEST !== null ? LEVRES_TEST : viseme ? 0.3 * formeSon + 0.7 * viseme.forme : formeSon;
@@ -1343,6 +1376,7 @@
     gl.uniform1f(u.uLevres, levres);
     gl.uniform1f(u.uRespire, respire);
     gl.uniform1f(u.uMiClos, miClos);
+    gl.uniform1f(u.uPupille, pupille);
     gl.uniform1f(u.uGlitch, glitch);
     gl.uniform1f(u.uEcart, ecart);
     gl.uniform1f(u.uLumiere, 1 - 0.45 * sommeil);
