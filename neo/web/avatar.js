@@ -117,7 +117,7 @@
   // des éclats se détachent et s'éloignent en flottant, de plus en plus loin, jusqu'au trou où l'on voit le cerveau.
   // Les éclats sont des cellules de Voronoï (en 3D) découpées dans la vraie surface du scan.
   const hauteurCoupe = (z, a) => 0.62 + 0.3 * (z - 0.6) + 0.02 * Math.sin(a * 7);
-  const BANDE = 0.26, CELLULE = 0.1, CENTRE_TETE = [0, 0.3, -0.12];
+  const BANDE = 0.3, CELLULE = 0.16, CENTRE_TETE = [0, 0.3, -0.12];
   const hachage = (i, j, k, n) => { const v = Math.sin(i * 127.1 + j * 311.7 + k * 74.7 + n * 19.3) * 43758.5453; return v - Math.floor(v); };
   function voronoi(p) {
     const c = p.map((v) => Math.floor(v / CELLULE));
@@ -137,12 +137,12 @@
     const v = voronoi(p), [ci, cj, ck] = v.cellule;
     const dc = v.centre[1] - hauteurCoupe(v.centre[2], angleDe(v.centre[0], v.centre[2]));
     const t = Math.max(0, Math.min(1.2, dc / BANDE));
-    if (d < 0 || t <= 0) return { intact: true, fissure: v.bord < 0.01 };           // fissures autour du trou
-    if (t >= 1 || hachage(ci, cj, ck, 7) < 0.85 * t ** 1.3) return "trou";        // les éclats déjà partis
+    if (d < 0 || t <= 0) return { intact: true, fissure: v.bord < 0.013 };           // fissures autour du trou
+    if (t >= 1.1 || hachage(ci, cj, ck, 7) < 0.6 * t ** 1.5) return "trou";        // les éclats déjà partis
     const dir = v.centre.map((c, i) => c - CENTRE_TETE[i]), l = Math.hypot(...dir);
-    const ecart = 0.015 + 0.24 * t ** 1.6;
+    const ecart = 0.02 + 0.3 * t ** 1.5;
     const deplacement = dir.map((c, i) => (c / l) * ecart + [0, 0.07, -0.05][i] * t * t);
-    return { deplacement, phase: hachage(ci, cj, ck, 9), bord: v.bord < 0.012, t };
+    return { deplacement, phase: hachage(ci, cj, ck, 9), bord: v.bord < 0.018, t };
   }
   // Le cerveau : deux hémisphères dont les plis (les circonvolutions) sont dessinés en lignes de lumière
   const CERVEAU = [0, 0.6, -0.32], RAYONS_CERVEAU = [0.56, 0.44, 0.62];
@@ -265,7 +265,7 @@
       if (morceau && !morceau.intact) {
         const q = s.p.map((c, k) => c + morceau.deplacement[k]);
         ajouter(q, s.n, morceau.bord ? 15.3 : 15, morceau.phase);
-        if (morceau.bord) ajouter(q.map((c, k) => c - s.n[k] * 0.03), s.n, 15.6, morceau.phase);   // l'épaisseur de l'os
+        if (morceau.bord) for (const e of [0.025, 0.05]) ajouter(q.map((c, k) => c - s.n[k] * e), s.n, 15.6, morceau.phase);   // l'épaisseur de l'os
         if (Math.random() < 0.012 * morceau.t) ajouter(q, s.n, 3, Math.random());                   // des débris
         if (++i % 6000 === 0) yield;
         continue;
@@ -662,10 +662,11 @@
       } else if (type > 14.5) {                           // les éclats du crâne : la matière de la peau, bords lumineux
         float f = fract(type);
         couleur = mix(couleur, ROSE_LISERE, rose);
-        float lum = 0.035 + 0.26 * cle + 0.75 * pow(bord, 2.4) + 0.5 * scan;
-        if (ndv < 0.0) lum *= 0.3;
-        if (f > 0.5) { couleur = vec3(0.45, 0.35, 0.9); lum = 0.35; }                 // la tranche de l'os
-        else if (f > 0.2) { couleur = mix(vec3(0.4, 1.0, 0.95), vec3(1.0, 0.45, 0.8), 0.5 + 0.5 * sin(g * 20.0 + uTemps)); lum = 0.9; }   // les cassures
+        float lum = 0.08 + 0.36 * cle + 0.95 * pow(bord, 2.0) + 0.6 * scan;
+        if (ndv < 0.0) lum *= 0.35;
+        float palpite = 0.75 + 0.25 * sin(uTemps * 2.2 + g * 6.2832);                // chaque éclat respire à son rythme
+        if (f > 0.5) { couleur = mix(vec3(0.5, 0.38, 1.0), vec3(0.3, 0.9, 1.0), 0.5 + 0.5 * sin(uTemps * 0.7 + g * 9.0)); lum = 0.55 * palpite; }   // la tranche de l'os
+        else if (f > 0.2) { couleur = mix(vec3(0.4, 1.0, 0.95), vec3(1.0, 0.45, 0.8), 0.5 + 0.5 * sin(g * 20.0 + uTemps)); lum = 1.25 * palpite; }   // les cassures
         alpha *= lum;
       } else if (type > 11.5) {                           // le cerveau et le réseau neuronal
         vec3 arcEnCiel = clamp(abs(fract(aNorm.y + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
@@ -678,22 +679,29 @@
           foyer += exp(-dist * dist / 0.005) * exp(-e.w * 0.5) * smoothstep(0.0, 0.15, e.w);
           onde += exp(-pow((dist - e.w * 0.45) / 0.05, 2.0)) * exp(-e.w * 0.9) + 0.12 * exp(-e.w * 2.5);
         }
+        // une vague de lumière qui part du centre du cerveau, plus souvent quand il réfléchit
+        float dc = length(aPos - vec3(0.0, 0.6, -0.32));
+        float vague = exp(-pow((dc - fract(uTemps * (0.22 + 0.25 * uActivite)) * 0.8) / 0.05, 2.0));
+        float eclair = step(0.975 - 0.03 * uActivite, fract(sin(floor(uTemps * 4.0) * 12.9 + aNorm.x * 917.3) * 43758.5));
         if (type < 12.5) {                                // les plis du cortex
           couleur = mix(vec3(0.5, 0.45, 1.0), vec3(0.2, 0.95, 0.9), 0.5 + 0.5 * sin(p.y * 7.0 + p.z * 4.0 + uTemps * 0.6));
           alpha = (0.2 + 0.55 * pow(bord, 1.6)) * (0.75 + 0.25 * sin(uTemps * 1.6 + g * 30.0)) + 0.35 * scan;
           couleur = mix(couleur, vec3(1.0, 0.85, 0.5), min(1.0, onde * 1.5));
-          alpha += 1.1 * onde;
+          couleur = mix(couleur, vec3(0.75, 1.0, 1.0), 0.6 * vague);
+          alpha = alpha * 1.3 + 1.1 * onde + 0.6 * vague;
         } else if (type < 13.5) {                         // les neurones : ils palpitent
           couleur = mix(teinteRubrique, vec3(1.0), 0.25 * aNorm.z);
-          alpha = (aNorm.z > 0.5 ? 1.3 : 0.55) * (0.6 + 0.4 * sin(uTemps * (1.6 + uActivite) + aNorm.x * 40.0));
+          alpha = (aNorm.z > 0.5 ? 1.8 : 0.9) * (0.6 + 0.4 * sin(uTemps * (1.6 + uActivite) + aNorm.x * 40.0));
           couleur = mix(couleur, vec3(1.0, 0.9, 0.6), min(1.0, foyer + 0.6 * onde));
-          alpha += 3.0 * foyer + 0.8 * onde;
+          couleur = mix(couleur, vec3(1.0), 0.7 * eclair + 0.4 * vague);              // des éclairs : un neurone qui s'allume d'un coup
+          alpha += 3.0 * foyer + 0.8 * onde + 2.5 * eclair + 1.2 * vague;
         } else {                                          // les connexions, et les influx qui y passent
-          float influx = smoothstep(0.9, 1.0, fract(g - uTemps * (0.25 + 0.35 * fract(aNorm.x * 7.0)) * (0.6 + uActivite) + aNorm.x));
-          couleur = mix(teinteRubrique, vec3(1.0), 0.4 * influx);
-          alpha = 0.1 + 0.18 * aNorm.z + influx * (0.35 + 0.9 * aNorm.z) * (0.5 + 0.5 * uActivite);
+          float influx = smoothstep(0.82, 1.0, fract(g - uTemps * (0.3 + 0.35 * fract(aNorm.x * 7.0)) * (0.7 + uActivite) + aNorm.x));
+          couleur = mix(teinteRubrique, vec3(1.0), 0.55 * influx);
+          alpha = 0.22 + 0.25 * aNorm.z + influx * (0.7 + 1.2 * aNorm.z) * (0.6 + 0.6 * uActivite);
           couleur = mix(couleur, vec3(1.0, 0.9, 0.6), min(1.0, foyer + onde));
-          alpha += 1.2 * foyer + 0.9 * onde;
+          couleur = mix(couleur, vec3(0.75, 1.0, 1.0), 0.5 * vague);
+          alpha += 1.2 * foyer + 0.9 * onde + 0.7 * vague;
         }
       } else if (type > 10.5) {                           // l'anneau : en pointillés, avec ses nœuds
         couleur = mix(vec3(0.3, 1.0, 0.9), vec3(0.75, 0.45, 1.0), 0.5 + 0.5 * sin(g * 2.0));
@@ -796,7 +804,7 @@
       if (parasite != 0.0) couleur = parasite > 0.0 ? vec3(1.0, 0.25, 0.7) : vec3(0.2, 0.7, 1.0);   // (bande parasitée)
       if (uGlitch > 0.001) alpha *= 1.0 - 0.5 * uGlitch * step(0.8, hasard(vec3(instant, bandeG, 3.0)));
       vCouleur = mix(couleur, uTeinte, uMelange) * alpha * uLumiere;
-      gl_PointSize = uTaille * (type > 14.5 ? 1.0 : type > 3.5 && type < 4.5 ? 1.8 : type > 5.5 && type < 7.5 ? 1.35 : type > 13.5 ? 0.85 : type > 12.5 ? (aNorm.z > 0.5 ? 2.4 : 1.5) * (1.0 + 1.6 * min(1.0, foyer)) : type > 11.5 ? 0.85 : type > 10.5 ? (aPos.z > 0.5 ? 1.6 : 1.0) : type > 8.5 ? 0.8 : 1.0) * (4.5 / clip.w);
+      gl_PointSize = uTaille * (type > 15.5 ? 1.0 : type > 14.5 ? 1.3 : type > 3.5 && type < 4.5 ? 1.8 : type > 5.5 && type < 7.5 ? 1.35 : type > 13.5 ? 1.15 : type > 12.5 ? (aNorm.z > 0.5 ? 3.2 : 2.0) * (1.0 + 1.6 * min(1.0, foyer)) : type > 11.5 ? 0.85 : type > 10.5 ? (aPos.z > 0.5 ? 1.6 : 1.0) : type > 8.5 ? 0.8 : 1.0) * (4.5 / clip.w);
       if (uPasse > 0.5) {                                 // passe de profondeur : seule la peau, en gros points, un peu reculée
         if (type > 2.5 || abs(type - 0.655) < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; }
         else { gl_Position = uPV * vec4(w + normalize(w - uOeil) * 0.07, 1.0); gl_PointSize *= 2.6; }

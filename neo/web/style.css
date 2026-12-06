@@ -41,17 +41,15 @@ body[data-etat="reflexion"] { --ambiance: var(--violet); }
 body[data-etat="parole"] { --ambiance: var(--or); }
 body[data-etat="ecoute"], body[data-etat="conversation"] { --ambiance: #5cf2ff; }
 
-/* ---------- Fond : halo + quadrillage holographique ---------- */
+/* ---------- Fond : l'espace profond (le trou noir en spirale est dessiné par effets.js) ---------- */
 body {
   margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden;
   color: var(--texte);
   font-family: "Bahnschrift", "Segoe UI", sans-serif;
   background:
-    radial-gradient(ellipse at center, rgba(0, 120, 160, 0.2), transparent 65%),
-    radial-gradient(ellipse at 80% 85%, rgba(180, 92, 255, 0.13), transparent 50%),
+    radial-gradient(ellipse at 80% 85%, rgba(180, 92, 255, 0.12), transparent 50%),
     radial-gradient(ellipse at 10% 20%, rgba(255, 79, 216, 0.06), transparent 45%),
-    linear-gradient(var(--cyan-faible) 1px, transparent 1px) 0 0 / 40px 40px,
-    linear-gradient(90deg, var(--cyan-faible) 1px, transparent 1px) 0 0 / 40px 40px,
+    radial-gradient(ellipse at 50% 46%, rgba(0, 60, 90, 0.25), transparent 70%),
     var(--fond);
 }
 
@@ -81,7 +79,6 @@ main { flex: 1; position: relative; min-height: 0; }
 /* Fond : une aurore qui ondule doucement en bas, et une lueur de l'état autour du noyau */
 main::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   background:
-    radial-gradient(ellipse 45% 40% at 50% 45%, color-mix(in srgb, var(--ambiance) 11%, transparent), transparent 70%),
     radial-gradient(ellipse 60% 30% at 25% 105%, rgba(61, 255, 168, 0.09), transparent 70%),
     radial-gradient(ellipse 55% 35% at 70% 108%, rgba(180, 92, 255, 0.13), transparent 70%),
     radial-gradient(ellipse 40% 25% at 50% 110%, color-mix(in srgb, var(--ambiance) 10%, transparent), transparent 70%);
@@ -116,6 +113,7 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 /* ---------- Les fenêtres flottantes ---------- */
 .fenetre { position: absolute; z-index: 2; display: flex; flex-direction: column; overflow: hidden;
            resize: both; min-width: 160px; min-height: 60px;                  /* coin pour redimensionner */
+           backdrop-filter: blur(4px) saturate(1.2);                         /* lisible sur le tourbillon du fond */
            clip-path: polygon(16px 0, 100% 0, 100% 100%, 0 100%, 0 16px); }   /* coin coupé en haut seulement */
 .fenetre h2 { cursor: grab; touch-action: none; }
 .fenetre h2:active { cursor: grabbing; }
@@ -123,7 +121,7 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 #recherches, #conversation { flex: 1; min-height: 0; overflow-y: auto; }
 
 /* ---------- Les onglets : des noms en colonne, sans cadre, avec un tiret devant ---------- */
-#menu { position: absolute; left: 24px; top: 22px; z-index: 2; display: flex; flex-direction: column; gap: 6px;
+#menu { position: absolute; left: 24px; top: 22px; z-index: 2; filter: drop-shadow(0 0 6px rgba(0, 0, 0, 0.9)); display: flex; flex-direction: column; gap: 6px;
         max-height: calc(100% - 40px); overflow-y: auto; scrollbar-width: thin;
         scrollbar-color: color-mix(in srgb, var(--cyan) 35%, transparent) transparent; }   /* (raccourci par effets.js si le radar est dessous) */
 .onglet { padding: 4px 0; text-align: left; font-size: 14px; letter-spacing: 3px; text-transform: uppercase;
@@ -238,11 +236,10 @@ main.focus:not(.parle) .fenetre:not(.active):not(#p-conversation), main.focus:no
 
 /* Le réseau neuronal autour du visage (dessiné par effets.js) */
 #reseau, #reseau-avant { position: absolute; left: -8%; top: -8%; width: 116%; height: 116%; pointer-events: none; }
-#reseau { opacity: 0.28; filter: blur(0.4px); }   /* juste une présence, en arrière-plan */
-#reseau-avant { display: none; }
+#reseau, #reseau-avant { display: none; }   /* remplacés par l'anneau de lumière du trou noir */
 /* Halo lumineux derrière le visage */
 .halo { position: absolute; inset: 22%; border-radius: 50%;
-        background: radial-gradient(circle, var(--couleur) 0%, transparent 70%); opacity: 0.25;
+        background: radial-gradient(circle, var(--couleur) 0%, transparent 70%); opacity: 0.16;
         animation: respire 4s ease-in-out infinite; }
 
 /* ---------- L'avatar 3D (avatar.js) : on peut le faire tourner à la souris ---------- */
@@ -458,7 +455,7 @@ header { z-index: 3; }                 /* le curseur d'opacité passe devant les
 body::after { z-index: 2; }
 /* Vignettage : bords de l'écran assombris */
 body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
-               background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.75)); }
+               background: radial-gradient(ellipse at 50% 46%, transparent 45%, rgba(0, 0, 0, 0.82)); }
 
 /* ---------- Séquence de démarrage ---------- */
 #demarrage { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
