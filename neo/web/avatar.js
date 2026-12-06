@@ -301,8 +301,8 @@
     const levres = 1 - lisse(0.55, 1.0, Math.hypot(x / 0.23, (y + 0.55) / 0.11));
     if (levres > 0) { z += 0.03 * levres; y += (y + 0.54) * 0.18 * levres; x *= 1 - 0.05 * levres; }   // lèvres pleines
     for (const [cx, cy] of YEUX) {                                             // grands yeux
-      const w = 1 - lisse(0.45, 1.0, Math.hypot((x - cx) / 0.13, (y - cy) / 0.09));
-      if (w > 0) { x = cx + (x - cx) * (1 + 0.12 * w); y = cy + (y - cy) * (1 + 0.14 * w); }
+      const w = 1 - lisse(0.45, 1.0, Math.hypot((x - cx) / 0.14, (y - cy) / 0.1));
+      if (w > 0) { x = cx + (x - cx) * (1 + 0.15 * w); y = cy + (y - cy) * (1 + 0.3 * w); }
     }
     const ax = Math.abs(x);
     x *= 1 - 0.045 * lisse(-0.38, -0.62, y) * (1 - lisse(-0.85, -1.0, y)) * lisse(0.22, 0.48, ax);   // mâchoire en V
@@ -320,6 +320,11 @@
     z -= 0.018 * creux; x *= 1 - 0.015 * creux;
     const menton = Math.exp(-(((y + 0.86) / 0.09) ** 2) - ((x / 0.14) ** 2)) * lisse(0.3, 0.55, z);
     z += 0.022 * menton;
+    // oreilles moins décollées ; tempes et haut du crâne un peu moins larges (proportions moins enfantines)
+    const oreille = Math.exp(-(((y + 0.15) / 0.28) ** 2) - (((z + 0.22) / 0.3) ** 2));
+    const axo = Math.abs(x);
+    if (axo > 0.6) x = Math.sign(x) * (0.6 + (axo - 0.6) * (1 - 0.45 * oreille));
+    x *= 1 - 0.04 * lisse(-0.05, 0.35, y) * (1 - oreille);
     y += 0.085 * bas;                                                          // bas du visage plus court
     z -= 0.05 * lisse(-0.2, -0.7, y) * lisse(0.15, 0.5, z);                    // et moins saillant de profil
     return affinerNuque([x, y, z]);
@@ -362,10 +367,12 @@
   // y -0,015 → -0,105), dessinés comme le visage en lignes de lumière. Ils tournent pour te regarder ; les
   // paupières du scan les encadrent. (types 9 : 9.0 le globe, 9.6 le reflet, 9.7 paupière inférieure, 9.8 paupière
 // supérieure, 9.9 les cils)
-  const OEIL_X = 0.234, OEIL_Y = -0.06, GLOBE = 0.085, AMANDE = [0.09, 0.046];
+  const OEIL_X = 0.234, OEIL_Y = -0.06, GLOBE = 0.085, AMANDE = [0.097, 0.058];   // (l'ouverture de l'œil : demi-largeur, demi-hauteur)
+  const ARC = 0.76, BAS = 0.7;                       // (courbe de la paupière supérieure ; hauteur de l'inférieure)
+  // (les deux paupières sont placées pour que l'ouverture soit centrée sur l'iris quand il te regarde)
   const zSurface = (x, y) => { const q = surface(y, angleDe(x, 0.55)); return q ? q[2] : 0.53; };
   let centreGlobe = [OEIL_X, OEIL_Y, 0.45];
-  const dansOeil = ([x, y, z]) => Math.hypot((Math.abs(x) - OEIL_X) / (AMANDE[0] * 0.95), (y - OEIL_Y) / (AMANDE[1] * 0.95)) < 1 && z > 0.38;
+  const dansOeil = ([x, y, z]) => Math.hypot((Math.abs(x) - OEIL_X) / (AMANDE[0] * 0.95), (y - OEIL_Y) / (AMANDE[1] * (y < OEIL_Y ? BAS + 0.05 : 0.95))) < 1 && z > 0.38;
   function globes() {
     centreGlobe = [OEIL_X, OEIL_Y, zSurface(OEIL_X, OEIL_Y) + 0.012 - GLOBE];
     const R = GLOBE;
@@ -384,13 +391,13 @@
       }
       // la paupière supérieure : couvre le haut de l'amande ; valeur = 0 au bord des cils → 1 en haut (le pli vers 0,8)
       const RP = R + 0.004;
-      const bordCils = (dx) => AMANDE[1] * (0.62 * Math.sqrt(Math.max(0, 1 - (dx / AMANDE[0]) ** 2)) - 0.1) + 0.011 * (dx * cote / AMANDE[0]);   // (coin extérieur relevé)
+      const bordCils = (dx) => AMANDE[1] * (ARC * Math.sqrt(Math.max(0, 1 - (dx / AMANDE[0]) ** 2)) - 0.1) + 0.003 * (dx * cote / AMANDE[0]);
       const surPaupiere = (dx, y, plus = 0) => {
         const zz = (RP + plus) ** 2 - dx * dx - y * y;
         return zz > 0 ? [c[0] + dx, c[1] + y, c[2] + Math.sqrt(zz)] : null;
       };
       const haut = AMANDE[1] * 1.15;
-      for (let yy = -0.01; yy <= 0.075; yy += 0.0055) {
+      for (let yy = -0.01; yy <= AMANDE[1] * 1.7; yy += 0.0055) {
         for (let dx = -AMANDE[0]; dx <= AMANDE[0]; dx += 0.0032) {
           const b = bordCils(dx);
           if (yy < b - 0.0055) continue;
@@ -411,7 +418,7 @@
       }
       // la paupière inférieure : une bande fine sur le bas de l'œil, la ligne d'eau à peine marquée
       for (let dx = -AMANDE[0]; dx <= AMANDE[0]; dx += 0.0032) {
-        const bas = -AMANDE[1] * 0.92 * Math.sqrt(Math.max(0, 1 - (dx / AMANDE[0]) ** 2)) + 0.006 * (dx * cote / AMANDE[0]);
+        const bas = -AMANDE[1] * BAS * Math.sqrt(Math.max(0, 1 - (dx / AMANDE[0]) ** 2)) + 0.002 * (dx * cote / AMANDE[0]);
         for (let e = 0; e <= 0.0091; e += 0.003) {
           const q = surPaupiere(dx, bas + e);
           if (q) ajouter(q, q.map((v, i) => (v - c[i]) / RP), 9.7, e / 0.009);
@@ -452,6 +459,7 @@
     uniform vec3 uTeinte, uOeil;
     uniform mat3 uRotCorps;                 // le buste tourne moins que la tête
     uniform float uRespire, uMiClos, uGlitch, uEcart, uLumiere, uPupille;
+    uniform vec4 uAmande;                   // l'ouverture de l'œil : demi-largeur, demi-hauteur, courbe de la paupière
     uniform vec4 uEclairs[4];               // souvenirs qui s'allument : position, âge en secondes (< 0 : rien)
     varying vec3 vCouleur;
     float hasard(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
@@ -516,7 +524,7 @@
         vec3 c = vec3(sign(p.x) * uGlobe.x, uGlobe.y, uGlobe.z);
         if (fract(type) < 0.5) {
           // vers toi : les deux yeux convergent (la caméra est à 4 m, un peu plus haut que les yeux)
-          float lacet = uRegard.x * 10.0 - sign(c.x) * 0.058, tangage = -uRegard.y * 14.0 - 0.07;
+          float lacet = uRegard.x * 10.0 - sign(c.x) * 0.058, tangage = -uRegard.y * 14.0 - 0.04;
           vec3 v = p - c;
           v = vec3(v.x * cos(lacet) + v.z * sin(lacet), v.y, -v.x * sin(lacet) + v.z * cos(lacet));
           v = vec3(v.x, v.y * cos(tangage) - v.z * sin(tangage), v.y * sin(tangage) + v.z * cos(tangage));
@@ -527,20 +535,21 @@
         // la paupière supérieure : au clignement, et mi-close (sommeil, rire, concentration ; < 0 : yeux écarquillés)
         float ferme = uPaupiere + (1.0 - uPaupiere) * uMiClos;
         if (f9 < 0.65 && uMiClos > 0.01) {                              // le globe disparaît sous la paupière qui descend
-          float dx = clamp((p.x - c.x) / 0.09, -1.0, 1.0);
-          float bordHaut = 0.046 * (0.62 * sqrt(1.0 - dx * dx) - 0.1) + 0.004 - uMiClos * (1.0 - uPaupiere) * 0.085;
+          float dx = clamp((p.x - c.x) / uAmande.x, -1.0, 1.0);
+          float bordHaut = uAmande.y * (uAmande.z * sqrt(1.0 - dx * dx) - 0.1) + 0.004 - uMiClos * (1.0 - uPaupiere) * uAmande.y * 1.6;
           alpha *= mix(1.0, smoothstep(bordHaut + 0.003, bordHaut - 0.003, p.y - c.y), smoothstep(0.0, 0.08, uMiClos));
         }
         if (f9 > 0.75) {                                                // la paupière supérieure et les cils descendent au clignement
           vec3 v = p - c;
-          float d = ferme * (1.0 - (f9 > 0.85 ? 0.0 : g)) * 0.085;
+          float d = ferme * (1.0 - (f9 > 0.85 ? 0.0 : g)) * uAmande.y * 1.6;
           v.y -= d;
           if (f9 < 0.85) { v.z = sqrt(max(0.0, 0.089 * 0.089 - v.x * v.x - v.y * v.y)); n = normalize(v); }
           p = c + v;
         } else if (f9 > 0.65) {
           p.y += uPaupiere * 0.008 + uSourire * 0.009;                  // la paupière inférieure remonte (clignement, sourire)
         }
-        vec2 l = (p.xy - c.xy) / vec2(0.09, 0.046);                    // hors de l'amande : caché par les paupières
+        vec2 l = (p.xy - c.xy) / uAmande.xy;
+        if (l.y < 0.0) l.y /= uAmande.w / 0.92;                        // hors de l'amande : caché par les paupières (l'inférieure est plus haute)
         if (dot(l, l) > (f9 > 0.85 ? 1.3 : f9 > 0.65 ? 1.2 : 1.0)) alpha = 0.0;
         if (f9 < 0.65) alpha *= 1.0 - uPaupiere;                       // le clignement
       }
@@ -635,7 +644,7 @@
         } else if (fract(type) > 0.65) {                  // les paupières et les cils
           float f9 = fract(type);
           vec3 c9 = vec3(sign(p.x) * uGlobe.x, uGlobe.y, uGlobe.z);
-          float coin = 1.0 - smoothstep(0.55, 1.0, abs((p.x - c9.x) / 0.09));   // s'efface vers les coins
+          float coin = 1.0 - smoothstep(0.55, 1.0, abs((p.x - c9.x) / uAmande.x));   // s'efface vers les coins
           if (f9 > 0.85) {                                // les cils : de fins brins lilas
             couleur = vec3(0.5, 0.55, 0.95);
             alpha *= 0.26 * (0.3 + 0.7 * g) * (0.3 + 0.7 * coin);
@@ -730,7 +739,7 @@
   attribut("aNorm", 3, 12);
   attribut("aInfo", 2, 24);
   const u = {};
-  for (const nom of ["uPupille", "uRotCorps", "uRespire", "uMiClos", "uGlitch", "uEcart", "uLumiere", "uEclairs", "uPV", "uRot", "uTemps", "uBouche", "uScan", "uTaille", "uFlotte", "uMelange", "uTeinte", "uOeil", "uRegard", "uPaupiere", "uYeux", "uActivite", "uGlobe", "uPasse", "uSourcil", "uSourire", "uVoix", "uLevres"]) {
+  for (const nom of ["uAmande", "uPupille", "uRotCorps", "uRespire", "uMiClos", "uGlitch", "uEcart", "uLumiere", "uEclairs", "uPV", "uRot", "uTemps", "uBouche", "uScan", "uTaille", "uFlotte", "uMelange", "uTeinte", "uOeil", "uRegard", "uPaupiere", "uYeux", "uActivite", "uGlobe", "uPasse", "uSourcil", "uSourire", "uVoix", "uLevres"]) {
     u[nom] = gl.getUniformLocation(programme, nom);
   }
   gl.enable(gl.DEPTH_TEST);              // la peau cache ce qui est derrière elle (passe de profondeur)
@@ -1321,8 +1330,7 @@
     const cibleSourire = Math.max(baseSourire * (1 - poidsEmotion.v) * (1 - sommeil) + emo.sourire, 1.1 * gestes.rire);
     sourcil += (cibleSourcil - sourcil) * (statique ? 1 : Math.min(1, dt * 5));
     sourire += (cibleSourire - sourire) * (statique ? 1 : Math.min(1, dt * 3));
-    // (au repos, la paupière couvre un peu le haut de l'iris : un regard doux plutôt que fixe)
-    const miClos = Math.min(0.85, Math.max(-0.2, 0.05 + emo.miClos + 0.32 * gestes.rire + 0.62 * sommeil));
+    const miClos = Math.min(0.85, Math.max(-0.2, 0.0 + emo.miClos + 0.32 * gestes.rire + 0.62 * sommeil));
     const ciblePupille = (/ecoute|conversation/.test(etat) ? 1.18 : etat === "reflexion" ? 1.08 : 1.0)
                        + (emotion && /joie|amuse|curieux/.test(emotion.nom) ? 0.1 * poidsEmotion.v : 0) - 0.15 * sommeil;
     pupille += (ciblePupille - pupille) * (statique ? 1 : Math.min(1, dt * 1.2));
@@ -1377,6 +1385,7 @@
     gl.uniform1f(u.uRespire, respire);
     gl.uniform1f(u.uMiClos, miClos);
     gl.uniform1f(u.uPupille, pupille);
+    gl.uniform4fv(u.uAmande, [AMANDE[0], AMANDE[1], ARC, BAS]);
     gl.uniform1f(u.uGlitch, glitch);
     gl.uniform1f(u.uEcart, ecart);
     gl.uniform1f(u.uLumiere, 1 - 0.45 * sommeil);
