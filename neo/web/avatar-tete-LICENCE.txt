@@ -1,0 +1,10 @@
+Tête 3D de l'avatar (avatar-tete.bin)
+
+"Infinite, 3D Head Scan" by Lee Perry-Smith is licensed under a Creative Commons
+Attribution 3.0 Unported License (https://creativecommons.org/licenses/by/3.0/).
+Based on a work at www.triplegangers.com.
+Permissions beyond the scope of this license may be available at http://www.ir-ltd.net/
+
+Source : dépôt three.js, examples/models/gltf/LeePerrySmith/LeePerrySmith.glb
+Modification : le maillage a été converti en lignes de scan et en points (avatar-tete.bin)
+pour l'affichage holographique de Néo.

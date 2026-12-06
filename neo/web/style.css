@@ -197,6 +197,11 @@ main.focus:not(.parle) .fenetre:not(.active):not(#p-conversation), main.focus:no
         background: radial-gradient(circle, var(--couleur) 0%, transparent 70%); opacity: 0.25;
         animation: respire 4s ease-in-out infinite; }
 
+/* ---------- L'avatar 3D (avatar.js) : on peut le faire tourner à la souris ---------- */
+#avatar { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab;
+          animation: glitch 7s steps(1) infinite; }
+#avatar:active { cursor: grabbing; }
+
 /* ---------- La tête holographique en 3D : 4 couches à des profondeurs différentes ---------- */
 .tete { position: absolute; left: 23%; top: 18%; width: 54%; height: 64%; perspective: 700px;
         animation: flotte 6s ease-in-out infinite, glitch 7s steps(1) infinite; }
