@@ -315,7 +315,7 @@ main.focus:not(.parle) .fenetre:not(.active):not(#p-conversation), main.focus:no
 #noyau.parole .levre-bas { animation: parle 0.32s ease-in-out infinite alternate; }
 #noyau.parole .interieur { animation: bouche-ouverte 0.32s ease-in-out infinite alternate; }
 
-#etat { font-size: 15px; letter-spacing: 6px; color: var(--cyan); text-shadow: 0 0 8px var(--cyan-doux); }
+#etat { margin-top: 30px; font-size: 15px; letter-spacing: 6px; color: var(--cyan); text-shadow: 0 0 8px var(--cyan-doux); }
 /* Ce que tu dis, transcrit en direct pendant que tu parles */
 #direct { min-height: 1.4em; max-width: 420px; margin-top: 4px; font-size: 13px; line-height: 1.4; text-align: center;
           color: var(--texte); opacity: 0; transition: opacity 0.25s; font-style: italic; }
@@ -790,7 +790,8 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
          filter: drop-shadow(0 0 6px color-mix(in srgb, var(--ambiance) 35%, transparent)); transition: filter 1.2s; }   /* le plus grand carré qui tient */
 
 /* ---------- Onde sonore ---------- */
-#onde { width: 400px; height: 48px; margin: -6px 0 -4px; }
+#onde { width: 400px; height: 48px; margin: -6px 0 -4px; opacity: 0; transition: opacity 0.6s; }   /* visible seulement quand Néo parle */
+body[data-etat="parole"] #onde { opacity: 1; }
 
 /* ---------- Barres de défilement fines ---------- */
 ::-webkit-scrollbar { width: 6px; }

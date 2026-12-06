@@ -105,12 +105,12 @@
   // L'anneau : deux fins cercles de lumière, en pointillés, qui tournent lentement autour de la tête
   // (la position est calculée dans le shader : x = rayon, y = petit écart, z = 1 pour les nœuds ; valeur = angle)
   function anneau() {
-    for (const [R, n] of [[1.16, 1500], [1.2, 900]]) {
+    for (const [R, n] of [[1.0, 1500], [1.04, 900]]) {               // (assez serré pour rester dans le cercle du trou noir)
       for (let k = 0; k < n; k++) ajouter([R, (Math.random() - 0.5) * 0.006, 0], [0, 0, 1], 11, (k / n) * Math.PI * 2);
     }
     for (let k = 0; k < 7; k++) {                                     // de petits nœuds lumineux
       const a0 = (k / 7) * Math.PI * 2 + 0.3;
-      for (let j = 0; j < 40; j++) ajouter([1.16 + (Math.random() - 0.5) * 0.02, (Math.random() - 0.5) * 0.02, 1], [0, 0, 1], 11, a0 + (Math.random() - 0.5) * 0.02);
+      for (let j = 0; j < 40; j++) ajouter([1.0 + (Math.random() - 0.5) * 0.02, (Math.random() - 0.5) * 0.02, 1], [0, 0, 1], 11, a0 + (Math.random() - 0.5) * 0.02);
     }
   }
   // Le crâne part en morceaux : au-dessus d'une ligne inclinée (du haut du front vers la nuque), il se fissure,
@@ -145,17 +145,17 @@
     return { deplacement, phase: hachage(ci, cj, ck, 9), bord: v.bord < 0.018, t };
   }
   // Le cerveau : deux hémisphères dont les plis (les circonvolutions) sont dessinés en lignes de lumière
-  const CERVEAU = [0, 0.6, -0.32], RAYONS_CERVEAU = [0.56, 0.44, 0.62];
+  const CERVEAU = [0, 0.64, -0.31], RAYONS_CERVEAU = [0.58, 0.48, 0.65];   // il remplit le crâne et dépasse un peu du trou
   const dansCerveau = ([x, y, z], k = 1) => ((x - CERVEAU[0]) / RAYONS_CERVEAU[0]) ** 2 + ((y - CERVEAU[1]) / RAYONS_CERVEAU[1]) ** 2
                                            + ((z - CERVEAU[2]) / RAYONS_CERVEAU[2]) ** 2 < k * k;
   function* cortex() {
-    for (let k = 0; k < 220000; k++) {
+    for (let k = 0; k < 260000; k++) {
       let d = [Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5];
       const l = Math.hypot(...d); if (l > 0.5 || l < 0.01) continue;
       d = d.map((c) => c / l);
       if (Math.abs(d[0]) < 0.04 || d[1] < -0.62) continue;                   // la scissure entre les hémisphères ; le dessous
       const f = Math.sin(17 * d[0] + 2 * Math.sin(9 * d[1])) * Math.sin(13 * d[2] + 2 * Math.sin(7 * d[0])) + 0.5 * Math.sin(15 * (d[1] + d[2]));
-      if (Math.abs(f) > 0.085) continue;                                   // on ne garde que les lignes des plis
+      if (Math.abs(f) > 0.1) continue;                                    // on ne garde que les lignes des plis
       const gonfle = 1 - 0.06 * (1 - Math.abs(d[0]));                     // chaque hémisphère un peu bombé
       ajouter([CERVEAU[0] + d[0] * RAYONS_CERVEAU[0], CERVEAU[1] + d[1] * RAYONS_CERVEAU[1] * gonfle, CERVEAU[2] + d[2] * RAYONS_CERVEAU[2]],
               d, 12, Math.random());
@@ -554,7 +554,9 @@
         p.y += uRespire * 0.014 * corps;
         p.z += uRespire * 0.012 * corps * smoothstep(-0.6, 0.1, aPos.z);
         p.x *= 1.0 + uRespire * 0.008 * corps;
-        p.y -= uBouche * g * 0.07;                                      // la mâchoire
+        // la bouche s'ouvre : seule la lèvre du bas descend (le menton suit à peine, le reste du visage ne bouge pas)
+        float levreBas = smoothstep(-0.485, -0.515, aPos.y) * (1.0 - smoothstep(-0.6, -0.67, aPos.y)) * (1.0 - smoothstep(0.12, 0.2, abs(aPos.x)));
+        p.y -= uBouche * g * 0.05 * (0.1 + 0.9 * levreBas);
         if (p.z > 0.3) {                                                // le sourire : coins de la bouche et pommettes qui montent
           float ax = abs(aPos.x), ay = aPos.y;
           // les lèvres s'étirent en courbe : plus on va vers les coins, plus elles montent et s'écartent
@@ -592,7 +594,7 @@
         float haut = clamp((aPos.y - (0.62 + 0.3 * (aPos.z - 0.6))) / 0.3, 0.0, 1.0);
         p += normalize(aPos - vec3(0.0, 0.3, -0.12)) * uEcart * (0.025 + 0.07 * haut);
       } else if (type > 11.5) {                                         // le cerveau respire doucement
-        p = vec3(0.0, 0.6, -0.32) + (p - vec3(0.0, 0.6, -0.32)) * (1.0 + 0.012 * sin(uTemps * 1.1));
+        p = vec3(0.0, 0.64, -0.31) + (p - vec3(0.0, 0.64, -0.31)) * (1.0 + 0.012 * sin(uTemps * 1.1));
       } else if (type > 10.5) {                                         // l'anneau qui tourne autour de la tête
         float th = g + uTemps * 0.12;
         vec3 e1 = vec3(1.0, 0.0, 0.0), e2 = vec3(0.0, -0.17, 0.985);
@@ -680,15 +682,15 @@
           onde += exp(-pow((dist - e.w * 0.45) / 0.05, 2.0)) * exp(-e.w * 0.9) + 0.12 * exp(-e.w * 2.5);
         }
         // une vague de lumière qui part du centre du cerveau, plus souvent quand il réfléchit
-        float dc = length(aPos - vec3(0.0, 0.6, -0.32));
-        float vague = exp(-pow((dc - fract(uTemps * (0.22 + 0.25 * uActivite)) * 0.8) / 0.05, 2.0));
+        float dc = length(aPos - vec3(0.0, 0.64, -0.31));
+        float vague = exp(-pow((dc - fract(uTemps * (0.22 + 0.25 * uActivite)) * 0.85) / 0.055, 2.0));
         float eclair = step(0.975 - 0.03 * uActivite, fract(sin(floor(uTemps * 4.0) * 12.9 + aNorm.x * 917.3) * 43758.5));
         if (type < 12.5) {                                // les plis du cortex
           couleur = mix(vec3(0.5, 0.45, 1.0), vec3(0.2, 0.95, 0.9), 0.5 + 0.5 * sin(p.y * 7.0 + p.z * 4.0 + uTemps * 0.6));
-          alpha = (0.2 + 0.55 * pow(bord, 1.6)) * (0.75 + 0.25 * sin(uTemps * 1.6 + g * 30.0)) + 0.35 * scan;
+          alpha = (0.45 + 0.85 * pow(bord, 1.4)) * (0.8 + 0.2 * sin(uTemps * 1.6 + g * 30.0)) + 0.45 * scan;
           couleur = mix(couleur, vec3(1.0, 0.85, 0.5), min(1.0, onde * 1.5));
           couleur = mix(couleur, vec3(0.75, 1.0, 1.0), 0.6 * vague);
-          alpha = alpha * 1.3 + 1.1 * onde + 0.6 * vague;
+          alpha = alpha * 1.6 + 1.2 * onde + 0.8 * vague;
         } else if (type < 13.5) {                         // les neurones : ils palpitent
           couleur = mix(teinteRubrique, vec3(1.0), 0.25 * aNorm.z);
           alpha = (aNorm.z > 0.5 ? 1.8 : 0.9) * (0.6 + 0.4 * sin(uTemps * (1.6 + uActivite) + aNorm.x * 40.0));
@@ -719,12 +721,12 @@
           } else if (th < 0.49) {                         // … l'iris : des fibres en rayons, un anneau clair autour de la pupille
             float r = (th - pupille) / (0.49 - pupille);
             float fibres = 0.75 + 0.25 * sin(azimut * 23.0 + 3.0 * sin(azimut * 7.0)) * sin(azimut * 41.0 + r * 4.0);
-            couleur = mix(vec3(0.3, 0.45, 1.0), vec3(0.7, 0.95, 1.0), smoothstep(0.45, 0.0, r));
-            couleur = mix(couleur, vec3(0.95, 0.85, 0.55), 0.35 * smoothstep(0.18, 0.0, r));   // (un éclat doré près de la pupille)
+            couleur = mix(vec3(0.12, 0.62, 0.78), vec3(0.62, 1.0, 0.95), smoothstep(0.5, 0.0, r));   // turquoise, comme la peau, plus clair au centre
+            couleur = mix(couleur, vec3(0.85, 1.0, 0.97), 0.25 * smoothstep(0.15, 0.0, r));
             lum = (0.5 + 0.3 * cle) * uYeux * fibres * (1.0 - 0.35 * smoothstep(0.7, 1.0, r));
-          } else if (th < 0.55) {                         // … son bord, violet
-            couleur = vec3(0.62, 0.38, 1.0);
-            lum = 0.75 * uYeux;
+          } else if (th < 0.55) {                         // … son bord, bleu-vert profond
+            couleur = vec3(0.08, 0.45, 0.62);
+            lum = 0.6 * uYeux;
           }
           alpha *= lum;
         } else if (fract(type) > 0.65) {                  // les paupières et les cils
@@ -732,7 +734,7 @@
           vec3 c9 = vec3(sign(p.x) * uGlobe.x, uGlobe.y, uGlobe.z);
           float coin = 1.0 - smoothstep(0.55, 1.0, abs((p.x - c9.x) / uAmande.x));   // s'efface vers les coins
           if (f9 > 0.85) {                                // les cils : de fins brins lilas
-            couleur = vec3(0.5, 0.55, 0.95);
+            couleur = vec3(0.35, 0.8, 0.85);
             alpha *= 0.26 * (0.3 + 0.7 * g) * (0.3 + 0.7 * coin);
           } else {                                        // la peau des paupières
             couleur = mix(couleur, ROSE_LISERE, rose);
@@ -740,7 +742,7 @@
             if (f9 > 0.75) {
               float trait = smoothstep(0.045, 0.0, g) * coin;                    // le bord des cils : un trait fin
               float pli = smoothstep(0.09, 0.0, abs(g - 0.8)) * 0.12;            // le pli de la paupière
-              couleur = mix(couleur, vec3(0.55, 0.6, 1.0), 0.6 * trait);
+              couleur = mix(couleur, vec3(0.45, 0.95, 0.95), 0.5 * trait);
               lum = max(lum + pli, 0.2 * trait);
             } else {
               lum = 0.03 + 0.14 * cle + 0.08 * smoothstep(0.6, 1.0, g) * coin;  // pas de liseré ; la ligne d'eau, à peine
@@ -755,11 +757,11 @@
         bool traitLevres = abs(type - 0.655) < 0.01;                  // (0.65 bord extérieur, 0.66 bord intérieur)
         couleur = mix(couleur, ROSE_LISERE, rose);
         float teinteLevres = dansLevres(aPos);                          // les lèvres : lilas, comme le bord des iris
-        couleur = mix(couleur, vec3(0.6, 0.42, 1.0), 0.8 * teinteLevres);
+        couleur = mix(couleur, vec3(0.3, 0.82, 0.98), 0.55 * teinteLevres);   // les lèvres : la même lumière, un peu plus bleutée
         float narines = smoothstep(0.2, 0.1, abs(aPos.x)) * smoothstep(0.1, 0.03, abs(aPos.y + 0.3)) * step(0.4, aPos.z);
         float sousOeil = exp(-pow((abs(aPos.x) - 0.234) / 0.1, 2.0) - pow((aPos.y + 0.1) / 0.035, 2.0)) * step(0.35, aPos.z);
         float lum = 0.035 + 0.26 * cle + (0.75 * pow(bord, 2.4) + 0.9 * smoothstep(0.8, 0.97, bord)) * (1.0 - 0.8 * narines) * (1.0 - 0.6 * sousOeil);   // intérieur sombre, contour net
-        lum *= 1.0 + 0.55 * teinteLevres;
+        lum *= 1.0 + 0.3 * teinteLevres;
         if (aPos.z > 0.45) {                                              // le relief de la bouche (mesuré sur le scan)
           float ax = abs(aPos.x);
           float jonction = exp(-pow((aPos.y + 0.495 + 1.65 * aPos.x * aPos.x) / 0.013, 2.0)) * (1.0 - smoothstep(0.13, 0.19, ax));
@@ -773,9 +775,9 @@
         lum *= 1.0 + 0.45 * flux;
         if (ndv < 0.0) lum *= 0.22;                                       // l'arrière, vu à travers
         if (traitLevres) {                                                // le contour des lèvres : un trait fin, rosé
-          couleur = vec3(0.72, 0.58, 1.0);
-          lum = ndv > 0.0 ? 0.42 * smoothstep(0.183, 0.145, abs(aPos.x)) : 0.0;
-          if (type > 0.655) { couleur = vec3(0.55, 0.4, 0.95); lum *= 0.5 + 0.8 * min(1.0, uBouche * 3.0); }   // la fente : discrète fermée, plus nette ouverte
+          couleur = vec3(0.5, 0.95, 0.95);
+          lum = ndv > 0.0 ? 0.32 * smoothstep(0.183, 0.145, abs(aPos.x)) : 0.0;
+          if (type > 0.655) { couleur = vec3(0.2, 0.6, 0.7); lum *= 0.5 + 0.8 * min(1.0, uBouche * 3.0); }   // la fente : discrète fermée, plus nette ouverte
         }
         lum += 0.7 * scan;
         alpha *= lum * smoothstep(-1.78, -1.4, p.y - uFlotte);            // le buste s'efface vers le bas

@@ -30,10 +30,11 @@ setTimeout(() => demarrage.remove(), 350 * LIGNES.length + 1400);               
 // La couleur suit la teinte d'ambiance (--ambiance), la vitesse suit l'état ; la souris décale la profondeur.
 const toile = document.getElementById("particules");
 const ctx = toile.getContext("2d");
-const VITESSE_TROU = { veille: 1, ecoute: 1.5, conversation: 1.6, reflexion: 3.2, parole: 2.2, calibrage: 1.3 };
+const VITESSE_TROU = { veille: 1, ecoute: 1.25, conversation: 1.3, reflexion: 2, parole: 1.6, calibrage: 1.15 };
 let centreX = 0, centreY = 0, horizon = 120, rayonMax = 1000;
 let sourisX = 0, sourisY = 0, decalX = 0, decalY = 0;
-let etoiles = [], disque = [], chocs = [], arcs = [];
+let etoiles = [], disque = [], chocs = [], arcs = [], pulsations = [];
+let rotationInterieur = 0, impulsion = 0.3;
 let ambiance = [0, 229, 255], vitesseTrou = 1, phaseAnneaux = 0, rotationSpirale = 0, instantTrou = 0, etatTrou = "veille";
 addEventListener("mousemove", (e) => { sourisX = e.clientX / innerWidth - 0.5; sourisY = e.clientY / innerHeight - 0.5; });
 
@@ -48,6 +49,7 @@ setInterval(lireAmbiance, 250);
 const rgba = (c, a) => `rgba(${c[0] | 0}, ${c[1] | 0}, ${c[2] | 0}, ${a})`;
 const melange = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 const OR = [255, 198, 92], VIOLET = [180, 92, 255], BLANC = [235, 250, 255];
+const ANNEAU = [196, 110, 255];   // l'anneau autour de la tête : violet, pour trancher avec la grille
 
 // Le trou noir est centré sur la tête de Néo
 function placerTrou() {
@@ -55,9 +57,13 @@ function placerTrou() {
   toile.height = innerHeight;
   const r = noyauVisuel.getBoundingClientRect();
   if (r.width) {
+    // le cercle englobe toute la tête (avec ses éclats), le buste et l'état écrit dessous (« ENDORMI »)
+    const texte = document.getElementById("etat").getBoundingClientRect();
+    // et le sol hexagonal sous le buste, qui va jusqu'aux coins bas du cadre : le cercle passe par ces coins
+    const haut = r.top + r.height * 0.02, bas = Math.max(r.bottom, texte.bottom + 18);
     centreX = r.left + r.width / 2;
-    centreY = r.top + r.height * 0.46;
-    horizon = r.width * 0.33;
+    centreY = (haut + bas) / 2;
+    horizon = Math.max((bas - haut) / 2, Math.hypot(r.width * 0.47, r.bottom - centreY)) * 1.06;   // (un peu de marge : rien ne touche le bord)
   } else { centreX = innerWidth / 2; centreY = innerHeight / 2; }
   rayonMax = Math.hypot(Math.max(centreX, innerWidth - centreX), Math.max(centreY, innerHeight - centreY)) * 1.05;
 }
@@ -65,12 +71,12 @@ function placerTrou() {
 function nouvelleEtoile(partout) {
   const r = partout ? horizon * 1.2 + Math.random() * (rayonMax - horizon * 1.2) : rayonMax * (0.85 + Math.random() * 0.2);
   const teinte = Math.random();
-  return { a: Math.random() * Math.PI * 2, r, taille: 0.4 + Math.random() * 1.4, vif: 0.4 + Math.random() * 0.6,
+  return { a: Math.random() * Math.PI * 2, r, taille: 0.4 + Math.random() * 0.8, vif: 0.4 + Math.random() * 0.6,
            couleur: teinte < 0.45 ? null : teinte < 0.75 ? OR : teinte < 0.9 ? VIOLET : BLANC };
 }
 function creerTrou() {
   placerTrou();
-  etoiles = Array.from({ length: 170 }, () => nouvelleEtoile(true));
+  etoiles = Array.from({ length: 150 }, () => nouvelleEtoile(true));
   disque = Array.from({ length: 260 }, () => ({ a: Math.random() * Math.PI * 2, d: Math.pow(Math.random(), 1.6),
                                                  taille: 0.5 + Math.random() * 1.3, chaud: Math.random() }));
 }
@@ -90,8 +96,8 @@ function dessinerTrou(t) {
   }
   if (Math.random() < dt / 9) chocs.push({ r: rayonMax * 0.6, sens: -1, vie: 0.6, couleur: null });   // de temps en temps
   vitesseTrou += ((VITESSE_TROU[etatActuel] ?? 1) - vitesseTrou) * Math.min(1, dt * 1.5);
-  phaseAnneaux += dt * 0.11 * vitesseTrou;
-  rotationSpirale += dt * 0.07 * vitesseTrou;
+  phaseAnneaux += dt * 0.045 * vitesseTrou;
+  rotationSpirale += dt * 0.025 * vitesseTrou;
   decalX += (sourisX * -60 - decalX) * 0.04;
   decalY += (sourisY * -40 - decalY) * 0.04;
   const amb = ambiance;
@@ -106,8 +112,8 @@ function dessinerTrou(t) {
   const NA = 22, NB = 24, PAS = 36;
   const degrade = ctx.createRadialGradient(centreX, centreY, horizon, centreX, centreY, rayonMax);
   degrade.addColorStop(0, rgba(amb, 0));
-  degrade.addColorStop(0.03, rgba(amb, 0.75));
-  degrade.addColorStop(0.2, rgba(amb, 0.3));
+  degrade.addColorStop(0.04, rgba(amb, 0.45));
+  degrade.addColorStop(0.2, rgba(amb, 0.22));
   degrade.addColorStop(0.55, rgba(amb, 0.09));
   degrade.addColorStop(1, rgba(amb, 0.03));
   ctx.beginPath();
@@ -127,25 +133,25 @@ function dessinerTrou(t) {
     }
   }
   ctx.strokeStyle = degrade;
-  ctx.lineWidth = 1;
+  ctx.lineWidth = 0.8;
   ctx.stroke();
-  ctx.globalAlpha = 0.3;                               // une 2e passe plus large : la lueur
-  ctx.lineWidth = 3;
+  ctx.globalAlpha = 0.18;                              // une 2e passe un peu plus large : la lueur
+  ctx.lineWidth = 1.8;
   ctx.stroke();
   ctx.globalAlpha = 1;
 
   // ----- Les ondes de choc -----
   for (let i = chocs.length - 1; i >= 0; i--) {
     const c = chocs[i];
-    c.r += c.sens * dt * (c.sens > 0 ? 520 : 260 + 120000 / Math.max(c.r, 40)) * (0.6 + 0.4 * vitesseTrou);
+    c.r += c.sens * dt * (c.sens > 0 ? 300 : 150 + 60000 / Math.max(c.r, 40)) * (0.6 + 0.4 * vitesseTrou);
     c.vie -= dt * 0.55;
     if (c.vie <= 0 || c.r < horizon || c.r > rayonMax) { chocs.splice(i, 1); continue; }
     const coul = c.couleur || amb;
     ctx.strokeStyle = rgba(coul, 0.9 * c.vie);
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.ellipse(centreX, centreY, c.r, c.r * 0.92, 0, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = rgba(coul, 0.25 * c.vie);
-    ctx.lineWidth = 14;
+    ctx.strokeStyle = rgba(coul, 0.15 * c.vie);
+    ctx.lineWidth = 5;
     ctx.stroke();
   }
 
@@ -154,15 +160,15 @@ function dessinerTrou(t) {
   for (let i = 0; i < etoiles.length; i++) {
     const e = etoiles[i];
     const x0 = centreX + Math.cos(e.a) * e.r, y0 = centreY + Math.sin(e.a) * e.r * 0.92;
-    const chute = (30 + 22000 / e.r) * vitesseTrou * 0.45;
+    const chute = (18 + 12000 / e.r) * vitesseTrou * 0.4;
     e.r -= chute * dt;
-    e.a += (0.05 + 55 / e.r) * vitesseTrou * 0.5 * dt;
+    e.a += (0.02 + 25 / e.r) * vitesseTrou * 0.5 * dt;
     if (e.r < horizon * 1.03) { etoiles[i] = nouvelleEtoile(false); continue; }
     const x1 = centreX + Math.cos(e.a) * e.r, y1 = centreY + Math.sin(e.a) * e.r * 0.92;
     const proche = Math.min(1, horizon * 2.2 / e.r);  // près du trou : plus vive et plus étirée
     const coul = e.couleur || amb;
     ctx.strokeStyle = rgba(coul, Math.min(1, e.vif * (0.5 + 0.8 * proche)));
-    ctx.lineWidth = e.taille * (1 + proche * 1.2);
+    ctx.lineWidth = e.taille * (1 + proche * 0.4);
     ctx.beginPath();
     ctx.moveTo(x1 + (x0 - x1) * (3 + 5 * proche), y1 + (y0 - y1) * (3 + 5 * proche));
     ctx.lineTo(x1, y1);
@@ -178,17 +184,73 @@ function dessinerTrou(t) {
   ctx.fillStyle = noir;
   ctx.beginPath(); ctx.arc(centreX, centreY, horizon * 1.08, 0, Math.PI * 2); ctx.fill();
   ctx.globalCompositeOperation = "lighter";
+
+  // ----- L'intérieur du trou noir : ce qui tombe dedans (derrière Néo, visible autour de lui) -----
+  ctx.save();
+  ctx.beginPath(); ctx.arc(centreX, centreY, horizon * 1.0, 0, Math.PI * 2); ctx.clip();
+  rotationInterieur += dt * 0.06 * vitesseTrou;
+  // b) des anneaux de lumière déviée (lentille gravitationnelle) : fins, en pointillés, qui tournent en sens contraires
+  ctx.lineWidth = 0.8;
+  [[0.9, 1, VIOLET, [2, 9]], [0.76, -1.4, amb, [14, 10, 2, 10]], [0.6, 1.9, OR, [1, 6]], [0.45, -2.6, amb, [24, 18]]].forEach(([k, sens, coul, tirets], i) => {
+    ctx.setLineDash(tirets);
+    ctx.lineDashOffset = -rotationInterieur * sens * 60 * (1 + i * 0.3);
+    ctx.strokeStyle = rgba(coul, 0.38 + 0.18 * Math.sin(t / 900 + i * 1.7));
+    ctx.beginPath(); ctx.ellipse(centreX, centreY, horizon * k, horizon * k * 0.94, 0, 0, Math.PI * 2); ctx.stroke();
+  });
+  ctx.setLineDash([]);
+  // c) des rayons de lumière aspirés, du bord vers le centre, qui tournent lentement et scintillent
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2 - rotationInterieur * 0.5 + Math.sin(i * 7.3) * 0.2;
+    const vif = Math.max(0, Math.sin(t / 1300 * (0.7 + (i % 4) * 0.25) + i * 2.1));
+    if (vif < 0.05) continue;
+    const x1 = centreX + Math.cos(a) * horizon, y1 = centreY + Math.sin(a) * horizon * 0.94;
+    const x2 = centreX + Math.cos(a + 0.35) * horizon * 0.35, y2 = centreY + Math.sin(a + 0.35) * horizon * 0.35 * 0.94;
+    const rayon = ctx.createLinearGradient(x1, y1, x2, y2);
+    rayon.addColorStop(0, rgba(melange(amb, BLANC, 0.3), 0.5 * vif));
+    rayon.addColorStop(1, rgba(amb, 0));
+    ctx.strokeStyle = rayon;
+    ctx.lineWidth = 1 + vif;
+    ctx.beginPath(); ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(centreX + Math.cos(a + 0.12) * horizon * 0.7, centreY + Math.sin(a + 0.12) * horizon * 0.66, x2, y2);
+    ctx.stroke();
+  }
+  // d) des pulsations dorées qui partent du centre, seulement quand il parle
+  if (etatActuel === "parole") {
+    impulsion -= dt * 0.8;
+    if (impulsion <= 0) { pulsations.push({ k: 0.15, couleur: OR }); impulsion = 1; }
+  } else impulsion = 0.3;                                       // (la 1re onde part peu après le début de la parole)
+  for (let i = pulsations.length - 1; i >= 0; i--) {
+    const pu = pulsations[i];
+    pu.k += dt * 0.32;
+    if (pu.k > 1) { pulsations.splice(i, 1); continue; }
+    const r = horizon * pu.k, force = Math.sin(Math.PI * pu.k);
+    const anneauP = ctx.createRadialGradient(centreX, centreY, r * 0.82, centreX, centreY, r);
+    anneauP.addColorStop(0, rgba(pu.couleur, 0));
+    anneauP.addColorStop(0.85, rgba(pu.couleur, 0.25 * force));
+    anneauP.addColorStop(1, rgba(melange(pu.couleur, BLANC, 0.4), 0.4 * force));
+    ctx.fillStyle = anneauP;
+    ctx.beginPath(); ctx.arc(centreX, centreY, r, 0, Math.PI * 2); ctx.fill();
+  }
+  // e) un voile de lumière qui tourne contre le bord intérieur (comme la matière vue juste avant de disparaître)
+  const voile = ctx.createConicGradient ? ctx.createConicGradient(rotationInterieur * 2, centreX, centreY) : null;
+  if (voile) {
+    [[0, 0], [0.12, 0.35], [0.25, 0], [0.5, 0], [0.62, 0.26], [0.75, 0], [1, 0]].forEach(([o, al], j) => voile.addColorStop(o, rgba(j % 2 ? VIOLET : amb, al)));
+    ctx.strokeStyle = voile;
+    ctx.lineWidth = horizon * 0.09;
+    ctx.beginPath(); ctx.arc(centreX, centreY, horizon * 0.955, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
   const pulsation = 0.75 + 0.25 * Math.sin(t / 1000 * (1.2 + vitesseTrou)) ;
   // (dans un dégradé radial, l'intérieur du 1er cercle prend la 1re couleur : on part donc de 0, transparent)
   const halo = ctx.createRadialGradient(centreX, centreY, 0, centreX, centreY, horizon * 1.45);
   halo.addColorStop(0, rgba(amb, 0));
   halo.addColorStop(0.64, rgba(amb, 0));
-  halo.addColorStop(0.69, rgba(melange(amb, BLANC, 0.4), 0.8 * pulsation));
-  halo.addColorStop(0.76, rgba(amb, 0.32 * pulsation));
+  halo.addColorStop(0.69, rgba(melange(ANNEAU, BLANC, 0.3), 0.75 * pulsation));
+  halo.addColorStop(0.76, rgba(ANNEAU, 0.3 * pulsation));
   halo.addColorStop(1, rgba(amb, 0));
   ctx.fillStyle = halo;
   ctx.beginPath(); ctx.arc(centreX, centreY, horizon * 1.45, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = rgba(melange(amb, BLANC, 0.6), 0.7 * pulsation);
+  ctx.strokeStyle = rgba(melange(ANNEAU, BLANC, 0.45), 0.8 * pulsation);
   ctx.lineWidth = 1.6;
   ctx.beginPath(); ctx.arc(centreX, centreY, horizon * 1.0, 0, Math.PI * 2); ctx.stroke();
 
@@ -196,7 +258,7 @@ function dessinerTrou(t) {
   const inclinaison = -0.18, cosI = Math.cos(inclinaison), sinI = Math.sin(inclinaison);
   for (const p of disque) {
     const r = horizon * (1.1 + p.d * 1.5);
-    p.a += dt * vitesseTrou * 0.9 * Math.pow(horizon / r, 1.5);
+    p.a += dt * vitesseTrou * 0.35 * Math.pow(horizon / r, 1.5);
     const ex = Math.cos(p.a) * r, ey = Math.sin(p.a) * r * 0.2;
     const x = centreX + ex * cosI - ey * sinI, y = centreY + ex * sinI + ey * cosI;
     const cote = Math.abs(x - centreX) / (horizon * 0.95);  // derrière le visage : effacé
@@ -225,10 +287,10 @@ function dessinerTrou(t) {
     ctx.beginPath();
     arc.morceaux.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
     ctx.strokeStyle = rgba(melange(arc.couleur, BLANC, 0.5), arc.vie * 0.9);
-    ctx.lineWidth = 1.3;
+    ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.strokeStyle = rgba(arc.couleur, arc.vie * 0.25);
-    ctx.lineWidth = 6;
+    ctx.strokeStyle = rgba(arc.couleur, arc.vie * 0.18);
+    ctx.lineWidth = 3;
     ctx.stroke();
   }
   ctx.globalCompositeOperation = "source-over";

@@ -17,7 +17,7 @@ let sousTitres = false;    // true quand Néo parle : le texte s'affiche au ryth
 const deuxChiffres = (n) => String(n).padStart(2, "0");
 
 const ETATS = {
-  veille: "EN VEILLE",
+  veille: "ENDORMI",
   ecoute: "À L'ÉCOUTE",
   conversation: "EN CONVERSATION",
   reflexion: "ANALYSE EN COURS",
