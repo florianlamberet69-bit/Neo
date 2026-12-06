@@ -13,6 +13,8 @@
   if (!toile) return;
   const noyauAvatar = document.getElementById("noyau");
   const parametres = new URLSearchParams(location.search);
+  const EXPRESSION = parametres.get("avatar_expression");          // (tests : forcer une expression)
+  const VOIX_TEST = parametres.has("avatar_voix") ? Number(parametres.get("avatar_voix")) : null;
   const FIGE = parametres.has("avatar_angle") ? Number(parametres.get("avatar_angle")) : null;   // pour les tests
 
   const lisse = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -23,7 +25,7 @@
   //         4 poussières qui flottent, 5 sol, 6 lumière cyan, 7 lumière rose, 8 coque sombre (casque, écouteurs, micro),
 //         9 iris (les yeux qui regardent), 11 anneau en orbite, 12 cortex (plis du cerveau),
 //         13 neurones (un par souvenir, plus des neurones de décor), 14 connexions (avec leurs influx),
-//         15 éclats du crâne (15.3 cassures et fissures, 15.6 tranche de l'os)
+//         15 éclats du crâne (15.3 cassures et fissures, 15.6 tranche de l'os), 16 halo (16.5 barres qui vibrent)
   const MAX_POINTS = 520000, PAR_POINT = 8;
   const donnees = new Float32Array(MAX_POINTS * PAR_POINT);
   let nbPoints = 0, dejaEnvoyes = 0;
@@ -252,6 +254,18 @@
         }
       }
     }
+    // f) Le halo derrière la tête : un cercle et des barres qui vibrent avec la voix
+    for (let k = 0; k < 720; k++) {
+      const a = (k / 720) * Math.PI * 2;
+      ajouter([1.3 * Math.cos(a), 0.1 + 1.3 * Math.sin(a), -0.85], [Math.cos(a), Math.sin(a), 0], 16, 0);
+    }
+    for (let k = 0; k < 96; k++) {
+      const a = (k / 96) * Math.PI * 2;
+      for (let j = 1; j <= 7; j++) {
+        const rr = 1.3 + j * 0.012;
+        ajouter([rr * Math.cos(a), 0.1 + rr * Math.sin(a), -0.85], [Math.cos(a), Math.sin(a), 0], 16.5, j / 7);
+      }
+    }
     // e) Le réseau neuronal, en dernier : il est reconstruit quand les souvenirs changent
     debutReseau = nbPoints;
     reseauNeuronal(rubriquesConnues || []);
@@ -280,8 +294,8 @@
     const pommette = Math.exp(-(((y + 0.16) / 0.09) ** 2) - (((ax - 0.44) / 0.13) ** 2));
     const devant = lisse(0.0, 0.25, z);
     z += 0.022 * pommette * devant; x *= 1 + 0.025 * pommette * devant;            // pommettes hautes
-    const ailes = Math.exp(-(((y + 0.29) / 0.075) ** 2) - ((x / 0.2) ** 2));
-    x *= 1 - 0.2 * ailes;                                                          // ailes du nez resserrées
+    const ailes = Math.exp(-(((y + 0.29) / 0.085) ** 2) - ((x / 0.22) ** 2));
+    x *= 1 - 0.27 * ailes;                                                          // ailes du nez resserrées
     const pointe = Math.exp(-(((y + 0.24) / 0.06) ** 2) - ((x / 0.07) ** 2));
     y += 0.012 * pointe * lisse(0.55, 0.72, z);                                    // pointe du nez un peu relevée
     y += 0.085 * bas;                                                          // bas du visage plus court
@@ -308,7 +322,8 @@
 
   // Les yeux : de vrais globes oculaires, posés dans l'ouverture des yeux du scan (mesurée : x 0,10 → 0,28 ;
   // y -0,015 → -0,105), dessinés comme le visage en lignes de lumière. Ils tournent pour te regarder ; les
-  // paupières du scan les encadrent. (types 9 : 9.0 le globe, 9.6 le reflet)
+  // paupières du scan les encadrent. (types 9 : 9.0 le globe, 9.6 le reflet, 9.7 paupière inférieure, 9.8 paupière
+// supérieure, 9.9 les cils)
   const OEIL_X = 0.234, OEIL_Y = -0.06, GLOBE = 0.085, AMANDE = [0.09, 0.046];
   const zSurface = (x, y) => { const q = surface(y, angleDe(x, 0.55)); return q ? q[2] : 0.53; };
   let centreGlobe = [OEIL_X, OEIL_Y, 0.45];
@@ -327,6 +342,41 @@
           const q = [c[0] + ry * Math.sin(ph), c[1] + yy, c[2] + ry * Math.cos(ph)];
           if (Math.hypot((q[0] - c[0]) / (AMANDE[0] * 1.35), (q[1] - c[1]) / (AMANDE[1] * 1.6)) > 1) continue;
           ajouter(q, normale(q), 9.0, Math.acos(Math.min(1, (q[2] - c[2]) / R)));
+        }
+      }
+      // la paupière supérieure : couvre le haut de l'amande ; valeur = 0 au bord des cils → 1 en haut (le pli vers 0,8)
+      const RP = R + 0.004;
+      const bordCils = (dx) => AMANDE[1] * (0.62 * Math.sqrt(Math.max(0, 1 - (dx / AMANDE[0]) ** 2)) - 0.1) + 0.006 * (dx * cote / AMANDE[0]);
+      const surPaupiere = (dx, y, plus = 0) => {
+        const zz = (RP + plus) ** 2 - dx * dx - y * y;
+        return zz > 0 ? [c[0] + dx, c[1] + y, c[2] + Math.sqrt(zz)] : null;
+      };
+      const haut = AMANDE[1] * 1.15;
+      for (let yy = -0.01; yy <= 0.075; yy += 0.0055) {
+        for (let dx = -AMANDE[0]; dx <= AMANDE[0]; dx += 0.0032) {
+          const b = bordCils(dx);
+          if (yy < b - 0.0055) continue;
+          const y = Math.max(yy, b), q = surPaupiere(dx, y);
+          if (q) ajouter(q, q.map((v, i) => (v - c[i]) / RP), 9.8, Math.min(1, Math.max(0, (y - b) / (haut - b))));
+        }
+      }
+      // les cils : de fins brins qui partent du bord, plus longs vers la tempe, légèrement recourbés
+      for (let k = 0; k < 30; k++) {
+        const t0 = -0.82 + 1.64 * (k + 0.3 + 0.4 * Math.random()) / 30, dx = t0 * AMANDE[0];
+        const vers = t0 * cote, long = 0.006 + 0.008 * lisse(-0.7, 0.85, vers);
+        const base = surPaupiere(dx, bordCils(dx), 0.001);
+        if (!base) continue;
+        for (let j = 0; j <= 6; j++) {
+          const t = j / 6;
+          ajouter([base[0] + long * 0.7 * t * t * t0, base[1] + long * (0.85 * t - 0.2 * t * t), base[2] + long * 0.9 * t], [0, 0, 1], 9.9, t);
+        }
+      }
+      // la paupière inférieure : une bande fine sur le bas de l'œil, la ligne d'eau à peine marquée
+      for (let dx = -AMANDE[0]; dx <= AMANDE[0]; dx += 0.0032) {
+        const bas = -AMANDE[1] * 0.92 * Math.sqrt(Math.max(0, 1 - (dx / AMANDE[0]) ** 2));
+        for (let e = 0; e <= 0.0091; e += 0.003) {
+          const q = surPaupiere(dx, bas + e);
+          if (q) ajouter(q, q.map((v, i) => (v - c[i]) / RP), 9.7, e / 0.009);
         }
       }
       for (let k = 0; k < 4; k++) {                                          // le reflet (il ne tourne pas avec l'œil)
@@ -358,6 +408,7 @@
     uniform mat4 uPV; uniform mat3 uRot;
     uniform float uTemps, uBouche, uScan, uTaille, uFlotte, uMelange, uPaupiere, uYeux, uActivite;
     uniform vec2 uRegard;
+    uniform float uSourcil, uSourire, uVoix;
     uniform vec3 uGlobe;
     uniform float uPasse;
     uniform vec3 uTeinte, uOeil;
@@ -368,8 +419,28 @@
       vec3 p = aPos, n = aNorm;
       float alpha = 1.0;
       vec3 couleur = vec3(0.16, 0.95, 0.80);
-      if (type < 2.5) p.y -= uBouche * g * 0.07;                       // la mâchoire
-      if (type > 14.5) {                                                // les éclats du crâne flottent doucement
+      if (type < 2.5) {
+        p.y -= uBouche * g * 0.07;                                      // la mâchoire
+        if (p.z > 0.3) {                                                // le sourire : coins de la bouche et pommettes qui montent
+          float ax = abs(p.x);
+          float coins = exp(-pow((ax - 0.2) / 0.085, 2.0) - pow((p.y + 0.56) / 0.07, 2.0));
+          float joues = exp(-pow((ax - 0.33) / 0.12, 2.0) - pow((p.y + 0.3) / 0.1, 2.0));
+          p += vec3(sign(p.x) * 0.012 * coins, 0.036 * coins + 0.01 * joues, 0.014 * joues) * uSourire;
+        }
+      }
+      if (type > 6.2 && type < 6.4) {                                   // les sourcils : levés quand il t'écoute, froncés quand il réfléchit
+        float interieur = smoothstep(0.32, 0.1, abs(p.x));
+        p.y += uSourcil > 0.0 ? uSourcil * 0.02 * (0.6 + 0.4 * interieur) : uSourcil * 0.03 * interieur;
+        p.x += sign(p.x) * min(uSourcil, 0.0) * 0.014 * interieur;
+      }
+      if (type > 4.5 && type < 5.5)                                     // le sol ondule avec la voix
+        p.y += uVoix * 0.035 * smoothstep(0.55, 1.0, sin(length(p.xz) * 8.0 - uTemps * 5.0)) * smoothstep(2.5, 0.3, length(p.xz));
+      if (type > 15.5) {                                                // le halo derrière la tête : il vibre avec la voix
+        float ang = atan(n.y, n.x);
+        float spectre = 0.5 + 0.5 * sin(ang * 5.0 + uTemps * 6.0) * sin(ang * 3.0 - uTemps * 4.3);
+        float k = 1.0 + 0.01 * sin(ang * 8.0 + uTemps) + uVoix * (fract(type) > 0.3 ? g * 0.16 * spectre : 0.02);
+        p = vec3(p.x * k, 0.1 + (p.y - 0.1) * k, p.z);
+      } else if (type > 14.5) {                                         // les éclats du crâne flottent doucement
         p += n * 0.012 * sin(uTemps * 0.9 + g * 6.2832) + vec3(0.0, 0.008 * sin(uTemps * 0.6 + g * 12.0), 0.0);
       } else if (type > 11.5) {                                         // le cerveau respire doucement
         p = vec3(0.0, 0.6, -0.32) + (p - vec3(0.0, 0.6, -0.32)) * (1.0 + 0.012 * sin(uTemps * 1.1));
@@ -381,16 +452,27 @@
       } else if (type > 8.5) {                                          // les yeux : le globe tourne pour regarder
         vec3 c = vec3(sign(p.x) * uGlobe.x, uGlobe.y, uGlobe.z);
         if (fract(type) < 0.5) {
-          float lacet = uRegard.x * 10.0, tangage = -uRegard.y * 14.0;
+          // vers toi : les deux yeux convergent (la caméra est à 4 m, un peu plus haut que les yeux)
+          float lacet = uRegard.x * 10.0 - sign(c.x) * 0.058, tangage = -uRegard.y * 14.0 - 0.07;
           vec3 v = p - c;
           v = vec3(v.x * cos(lacet) + v.z * sin(lacet), v.y, -v.x * sin(lacet) + v.z * cos(lacet));
           v = vec3(v.x, v.y * cos(tangage) - v.z * sin(tangage), v.y * sin(tangage) + v.z * cos(tangage));
           p = c + v;
           n = normalize(v);
         }
+        float f9 = fract(type);
+        if (f9 > 0.75) {                                                // la paupière supérieure et les cils descendent au clignement
+          vec3 v = p - c;
+          float d = uPaupiere * (1.0 - (f9 > 0.85 ? 0.0 : g)) * 0.085;
+          v.y -= d;
+          if (f9 < 0.85) { v.z = sqrt(max(0.0, 0.089 * 0.089 - v.x * v.x - v.y * v.y)); n = normalize(v); }
+          p = c + v;
+        } else if (f9 > 0.65) {
+          p.y += uPaupiere * 0.008;                                     // la paupière inférieure remonte un peu
+        }
         vec2 l = (p.xy - c.xy) / vec2(0.09, 0.046);                    // hors de l'amande : caché par les paupières
-        if (dot(l, l) > 1.0) alpha = 0.0;
-        alpha *= 1.0 - uPaupiere;                                       // le clignement
+        if (dot(l, l) > (f9 > 0.85 ? 1.3 : f9 > 0.65 ? 1.2 : 1.0)) alpha = 0.0;
+        if (f9 < 0.65) alpha *= 1.0 - uPaupiere;                       // le clignement
       }
       if (type > 2.5 && type < 3.5) {                                   // particules qui s'échappent vers l'arrière
         float f = fract(uTemps * 0.07 + g);
@@ -410,7 +492,11 @@
       float cle = max(dot(nw, normalize(vec3(-0.5, 0.45, 0.75))), 0.0);    // lumière douce, devant à gauche
       float rose = smoothstep(0.1, 0.8, nw.x) * pow(bord, 0.7);             // le liseré rose, côté droit
       float scan = smoothstep(0.035, 0.0, abs(p.y - uFlotte - uScan));     // la ligne de scan qui monte
-      if (type > 14.5) {                                  // les éclats du crâne : la matière de la peau, bords lumineux
+      if (type > 15.5) {                                  // le halo
+        float ang = atan(aNorm.y, aNorm.x);
+        couleur = mix(vec3(0.3, 1.0, 0.9), vec3(0.8, 0.45, 1.0), 0.5 + 0.5 * sin(ang * 2.0 + uTemps * 0.5));
+        alpha = fract(type) > 0.3 ? (0.03 + 0.9 * uVoix) * (1.0 - 0.6 * g) : 0.12 + 0.45 * uVoix;
+      } else if (type > 14.5) {                           // les éclats du crâne : la matière de la peau, bords lumineux
         float f = fract(type);
         couleur = mix(couleur, vec3(1.0, 0.22, 0.55), rose);
         float lum = 0.035 + 0.26 * cle + 0.75 * pow(bord, 2.4) + 0.5 * scan;
@@ -451,6 +537,26 @@
             lum = 0.75 * uYeux;
           }
           alpha *= lum;
+        } else if (fract(type) > 0.65) {                  // les paupières et les cils
+          float f9 = fract(type);
+          vec3 c9 = vec3(sign(p.x) * uGlobe.x, uGlobe.y, uGlobe.z);
+          float coin = 1.0 - smoothstep(0.55, 1.0, abs((p.x - c9.x) / 0.09));   // s'efface vers les coins
+          if (f9 > 0.85) {                                // les cils : de fins brins lilas
+            couleur = vec3(0.5, 0.55, 0.95);
+            alpha *= 0.26 * (0.3 + 0.7 * g) * (0.3 + 0.7 * coin);
+          } else {                                        // la peau des paupières
+            couleur = mix(couleur, vec3(1.0, 0.22, 0.55), rose);
+            float lum = 0.035 + 0.24 * cle + 0.45 * pow(bord, 2.4);
+            if (f9 > 0.75) {
+              float trait = smoothstep(0.045, 0.0, g) * coin;                    // le bord des cils : un trait fin
+              float pli = smoothstep(0.09, 0.0, abs(g - 0.8)) * 0.12;            // le pli de la paupière
+              couleur = mix(couleur, vec3(0.55, 0.6, 1.0), 0.6 * trait);
+              lum = max(lum + pli, 0.2 * trait);
+            } else {
+              lum = 0.03 + 0.14 * cle + 0.08 * smoothstep(0.6, 1.0, g) * coin;  // pas de liseré ; la ligne d'eau, à peine
+            }
+            alpha *= lum;
+          }
         } else {                                          // le reflet
           couleur = vec3(1.0);
         }
@@ -468,8 +574,9 @@
         lum += 0.7 * scan;
         alpha *= lum * smoothstep(-1.7, -1.05, p.y - uFlotte);            // le cou s'efface
       } else if (type > 4.5 && type < 5.5) {             // le sol
-        alpha = 0.2 * smoothstep(2.5, 0.5, length(p.xz));
-        couleur = vec3(0.18, 0.7, 0.7);
+        float onde = uVoix * smoothstep(0.55, 1.0, sin(length(p.xz) * 8.0 - uTemps * 5.0));
+        alpha = (0.2 + 0.9 * onde) * smoothstep(2.5, 0.5, length(p.xz));
+        couleur = mix(vec3(0.18, 0.7, 0.7), vec3(0.6, 0.5, 1.0), onde);
       } else if (type > 5.5 && type < 6.5) {             // lumières cyan (circuits, anneaux)
         couleur = vec3(0.25, 1.0, 0.85);
         alpha = ndv > 0.0 ? 1.15 : 0.12;
@@ -483,6 +590,7 @@
         alpha = (0.04 + 0.1 * cle + 0.42 * pow(bord, 2.5)) * (ndv > 0.0 ? 1.0 : 0.2) + 0.25 * scan;
       } else {
         couleur = mix(couleur, vec3(0.7, 1.0, 0.95), 0.4);
+        if (type > 3.5) alpha *= 1.0 + 2.0 * uVoix;                    // les poussières s'allument quand il parle
       }
       vCouleur = mix(couleur, uTeinte, uMelange) * alpha;
       gl_PointSize = uTaille * (type > 14.5 ? 1.0 : type > 3.5 && type < 4.5 ? 1.8 : type > 5.5 && type < 7.5 ? 1.35 : type > 13.5 ? 0.85 : type > 12.5 ? (aNorm.z > 0.5 ? 2.4 : 1.5) : type > 11.5 ? 0.85 : type > 10.5 ? (aPos.z > 0.5 ? 1.6 : 1.0) : type > 8.5 ? 0.8 : 1.0) * (4.5 / clip.w);
@@ -524,7 +632,7 @@
   attribut("aNorm", 3, 12);
   attribut("aInfo", 2, 24);
   const u = {};
-  for (const nom of ["uPV", "uRot", "uTemps", "uBouche", "uScan", "uTaille", "uFlotte", "uMelange", "uTeinte", "uOeil", "uRegard", "uPaupiere", "uYeux", "uActivite", "uGlobe", "uPasse"]) {
+  for (const nom of ["uPV", "uRot", "uTemps", "uBouche", "uScan", "uTaille", "uFlotte", "uMelange", "uTeinte", "uOeil", "uRegard", "uPaupiere", "uYeux", "uActivite", "uGlobe", "uPasse", "uSourcil", "uSourire", "uVoix"]) {
     u[nom] = gl.getUniformLocation(programme, nom);
   }
   gl.enable(gl.DEPTH_TEST);              // la peau cache ce qui est derrière elle (passe de profondeur)
@@ -618,6 +726,7 @@
     }
     return [borne(x, REGARD_X), borne(y, REGARD_Y)];
   }
+  let sourcil = 0, sourire = 0, voixFond = 0;
   let regard = [0, 0], saccade = [0, 0], prochaineSaccade = 0, clin = -1e9, prochainClin = performance.now() + 3000, yeuxAllumes = 0.4;
 
   // ---------- La bouche synchronisée sur la voix ----------
@@ -741,7 +850,8 @@
                          : [(Math.random() - 0.5) * 0.012, (Math.random() - 0.5) * 0.006];
       prochaineSaccade = maintenant + (attentif ? 900 : 1200) + Math.random() * 2600;
     }
-    const [gx, gy] = cibleRegard(maintenant);
+    let [gx, gy] = cibleRegard(maintenant);
+    if (etat === "reflexion") { gx += 0.014 * Math.sign(Math.sin(t * 0.35)); gy += 0.012; }   // il réfléchit : le regard part en haut, sur le côté
     regard[0] += (gx + saccade[0] - regard[0]) * Math.min(1, dt * 14);
     regard[1] += (gy + saccade[1] - regard[1]) * Math.min(1, dt * 14);
     if (maintenant > prochainClin) { clin = maintenant; prochainClin = maintenant + 2500 + Math.random() * 4000; }
@@ -750,6 +860,13 @@
     const cibleYeux = /ecoute|conversation/.test(etat) ? 1.15 : etat === "parole" ? 1.0
                     : etat === "reflexion" ? 0.7 + 0.25 * Math.sin(t * 6) : 0.75;
     yeuxAllumes += (cibleYeux - yeuxAllumes) * Math.min(1, dt * 4);
+    // L'expression : sourcils levés quand il t'écoute, froncés quand il réfléchit ; sourire en conversation
+    const ex = EXPRESSION || etat;
+    const cibleSourcil = ex === "reflexion" ? -0.8 : /ecoute|conversation/.test(ex) ? 0.6 : ex === "parole" ? 0.2 + 0.5 * bouche : ex === "sourire" ? 0.3 : 0;
+    const cibleSourire = ex === "reflexion" ? 0 : ex === "parole" ? 0.45 : /ecoute|conversation/.test(ex) ? 0.35 : ex === "sourire" ? 1 : 0.12;
+    sourcil += (cibleSourcil - sourcil) * (FIGE !== null ? 1 : Math.min(1, dt * 5));
+    sourire += (cibleSourire - sourire) * (FIGE !== null ? 1 : Math.min(1, dt * 3));
+    voixFond = VOIX_TEST !== null ? VOIX_TEST : voixFond + (bouche - voixFond) * Math.min(1, dt * 10);
 
     const ratio = dimensionner();
     gl.clearColor(0, 0, 0, 0);
@@ -770,6 +887,9 @@
     activite += ((etat === "reflexion" ? 1.6 : etat === "parole" ? 1.0 : enDiscussion ? 0.7 : 0.35) - activite) * Math.min(1, dt * 2);
     gl.uniform1f(u.uActivite, FIGE !== null ? 1 : activite);
     gl.uniform3fv(u.uGlobe, centreGlobe);
+    gl.uniform1f(u.uSourcil, sourcil);
+    gl.uniform1f(u.uSourire, sourire);
+    gl.uniform1f(u.uVoix, voixFond);
     // 1) la profondeur de la peau seule (rien n'est dessiné) ; 2) tout, sauf ce qui est caché derrière la peau
     gl.colorMask(false, false, false, false); gl.depthMask(true); gl.depthFunc(gl.LESS); gl.uniform1f(u.uPasse, 1);
     gl.drawArrays(gl.POINTS, 0, dejaEnvoyes);
