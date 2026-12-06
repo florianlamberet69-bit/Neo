@@ -539,13 +539,16 @@
       float bas = -0.575 + 1.75 * ax * ax;
       return smoothstep(0.004, -0.004, y - haut) * smoothstep(-0.004, 0.004, y - bas) * (1.0 - smoothstep(0.195, 0.21, ax));
     }
-    const vec3 ROSE_LISERE = vec3(0.92, 0.28, 0.78);   // le liseré du côté droit : un rose qui tire sur le violet
+    const vec3 ROSE_LISERE = vec3(0.95, 0.32, 0.85);   // le liseré du côté droit : un rose qui tire sur le violet
+    const vec3 PEAU_OMBRE = vec3(0.58, 0.38, 1.0);     // la peau : violet dans les ombres et les contours…
+    const vec3 PEAU_LUMIERE = vec3(0.58, 0.78, 1.0);   // … bleu lavande là où la lumière la touche
+    const vec3 LAVANDE = vec3(0.80, 0.70, 1.0);
     float hasard(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
     void main() {
       float type = aInfo.x, g = aInfo.y;
       vec3 p = aPos, n = aNorm;
       float alpha = 1.0;
-      vec3 couleur = vec3(0.16, 0.95, 0.80);
+      vec3 couleur = vec3(0.52, 0.48, 1.0);
       float corps = 0.0;                                                // 0 la tête … 1 le buste (épaules, poitrine)
       float foyer = 0.0, onde = 0.0;                                    // (souvenirs qui s'allument)
       if (type < 2.5) {
@@ -659,20 +662,20 @@
       float scan = smoothstep(0.035, 0.0, abs(p.y - uFlotte - uScan));     // la ligne de scan qui monte
       if (type > 15.5) {                                  // le halo
         float ang = atan(aNorm.y, aNorm.x);
-        couleur = mix(vec3(0.3, 1.0, 0.9), vec3(0.8, 0.45, 1.0), 0.5 + 0.5 * sin(ang * 2.0 + uTemps * 0.5));
+        couleur = mix(vec3(0.4, 0.8, 1.0), vec3(0.75, 0.4, 1.0), 0.5 + 0.5 * sin(ang * 2.0 + uTemps * 0.5));
         alpha = fract(type) > 0.3 ? (0.03 + 0.9 * uVoix) * (1.0 - 0.6 * g) : 0.12 + 0.45 * uVoix;
       } else if (type > 14.5) {                           // les éclats du crâne : la matière de la peau, bords lumineux
         float f = fract(type);
-        couleur = mix(couleur, ROSE_LISERE, rose);
+        couleur = mix(mix(PEAU_OMBRE, PEAU_LUMIERE, 0.55 * cle), ROSE_LISERE, rose);
         float lum = 0.08 + 0.36 * cle + 0.95 * pow(bord, 2.0) + 0.6 * scan;
         if (ndv < 0.0) lum *= 0.35;
         float palpite = 0.75 + 0.25 * sin(uTemps * 2.2 + g * 6.2832);                // chaque éclat respire à son rythme
-        if (f > 0.5) { couleur = mix(vec3(0.5, 0.38, 1.0), vec3(0.3, 0.9, 1.0), 0.5 + 0.5 * sin(uTemps * 0.7 + g * 9.0)); lum = 0.55 * palpite; }   // la tranche de l'os
-        else if (f > 0.2) { couleur = mix(vec3(0.4, 1.0, 0.95), vec3(1.0, 0.45, 0.8), 0.5 + 0.5 * sin(g * 20.0 + uTemps)); lum = 1.25 * palpite; }   // les cassures
+        if (f > 0.5) { couleur = mix(vec3(0.58, 0.36, 1.0), vec3(0.4, 0.75, 1.0), 0.5 + 0.5 * sin(uTemps * 0.7 + g * 9.0)); lum = 0.55 * palpite; }   // la tranche de l'os
+        else if (f > 0.2) { couleur = mix(vec3(0.55, 0.8, 1.0), vec3(1.0, 0.45, 0.9), 0.5 + 0.5 * sin(g * 20.0 + uTemps)); lum = 1.25 * palpite; }   // les cassures
         alpha *= lum;
       } else if (type > 11.5) {                           // le cerveau et le réseau neuronal
         vec3 arcEnCiel = clamp(abs(fract(aNorm.y + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-        vec3 teinteRubrique = mix(arcEnCiel, vec3(0.3, 1.0, 0.95), 0.35);
+        vec3 teinteRubrique = mix(arcEnCiel, vec3(0.6, 0.55, 1.0), 0.45);
         // un souvenir qui sert : son neurone s'allume, et une onde de lumière part de lui à travers le réseau
         for (int i = 0; i < 4; i++) {
           vec4 e = uEclairs[i];
@@ -686,7 +689,7 @@
         float vague = exp(-pow((dc - fract(uTemps * (0.22 + 0.25 * uActivite)) * 0.85) / 0.055, 2.0));
         float eclair = step(0.975 - 0.03 * uActivite, fract(sin(floor(uTemps * 4.0) * 12.9 + aNorm.x * 917.3) * 43758.5));
         if (type < 12.5) {                                // les plis du cortex
-          couleur = mix(vec3(0.5, 0.45, 1.0), vec3(0.2, 0.95, 0.9), 0.5 + 0.5 * sin(p.y * 7.0 + p.z * 4.0 + uTemps * 0.6));
+          couleur = mix(vec3(0.62, 0.42, 1.0), vec3(0.35, 0.85, 1.0), 0.5 + 0.5 * sin(p.y * 7.0 + p.z * 4.0 + uTemps * 0.6));
           alpha = (0.45 + 0.85 * pow(bord, 1.4)) * (0.8 + 0.2 * sin(uTemps * 1.6 + g * 30.0)) + 0.45 * scan;
           couleur = mix(couleur, vec3(1.0, 0.85, 0.5), min(1.0, onde * 1.5));
           couleur = mix(couleur, vec3(0.75, 1.0, 1.0), 0.6 * vague);
@@ -706,12 +709,12 @@
           alpha += 1.2 * foyer + 0.9 * onde + 0.7 * vague;
         }
       } else if (type > 10.5) {                           // l'anneau : en pointillés, avec ses nœuds
-        couleur = mix(vec3(0.3, 1.0, 0.9), vec3(0.75, 0.45, 1.0), 0.5 + 0.5 * sin(g * 2.0));
+        couleur = mix(vec3(0.4, 0.8, 1.0), vec3(0.72, 0.42, 1.0), 0.5 + 0.5 * sin(g * 2.0));
         float tiret = step(0.3, fract(g * 9.0 / 6.2832 * (aPos.x > 1.18 ? 3.0 : 1.0)));
         alpha = (aPos.z > 0.5 ? 0.9 : 0.28 * tiret) * (ndv > 0.0 ? 1.0 : 0.3);
       } else if (type > 8.5) {                            // les yeux : ils s'allument quand Néo t'écoute
         if (fract(type) < 0.5) {                          // le globe : la même matière que la peau…
-          couleur = mix(couleur, ROSE_LISERE, rose);
+          couleur = mix(LAVANDE, ROSE_LISERE, rose);
           float lum = (0.03 + 0.16 * cle) * (1.0 - smoothstep(0.7, 1.1, g));   // le blanc, discret, qui s'efface vers les coins
           float th = g;                                   // (angle depuis l'axe du regard)
           float azimut = atan(aPos.y - uGlobe.y, aPos.x - sign(aPos.x) * uGlobe.x);
@@ -721,11 +724,12 @@
           } else if (th < 0.49) {                         // … l'iris : des fibres en rayons, un anneau clair autour de la pupille
             float r = (th - pupille) / (0.49 - pupille);
             float fibres = 0.75 + 0.25 * sin(azimut * 23.0 + 3.0 * sin(azimut * 7.0)) * sin(azimut * 41.0 + r * 4.0);
-            couleur = mix(vec3(0.12, 0.62, 0.78), vec3(0.62, 1.0, 0.95), smoothstep(0.5, 0.0, r));   // turquoise, comme la peau, plus clair au centre
-            couleur = mix(couleur, vec3(0.85, 1.0, 0.97), 0.25 * smoothstep(0.15, 0.0, r));
+            couleur = mix(vec3(0.30, 0.22, 0.85), vec3(0.55, 0.85, 1.0), smoothstep(0.55, 0.0, r));   // violet au bord, bleu clair au centre
+            couleur = mix(couleur, vec3(0.9, 0.95, 1.0), 0.3 * smoothstep(0.15, 0.0, r));
+            couleur = mix(couleur, vec3(0.75, 0.5, 1.0), 0.35 * smoothstep(0.45, 0.6, fibres) * r);   // quelques fibres lilas
             lum = (0.5 + 0.3 * cle) * uYeux * fibres * (1.0 - 0.35 * smoothstep(0.7, 1.0, r));
           } else if (th < 0.55) {                         // … son bord, bleu-vert profond
-            couleur = vec3(0.08, 0.45, 0.62);
+            couleur = vec3(0.28, 0.14, 0.62);
             lum = 0.6 * uYeux;
           }
           alpha *= lum;
@@ -734,15 +738,16 @@
           vec3 c9 = vec3(sign(p.x) * uGlobe.x, uGlobe.y, uGlobe.z);
           float coin = 1.0 - smoothstep(0.55, 1.0, abs((p.x - c9.x) / uAmande.x));   // s'efface vers les coins
           if (f9 > 0.85) {                                // les cils : de fins brins lilas
-            couleur = vec3(0.35, 0.8, 0.85);
-            alpha *= 0.26 * (0.3 + 0.7 * g) * (0.3 + 0.7 * coin);
+            couleur = vec3(0.6, 0.5, 1.0);
+            alpha *= 0.3 * (0.3 + 0.7 * g) * (0.3 + 0.7 * coin);
           } else {                                        // la peau des paupières
-            couleur = mix(couleur, ROSE_LISERE, rose);
+            couleur = mix(mix(PEAU_OMBRE, PEAU_LUMIERE, 0.5 * cle), ROSE_LISERE, rose);
+            couleur = mix(couleur, vec3(0.85, 0.4, 1.0), 0.3);                    // un peu de fard violet sur les paupières
             float lum = 0.035 + 0.24 * cle + 0.45 * pow(bord, 2.4);
             if (f9 > 0.75) {
               float trait = smoothstep(0.045, 0.0, g) * coin;                    // le bord des cils : un trait fin
               float pli = smoothstep(0.09, 0.0, abs(g - 0.8)) * 0.12;            // le pli de la paupière
-              couleur = mix(couleur, vec3(0.45, 0.95, 0.95), 0.5 * trait);
+              couleur = mix(couleur, vec3(0.8, 0.75, 1.0), 0.6 * trait);
               lum = max(lum + pli, 0.2 * trait);
             } else {
               lum = 0.03 + 0.14 * cle + 0.08 * smoothstep(0.6, 1.0, g) * coin;  // pas de liseré ; la ligne d'eau, à peine
@@ -755,13 +760,28 @@
       } else if (type < 2.5) {                            // la peau : lignes de scan lumineuses
         float levre = step(0.2, fract(type));
         bool traitLevres = abs(type - 0.655) < 0.01;                  // (0.65 bord extérieur, 0.66 bord intérieur)
+        couleur = mix(PEAU_OMBRE, PEAU_LUMIERE, 0.65 * cle * (1.0 - 0.6 * corps));   // violet dans l'ombre, lavande dans la lumière
         couleur = mix(couleur, ROSE_LISERE, rose);
-        float teinteLevres = dansLevres(aPos);                          // les lèvres : lilas, comme le bord des iris
-        couleur = mix(couleur, vec3(0.3, 0.82, 0.98), 0.55 * teinteLevres);   // les lèvres : la même lumière, un peu plus bleutée
+        float teinteLevres = dansLevres(aPos);                          // les lèvres : orchidée
+        couleur = mix(couleur, vec3(0.88, 0.45, 1.0), 0.6 * teinteLevres);
+        // le modelé du visage (zones mesurées sur le scan) : ce qui avance prend la lumière, ce qui se creuse s'assombrit
+        float face = step(0.35, aPos.z) * (1.0 - corps);
+        float axv = abs(aPos.x);
+        float pommette = exp(-pow((axv - 0.33) / 0.09, 2.0) - pow((aPos.y + 0.2) / 0.07, 2.0)) * face;
+        float arete = exp(-pow(aPos.x / 0.025, 2.0)) * smoothstep(-0.02, -0.08, aPos.y) * (1.0 - smoothstep(-0.26, -0.3, aPos.y)) * face;
+        float front = exp(-pow(aPos.x / 0.16, 2.0) - pow((aPos.y - 0.25) / 0.12, 2.0)) * face;
+        float menton = exp(-pow(aPos.x / 0.07, 2.0) - pow((aPos.y + 0.7) / 0.035, 2.0)) * face;
+        float gloss = exp(-pow(aPos.x / 0.05, 2.0) - pow((aPos.y + 0.545) / 0.012, 2.0)) * face;    // le reflet de la lèvre du bas
+        float sillonNez = exp(-pow((axv - 0.15 - 0.33 * (-0.33 - aPos.y)) / 0.018, 2.0)) * smoothstep(-0.29, -0.34, aPos.y) * (1.0 - smoothstep(-0.46, -0.5, aPos.y)) * face;
+        float orbite = exp(-pow((axv - 0.24) / 0.12, 2.0) - pow((aPos.y - 0.03) / 0.04, 2.0)) * face;   // sous le sourcil, l'orbite se creuse
+        float tempe = exp(-pow((axv - 0.47) / 0.06, 2.0) - pow((aPos.y - 0.02) / 0.12, 2.0)) * face;
+        couleur = mix(couleur, vec3(0.95, 0.55, 1.0), 0.35 * pommette);   // un peu de rose sur les pommettes
+        couleur = mix(couleur, LAVANDE, 0.5 * (arete + front + menton) + 0.8 * gloss);
         float narines = smoothstep(0.2, 0.1, abs(aPos.x)) * smoothstep(0.1, 0.03, abs(aPos.y + 0.3)) * step(0.4, aPos.z);
         float sousOeil = exp(-pow((abs(aPos.x) - 0.234) / 0.1, 2.0) - pow((aPos.y + 0.1) / 0.035, 2.0)) * step(0.35, aPos.z);
         float lum = 0.035 + 0.26 * cle + (0.75 * pow(bord, 2.4) + 0.9 * smoothstep(0.8, 0.97, bord)) * (1.0 - 0.8 * narines) * (1.0 - 0.6 * sousOeil);   // intérieur sombre, contour net
         lum *= 1.0 + 0.3 * teinteLevres;
+        lum *= (1.0 + 0.45 * pommette + 0.5 * arete + 0.25 * front + 0.35 * menton + 1.2 * gloss) * (1.0 - 0.45 * sillonNez) * (1.0 - 0.3 * orbite) * (1.0 - 0.25 * tempe);
         if (aPos.z > 0.45) {                                              // le relief de la bouche (mesuré sur le scan)
           float ax = abs(aPos.x);
           float jonction = exp(-pow((aPos.y + 0.495 + 1.65 * aPos.x * aPos.x) / 0.013, 2.0)) * (1.0 - smoothstep(0.13, 0.19, ax));
@@ -775,21 +795,21 @@
         lum *= 1.0 + 0.45 * flux;
         if (ndv < 0.0) lum *= 0.22;                                       // l'arrière, vu à travers
         if (traitLevres) {                                                // le contour des lèvres : un trait fin, rosé
-          couleur = vec3(0.5, 0.95, 0.95);
-          lum = ndv > 0.0 ? 0.32 * smoothstep(0.183, 0.145, abs(aPos.x)) : 0.0;
-          if (type > 0.655) { couleur = vec3(0.2, 0.6, 0.7); lum *= 0.5 + 0.8 * min(1.0, uBouche * 3.0); }   // la fente : discrète fermée, plus nette ouverte
+          couleur = vec3(0.9, 0.65, 1.0);
+          lum = ndv > 0.0 ? 0.34 * smoothstep(0.183, 0.145, abs(aPos.x)) : 0.0;
+          if (type > 0.655) { couleur = vec3(0.5, 0.3, 0.85); lum *= 0.5 + 0.8 * min(1.0, uBouche * 3.0); }   // la fente : discrète fermée, plus nette ouverte
         }
         lum += 0.7 * scan;
         alpha *= lum * smoothstep(-1.78, -1.4, p.y - uFlotte);            // le buste s'efface vers le bas
       } else if (type > 4.5 && type < 5.5) {             // le sol
         float onde = uVoix * smoothstep(0.55, 1.0, sin(length(p.xz) * 8.0 - uTemps * 5.0));
         alpha = (0.2 + 0.9 * onde) * smoothstep(2.5, 0.5, length(p.xz));
-        couleur = mix(vec3(0.18, 0.7, 0.7), vec3(0.6, 0.5, 1.0), onde);
+        couleur = mix(vec3(0.38, 0.38, 0.9), vec3(0.85, 0.5, 1.0), onde);
       } else if (type > 6.32 && type < 6.4) {            // les poils des sourcils : fins, plus clairs vers la pointe
-        couleur = mix(vec3(0.35, 0.55, 0.95), vec3(0.4, 0.95, 0.9), g);
+        couleur = mix(vec3(0.5, 0.4, 1.0), vec3(0.65, 0.75, 1.0), g);
         alpha = (ndv > 0.0 ? 0.03 : 0.003) * (1.0 - 0.55 * g);
       } else if (type > 5.5 && type < 6.5) {             // lumières cyan (circuits, anneaux)
-        couleur = vec3(0.25, 1.0, 0.85);
+        couleur = vec3(0.5, 0.75, 1.0);
         alpha = ndv > 0.0 ? 1.15 : 0.12;
         if (fract(type) > 0.2) alpha *= 0.07;                          // (sourcils, bas des paupières : une lumière douce)
       } else if (type > 6.5 && type < 7.5) {             // lumières roses
@@ -800,7 +820,7 @@
         couleur = mix(vec3(0.42, 0.36, 0.75), vec3(1.0, 0.25, 0.6), rose);
         alpha = (0.04 + 0.1 * cle + 0.42 * pow(bord, 2.5)) * (ndv > 0.0 ? 1.0 : 0.2) + 0.25 * scan;
       } else {
-        couleur = mix(couleur, vec3(0.7, 1.0, 0.95), 0.4);
+        couleur = mix(couleur, vec3(0.8, 0.8, 1.0), 0.4);
         if (type > 3.5) alpha *= 1.0 + 2.0 * uVoix;                    // les poussières s'allument quand il parle
       }
       if (parasite != 0.0) couleur = parasite > 0.0 ? vec3(1.0, 0.25, 0.7) : vec3(0.2, 0.7, 1.0);   // (bande parasitée)
@@ -819,7 +839,8 @@
       vec2 d = gl_PointCoord - 0.5;
       float r = dot(d, d);
       if (r > 0.25) discard;
-      vec3 c = vCouleur * (1.0 - r * 3.2);
+      float coeur = exp(-r * 22.0), halo = 1.0 - r * 4.0;
+      vec3 c = vCouleur * (0.5 * coeur + 0.95 * halo) * 1.25;
       gl_FragColor = vec4(c, max(c.r, max(c.g, c.b)));
     }`;
   function shader(type, source) {
