@@ -25,6 +25,11 @@
       <button id="carte-voix" class="ia-carte" type="button"></button>
       <div id="panneau-voix" hidden></div>
     </div>
+    <!-- L'orchestrateur : l'IA qui répond à chaque demande (en direct). Un clic = forcer une IA, conseiller, chiffres -->
+    <div id="orch-zone">
+      <button id="carte-orch" class="ia-carte" type="button"></button>
+      <div id="panneau-orch" hidden></div>
+    </div>
     <div class="entete-droite">
       <span id="horloge"></span>
       <button id="texte-moins" class="bouton-entete" type="button" title="Texte plus petit">A−</button>
@@ -51,6 +56,8 @@
         <canvas id="reseau-avant"></canvas>   <!-- la partie du réseau qui passe devant le visage -->
       </div>
       <div id="etat">EN VEILLE</div>
+      <div id="direct" aria-live="polite"></div>   <!-- ce que tu dis, transcrit en direct -->
+      <button id="latence" type="button" hidden title="Temps de réponse de Néo"></button>
       <canvas id="onde" width="400" height="60"></canvas>
       <!-- Le micro : un clic pour l'allumer ou l'éteindre -->
       <button id="micro" type="button" title="Micro éteint">
@@ -209,6 +216,7 @@
   <script src="/agenda.js"></script>
   <script src="/consommation.js"></script>
   <script src="/voix.js"></script>
+  <script src="/orchestrateur.js"></script>
   <script src="/fiches.js"></script>
   <script src="/discussions.js"></script>
   <script src="/agents.js"></script>

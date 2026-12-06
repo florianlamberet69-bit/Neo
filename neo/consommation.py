@@ -40,8 +40,9 @@ def _valeur(objet, nom):
     return v if isinstance(v, int) else 0
 
 
-def enregistrer(modele, usage):
-    """Ajoute la consommation d'une réponse de Claude au compteur du mois."""
+def enregistrer(modele, usage, facteur=1.0):
+    """Ajoute la consommation d'une réponse de Claude au compteur du mois.
+    facteur : 0,5 pour l'API Batch (moitié prix) — les tokens sont comptés à leur coût réel."""
     if modele not in config.MODELES or usage is None:
         return
     outils = getattr(usage, "server_tool_use", None)
@@ -52,6 +53,8 @@ def enregistrer(modele, usage):
         "cache_ecrit": _valeur(usage, "cache_creation_input_tokens"),
         "recherches": _valeur(outils, "web_search_requests"),
     }
+    if facteur != 1.0:
+        ajout = {cle: (n if cle == "recherches" else round(n * facteur)) for cle, n in ajout.items()}
     mois = date.today().strftime("%Y-%m")
     with _verrou:
         compteur = _lire_dict(config.FICHIER_CONSOMMATION)

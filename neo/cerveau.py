@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 import anthropic
 
-from neo import (agenda, agents, config, consommation, discussions, evenements, fiches, fichiers_pc, journal_vocal,
+from neo import (agenda, agents, config, consommation, lots, orchestrateur, discussions, evenements, fiches, fichiers_pc, journal_vocal,
                  memoire, meteo, pc, personnalite, reponses_rapides, routage, vocabulaire, voix)
 
 # La fiche "rubrique", commune aux outils memoriser et classer
@@ -403,13 +403,38 @@ OUTILS = [
                 "heure": {"type": "string", "description": "Heure HH:MM."},
                 "actif": {"type": "boolean", "description": "true = la tâche tourne (par défaut à la création)."},
                 "voix": {"type": "boolean", "description": "true = tu lis le résultat à voix haute."},
+                "lot": {"type": "boolean", "description": "true = tâche non urgente traitée en différé par l'API "
+                                                          "Batch (moitié prix, résultat en général en moins "
+                                                          "d'une heure). Conseillé pour les veilles et résumés."},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "orchestrateur",
+        "description": "L'orchestrateur choisit pour chaque demande l'IA la moins chère qui fera bien le travail "
+                       "(petites demandes → Haiku ; questions courantes → Sonnet à l'oral, Haiku conseillé par l'IA "
+                       "choisie à l'écrit ; demandes exigeantes → l'IA choisie). Utilise cet outil quand Florian "
+                       "demande quelle IA répond, veut forcer une IA (« passe sur Haiku », « utilise toujours "
+                       "Sonnet », « coupe l'orchestrateur ») ou activer/couper le conseiller. action « etat » : "
+                       "l'état et les chiffres ; « regler » : change le mode et/ou le conseiller (effet dès sa "
+                       "prochaine demande). Pour changer l'IA choisie elle-même, c'est le clic sur sa carte.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["etat", "regler"]},
+                "mode": {"type": "string", "enum": ["auto", "rapide", "courant", "choisie"],
+                         "description": "auto = l'orchestrateur décide ; rapide = toujours Haiku ; courant = "
+                                        "toujours Sonnet ; choisie = toujours l'IA choisie (orchestrateur coupé)."},
+                "conseiller": {"type": "boolean", "description": "true = Haiku peut consulter l'IA choisie "
+                                                                 "(outil advisor) ; false = jamais."},
             },
             "required": ["action"],
         },
     },
 ]
 # Une tâche automatique ne contrôle jamais le PC, ses fichiers ni les agents
-OUTILS_INTERDITS_AUTO = {"pc", "fichiers", "agents", "voix", "fin_conversation", "pas_pour_moi"}
+OUTILS_INTERDITS_AUTO = {"pc", "fichiers", "agents", "voix", "fin_conversation", "pas_pour_moi", "orchestrateur"}
 _question_en_cours = None                    # la dernière question de Florian (pour sauvegarder la discussion)
 
 # Outil "serveur" : la recherche web est faite directement chez Anthropic
@@ -593,7 +618,7 @@ def _outil_agents(bloc, resultat):
             return {**resultat, "content": f"L'assistant « {a['nom']} » est activé : à partir du prochain message, "
                                            f"tu suivras ses consignes. Présente-le en une phrase."}
         return {**resultat, "content": "Tu redeviens Néo, sans assistant spécialisé."}
-    champs = {k: v for k, v in entree.items() if k in ("nom", "consigne", "frequence", "jour", "heure", "actif", "voix")}
+    champs = {k: v for k, v in entree.items() if k in ("nom", "consigne", "frequence", "jour", "heure", "actif", "voix", "lot")}
     if "assistant" in entree:
         champs["agent"] = entree.get("assistant") or None
     identifiant = str(entree.get("id", "")).strip("[] ")
@@ -620,6 +645,15 @@ def _executer_outil(bloc, automatique=False):
     resultat = {"type": "tool_result", "tool_use_id": bloc.id}
     if automatique and bloc.name in OUTILS_INTERDITS_AUTO:     # double sécurité
         return {**resultat, "is_error": True, "content": "Outil interdit pendant une tâche automatique."}
+
+    if bloc.name == "orchestrateur":
+        entree = bloc.input if isinstance(bloc.input, dict) else {}
+        if entree.get("action") == "regler":
+            _, erreur = orchestrateur.regler(entree.get("mode"), entree.get("conseiller"))
+            if erreur:
+                return {**resultat, "is_error": True, "content": erreur}
+            return {**resultat, "content": "C'est réglé (effet dès la prochaine demande). " + orchestrateur.decrire()}
+        return {**resultat, "content": orchestrateur.decrire()}
 
     if bloc.name == "memoriser":
         fait = _lire_texte(bloc, "fait")
@@ -917,9 +951,12 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
     # L'IA choisie dans l'interface, et ses réglages
     modele = automatique.get("modele") if automatique and automatique.get("modele") in config.MODELES \
         else consommation.modele_actuel()
-    # Une petite demande (« monte le son », « ouvre Spotify »...) : l'IA rapide suffit, et répond plus vite
-    if automatique is None and routage.est_simple(_question_en_cours):
-        modele = routage.modele_rapide(modele)
+    # L'orchestrateur : l'IA la moins chère qui fera bien le travail (jamais au-dessus de celle choisie)
+    modele_choisi, niveau = modele, "expert"
+    if automatique is None:
+        modele, niveau, raison = orchestrateur.choisir(_question_en_cours, modele_choisi, vocal=vocal)
+    ia_annoncee = automatique is not None       # (annoncée après le feu vert : rien ne sort avant, en anticipation)
+    en_lot = automatique is not None and automatique.get("lot") is True   # tâche non urgente : API Batch
     outils = [o for o in OUTILS if automatique is None or o["name"] not in OUTILS_INTERDITS_AUTO]
     reglages = {}
     recherche_web = RECHERCHE_WEB
@@ -929,6 +966,17 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
     else:
         # Si Claude refuse une demande, un autre modèle prend le relais
         reglages = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+    # Le conseiller (outil advisor) : l'IA économique fait le travail et consulte l'IA forte pour le plan
+    # (tâches automatiques, questions courantes à l'écrit). Pas en lot : on reste sur ce qui est documenté.
+    conseiller = None
+    if not en_lot and (automatique is not None or niveau != "rapide"):
+        conseiller = orchestrateur.conseiller(modele, consommation.modele_actuel())
+    effort = config.EFFORT
+    outils_serveur = [recherche_web]
+    if conseiller:
+        outils_serveur.append(orchestrateur.outil_conseiller(conseiller))
+        reglages = {**reglages, "betas": reglages.get("betas", []) + [orchestrateur.BETA_CONSEILLER]}
+        effort = orchestrateur.EFFORT_AVEC_CONSEILLER   # (en effort bas, l'IA économique ne consulte presque jamais)
 
     interruptible = automatique is None
     if interruptible:
@@ -939,39 +987,63 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
 
     for _ in range(MAX_ETAPES):
         courant = []                            # le texte reçu pendant cette étape (gardé si on interrompt)
-        # "stream" = la réponse arrive morceau par morceau, comme quelqu'un qui tape
-        with client.beta.messages.stream(
-            model=modele,
-            max_tokens=config.MAX_TOKENS,
-            output_config={"effort": config.EFFORT},
-            system=blocs_systeme,              # la personnalité + les souvenirs (gardés en cache)
-            tools=outils + [recherche_web],    # nos outils + la recherche web
-            messages=messages,
-            **reglages,
-        ) as stream:
-            for evenement in stream:
-                # Anticipation : on attend le feu vert avant d'annoncer quoi que ce soit
-                if porte is not None and not porte.is_set() and not _attendre_porte(porte, annulation):
-                    interrompu = annule = True
-                    break
-                if annulation is not None and annulation.is_set():
-                    interrompu = annule = True
-                    break
-                if interruptible and _interruption.is_set():
-                    interrompu = True           # quitter le « with » coupe la connexion : Claude s'arrête
-                    break
-                # Un morceau de texte arrive → on l'annonce
-                if evenement.type == "text":
-                    courant.append(evenement.text)
-                    evenements.emettre("texte", morceau=evenement.text)
-                # Claude lance une recherche web → on l'annonce
-                # (on vérifie le nom : d'autres outils serveur peuvent tourner en coulisses)
-                elif (evenement.type == "content_block_start"
-                      and evenement.content_block.type == "server_tool_use"
-                      and getattr(evenement.content_block, "name", None) == "web_search"):
-                    evenements.emettre("recherche_debut")
-            if not interrompu:
-                reponse = stream.get_final_message()
+        facteur = 1.0
+        if en_lot:
+            # API Batch : la demande est traitée en différé, pour moitié prix (pas de flux ni de modèle de secours)
+            try:
+                reponse = lots.executer(client, {
+                    "model": modele, "max_tokens": config.MAX_TOKENS, "output_config": {"effort": config.EFFORT},
+                    "system": blocs_systeme, "tools": outils + [recherche_web], "messages": messages},
+                    nom=f"tache-{automatique.get('id', 'auto')}")
+                facteur = lots.FACTEUR_PRIX
+            except (lots.LotEchoue, anthropic.APIError) as erreur:
+                print(f"(Tâche en lot : {erreur} → appel normal)")
+                en_lot = False                  # cette étape et les suivantes : appel normal
+        if not en_lot:
+            try:
+                # "stream" = la réponse arrive morceau par morceau, comme quelqu'un qui tape
+                with client.beta.messages.stream(
+                    model=modele,
+                    max_tokens=config.MAX_TOKENS,
+                    output_config={"effort": effort},
+                    system=blocs_systeme,              # la personnalité + les souvenirs (gardés en cache)
+                    tools=outils + outils_serveur,     # nos outils + la recherche web (+ le conseiller)
+                    messages=messages,
+                    **reglages,
+                ) as stream:
+                    for evenement in stream:
+                        # Anticipation : on attend le feu vert avant d'annoncer quoi que ce soit
+                        if porte is not None and not porte.is_set() and not _attendre_porte(porte, annulation):
+                            interrompu = annule = True
+                            break
+                        if annulation is not None and annulation.is_set():
+                            interrompu = annule = True
+                            break
+                        if interruptible and _interruption.is_set():
+                            interrompu = True           # quitter le « with » coupe la connexion : Claude s'arrête
+                            break
+                        # Un morceau de texte arrive → on l'annonce
+                        if evenement.type == "text":
+                            courant.append(evenement.text)
+                            evenements.emettre("texte", morceau=evenement.text)
+                        # Claude lance une recherche web → on l'annonce
+                        # (on vérifie le nom : d'autres outils serveur peuvent tourner en coulisses)
+                        elif (evenement.type == "content_block_start"
+                              and evenement.content_block.type == "server_tool_use"
+                              and getattr(evenement.content_block, "name", None) == "web_search"):
+                            evenements.emettre("recherche_debut")
+                    if not interrompu:
+                        reponse = stream.get_final_message()
+            except anthropic.BadRequestError as erreur:
+                if not conseiller:
+                    raise
+                # L'API refuse le conseiller (bêta) : on continue sans lui, et on le met de côté pour la session
+                orchestrateur.conseiller_en_panne(str(erreur))
+                conseiller, outils_serveur, effort = None, [recherche_web], config.EFFORT
+                reglages = {**reglages, "betas": [b for b in reglages.get("betas", []) if b != orchestrateur.BETA_CONSEILLER]}
+                if not reglages["betas"]:
+                    reglages.pop("betas")
+                continue
 
         if interrompu:
             textes.append("".join(courant))
@@ -979,11 +1051,17 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
         if porte is not None and not porte.is_set() and not _attendre_porte(porte, annulation):
             interrompu = annule = True          # (réponse arrivée d'un bloc, avant le feu vert)
             break
+        if not ia_annoncee:
+            orchestrateur.annoncer(modele, niveau, raison, _question_en_cours)
+            ia_annoncee = True
 
         # On compte les tokens (au nom du modèle qui a vraiment répondu, en cas de relais)
         servi = getattr(reponse, "model", None)
-        consommation.enregistrer(servi if servi in config.MODELES else modele, reponse.usage)
+        consommation.enregistrer(servi if servi in config.MODELES else modele, reponse.usage,
+                                 **({"facteur": facteur} if facteur != 1.0 else {}))
         evenements.emettre("consommation")
+        if automatique is None:
+            orchestrateur.noter(servi if servi in config.MODELES else modele, niveau, modele_choisi, reponse.usage)
 
         morceaux = []
         for bloc in reponse.content:
@@ -991,6 +1069,9 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
             if bloc.type == "server_tool_use" and isinstance(bloc.input, dict) and bloc.input.get("query"):
                 evenements.emettre("recherche", requete=bloc.input["query"])
                 outils_utilises.append(f"recherche web « {bloc.input['query']} »")
+            if bloc.type == "advisor_tool_result":      # l'IA économique a consulté le conseiller
+                orchestrateur.compter_conseil(conseiller, getattr(getattr(bloc, "content", None), "type", ""))
+                outils_utilises.append(f"conseil demandé à {config.MODELES.get(conseiller, {}).get('nom', conseiller)}")
             if bloc.type == "tool_use":
                 outils_utilises.append(_resume_outil(bloc))
             if bloc.type == "text":

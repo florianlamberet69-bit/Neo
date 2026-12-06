@@ -14,6 +14,7 @@
   const noyauAvatar = document.getElementById("noyau");
   const parametres = new URLSearchParams(location.search);
   const EXPRESSION = parametres.get("avatar_expression");          // (tests : forcer une expression)
+  const LEVRES_TEST = parametres.has("avatar_levres") ? Number(parametres.get("avatar_levres")) : null;
   const VOIX_TEST = parametres.has("avatar_voix") ? Number(parametres.get("avatar_voix")) : null;
   const FIGE = parametres.has("avatar_angle") ? Number(parametres.get("avatar_angle")) : null;   // pour les tests
 
@@ -408,7 +409,7 @@
     uniform mat4 uPV; uniform mat3 uRot;
     uniform float uTemps, uBouche, uScan, uTaille, uFlotte, uMelange, uPaupiere, uYeux, uActivite;
     uniform vec2 uRegard;
-    uniform float uSourcil, uSourire, uVoix;
+    uniform float uSourcil, uSourire, uVoix, uLevres;
     uniform vec3 uGlobe;
     uniform float uPasse;
     uniform vec3 uTeinte, uOeil;
@@ -422,10 +423,21 @@
       if (type < 2.5) {
         p.y -= uBouche * g * 0.07;                                      // la mâchoire
         if (p.z > 0.3) {                                                // le sourire : coins de la bouche et pommettes qui montent
-          float ax = abs(p.x);
-          float coins = exp(-pow((ax - 0.2) / 0.085, 2.0) - pow((p.y + 0.56) / 0.07, 2.0));
-          float joues = exp(-pow((ax - 0.33) / 0.12, 2.0) - pow((p.y + 0.3) / 0.1, 2.0));
-          p += vec3(sign(p.x) * 0.012 * coins, 0.036 * coins + 0.01 * joues, 0.014 * joues) * uSourire;
+          float ax = abs(aPos.x), ay = aPos.y;
+          // les lèvres s'étirent en courbe : plus on va vers les coins, plus elles montent et s'écartent
+          float bande = exp(-pow((ay + 0.56) / 0.085, 2.0)) * (1.0 - smoothstep(0.24, 0.36, ax));
+          float courbe = pow(min(ax / 0.22, 1.15), 2.0) * bande;
+          float coins = exp(-pow((ax - 0.22) / 0.07, 2.0) - pow((ay + 0.56) / 0.06, 2.0));       // les coins, creusés
+          float joues = exp(-pow((ax - 0.32) / 0.12, 2.0) - pow((ay + 0.3) / 0.11, 2.0));        // les pommettes
+          float sillon = exp(-pow((ax - 0.27) / 0.05, 2.0) - pow((ay + 0.45) / 0.1, 2.0));       // le pli du sourire
+          p += vec3(sign(aPos.x) * (0.026 * courbe + 0.008 * joues),
+                    0.05 * courbe + 0.012 * coins + 0.02 * joues + 0.008 * sillon,
+                    -0.018 * coins + 0.026 * joues - 0.01 * sillon) * uSourire;
+          // la forme des lèvres selon le son : étirées (i, é) ou arrondies et avancées (o, u, ou)
+          float zoneBouche = exp(-pow((ay + 0.56) / 0.1, 2.0)) * (1.0 - smoothstep(0.2, 0.34, ax));
+          float etire = max(uLevres, 0.0), rond = max(-uLevres, 0.0);
+          p.x *= 1.0 + zoneBouche * (0.07 * etire - 0.17 * rond);
+          p.z += zoneBouche * 0.022 * rond * (1.0 - smoothstep(0.0, 0.22, ax));
         }
       }
       if (type > 6.2 && type < 6.4) {                                   // les sourcils : levés quand il t'écoute, froncés quand il réfléchit
@@ -468,7 +480,7 @@
           if (f9 < 0.85) { v.z = sqrt(max(0.0, 0.089 * 0.089 - v.x * v.x - v.y * v.y)); n = normalize(v); }
           p = c + v;
         } else if (f9 > 0.65) {
-          p.y += uPaupiere * 0.008;                                     // la paupière inférieure remonte un peu
+          p.y += uPaupiere * 0.008 + uSourire * 0.009;                  // la paupière inférieure remonte (clignement, sourire)
         }
         vec2 l = (p.xy - c.xy) / vec2(0.09, 0.046);                    // hors de l'amande : caché par les paupières
         if (dot(l, l) > (f9 > 0.85 ? 1.3 : f9 > 0.65 ? 1.2 : 1.0)) alpha = 0.0;
@@ -632,7 +644,7 @@
   attribut("aNorm", 3, 12);
   attribut("aInfo", 2, 24);
   const u = {};
-  for (const nom of ["uPV", "uRot", "uTemps", "uBouche", "uScan", "uTaille", "uFlotte", "uMelange", "uTeinte", "uOeil", "uRegard", "uPaupiere", "uYeux", "uActivite", "uGlobe", "uPasse", "uSourcil", "uSourire", "uVoix"]) {
+  for (const nom of ["uPV", "uRot", "uTemps", "uBouche", "uScan", "uTaille", "uFlotte", "uMelange", "uTeinte", "uOeil", "uRegard", "uPaupiere", "uYeux", "uActivite", "uGlobe", "uPasse", "uSourcil", "uSourire", "uVoix", "uLevres"]) {
     u[nom] = gl.getUniformLocation(programme, nom);
   }
   gl.enable(gl.DEPTH_TEST);              // la peau cache ce qui est derrière elle (passe de profondeur)
@@ -726,7 +738,7 @@
     }
     return [borne(x, REGARD_X), borne(y, REGARD_Y)];
   }
-  let sourcil = 0, sourire = 0, voixFond = 0;
+  let sourcil = 0, sourire = 0, voixFond = 0, levres = 0;
   let regard = [0, 0], saccade = [0, 0], prochaineSaccade = 0, clin = -1e9, prochainClin = performance.now() + 3000, yeuxAllumes = 0.4;
 
   // ---------- La bouche synchronisée sur la voix ----------
@@ -747,10 +759,29 @@
       for (let k = i * taille; k < fin; k++) somme += canal[k] * canal[k];
       env[i] = Math.sqrt(somme / Math.max(1, fin - i * taille));
     }
+    // la clarté : part de l'énergie dans les aigus (la dérivée du signal les fait ressortir)
+    const clarte = new Float32Array(env.length);
+    for (let i = 0; i < env.length; i++) {
+      let total = 0, aigus = 0;
+      const fin = Math.min(canal.length, (i + 1) * taille);
+      for (let k = Math.max(1, i * taille); k < fin; k++) { const d = canal[k] - canal[k - 1]; aigus += d * d; total += canal[k] * canal[k]; }
+      clarte[i] = total > 1e-7 ? Math.sqrt(aigus / total) : 0;
+    }
     const tries = Array.from(env).filter((v) => v > 0.005).sort((a, b) => a - b);
     const fort = tries.length ? tries[Math.floor(tries.length * 0.92)] : 1;   // le volume « fort » de cette phrase
+    // forme des lèvres : -1 arrondies … +1 étirées, par rapport à la clarté habituelle de cette voix (sons voisés)
+    const voises = [];
+    for (let i = 0; i < env.length; i++) if (env[i] > fort * 0.25) voises.push(clarte[i]);
+    voises.sort((a, b) => a - b);
+    const milieu = voises.length ? voises[Math.floor(voises.length / 2)] : 0;
+    const ecart = voises.length ? Math.max(0.02, voises[Math.floor(voises.length * 0.85)] - voises[Math.floor(voises.length * 0.15)]) : 1;
+    const forme = new Float32Array(env.length);
+    for (let i = 0; i < env.length; i++) {
+      const brut = env[i] > fort * 0.15 ? Math.max(-1, Math.min(1, (clarte[i] - milieu) / (ecart * 0.6))) : 0;
+      forme[i] = i > 1 ? (brut + forme[i - 1] + forme[i - 2]) / 3 : brut;       // lissée sur 30 ms
+    }
     for (let i = 0; i < env.length; i++) env[i] = Math.min(1, Math.max(0, (env[i] / fort - 0.12) / 0.88));
-    return env;
+    return { env, forme };
   }
   window.addEventListener("neo-voix", (e) => {
     const { type, id } = e.detail || {};
@@ -758,7 +789,7 @@
     if (type === "voix_lecture" && id) {
       const lecture = { id, debut: maintenant, pauseDepuis: null, enveloppe: null };
       voixEnCours = lecture;
-      enveloppeDe(id).then((env) => { lecture.enveloppe = env; }).catch(() => {});
+      enveloppeDe(id).then((a) => { if (a) { lecture.enveloppe = a.env; lecture.forme = a.forme; } }).catch(() => {});
     } else if (!voixEnCours || voixEnCours.id !== id) {
       return;
     } else if (type === "voix_pause") {
@@ -777,6 +808,12 @@
     const i = Math.floor((maintenant - v.debut + 40) / PAS_ENVELOPPE);   // (+40 ms : la bouche s'ouvre juste avant le son)
     if (i >= v.enveloppe.length) return 0;
     return v.enveloppe[Math.max(0, i)];
+  }
+  function formeVoix(maintenant) {    // -1 lèvres arrondies … +1 étirées, ou null
+    const v = voixEnCours;
+    if (!v || !v.forme || v.pauseDepuis !== null) return null;
+    const i = Math.floor((maintenant - v.debut + 40) / PAS_ENVELOPPE);
+    return i < v.forme.length ? v.forme[Math.max(0, i)] : 0;
   }
 
   function couleurEtat() {
@@ -863,9 +900,13 @@
     // L'expression : sourcils levés quand il t'écoute, froncés quand il réfléchit ; sourire en conversation
     const ex = EXPRESSION || etat;
     const cibleSourcil = ex === "reflexion" ? -0.8 : /ecoute|conversation/.test(ex) ? 0.6 : ex === "parole" ? 0.2 + 0.5 * bouche : ex === "sourire" ? 0.3 : 0;
-    const cibleSourire = ex === "reflexion" ? 0 : ex === "parole" ? 0.45 : /ecoute|conversation/.test(ex) ? 0.35 : ex === "sourire" ? 1 : 0.12;
+    const cibleSourire = ex === "reflexion" ? 0 : ex === "parole" ? 0.55 : /ecoute|conversation/.test(ex) ? 0.5 : ex === "sourire" ? 1 : 0.15;
     sourcil += (cibleSourcil - sourcil) * (FIGE !== null ? 1 : Math.min(1, dt * 5));
     sourire += (cibleSourire - sourire) * (FIGE !== null ? 1 : Math.min(1, dt * 3));
+    const forme = formeVoix(maintenant);
+    const cibleLevres = LEVRES_TEST !== null ? LEVRES_TEST : forme !== null ? forme
+      : etat === "parole" ? 0.5 * Math.sin(t * 4.3) * Math.sin(t * 2.1 + 1) : 0;
+    levres += (cibleLevres - levres) * (LEVRES_TEST !== null ? 1 : Math.min(1, dt * 18));
     voixFond = VOIX_TEST !== null ? VOIX_TEST : voixFond + (bouche - voixFond) * Math.min(1, dt * 10);
 
     const ratio = dimensionner();
@@ -890,6 +931,7 @@
     gl.uniform1f(u.uSourcil, sourcil);
     gl.uniform1f(u.uSourire, sourire);
     gl.uniform1f(u.uVoix, voixFond);
+    gl.uniform1f(u.uLevres, levres);
     // 1) la profondeur de la peau seule (rien n'est dessiné) ; 2) tout, sauf ce qui est caché derrière la peau
     gl.colorMask(false, false, false, false); gl.depthMask(true); gl.depthFunc(gl.LESS); gl.uniform1f(u.uPasse, 1);
     gl.drawArrays(gl.POINTS, 0, dejaEnvoyes);

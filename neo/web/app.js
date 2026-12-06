@@ -71,6 +71,48 @@ async function chargerHistorique() {
   }
 }
 
+// --- La transcription en direct et le chronomètre (sous l'avatar) ---
+const zoneDirect = document.getElementById("direct");
+const boutonLatence = document.getElementById("latence");
+let effacerDirect = null, derniereIA = null;
+function afficherDirect(texte) {
+  clearTimeout(effacerDirect);
+  if (texte) {
+    zoneDirect.textContent = texte.length > 160 ? "…" + texte.slice(-160) : texte;
+    zoneDirect.classList.add("visible");
+    effacerDirect = setTimeout(() => afficherDirect(""), 6000);   // (si la phrase n'aboutit pas)
+  } else {
+    zoneDirect.classList.remove("visible");
+  }
+}
+const secondes = (v) => (v === null || v === undefined ? "—" : v.toFixed(1).replace(".", ",") + " s");
+function afficherLatence(m) {
+  if (!m.vocal || m.total === null || m.total === undefined) return;
+  boutonLatence.hidden = false;
+  boutonLatence.textContent = "⏱ " + secondes(m.total);
+  boutonLatence.className = m.total > 3 ? "lente" : m.total < 1.8 ? "rapide" : "";
+  boutonLatence.title = "Temps de réponse (de la fin de ta phrase au début de sa réponse)\n"
+    + "· transcription : " + secondes(m.transcription) + "\n"
+    + "· premier mot de Claude : " + secondes(m.reflexion) + "\n"
+    + "· premier son : " + secondes(m.attente) + "\n"
+    + (m.moyenne ? "Médiane des dernières réponses : " + secondes(m.moyenne) + "\n" : "")
+    + (derniereIA ? "IA : " + derniereIA.ia + " (" + derniereIA.raison + ")" : "");
+}
+boutonLatence.addEventListener("click", async () => {
+  const r = await (await fetch("/latences")).json();
+  const o = await (await fetch("/orchestrateur")).json();
+  if (o.niveaux) {
+    const n = o.niveaux;
+    ajouterBulle("systeme", `🧭 Orchestrateur : ${n.rapide || 0} petites demandes (Haiku), ${n.courant || 0} courantes `
+      + `(Sonnet), ${n.expert || 0} exigeantes (ton IA). Économie estimée : ${o.economie_pourcent} % `
+      + `(${o.economie_dollars.toFixed(2)} $).`);
+  }
+  if (!r.nombre) return;
+  ajouterBulle("systeme", `⏱ Sur les ${r.nombre} dernières réponses vocales : médiane ${secondes(r.mediane)} `
+    + `(meilleure ${secondes(r.meilleure)}, pire ${secondes(r.pire)}). En détail, médianes : transcription `
+    + `${secondes(r.transcription)}, premier mot ${secondes(r.reflexion)}, premier son ${secondes(r.attente)}.`);
+});
+
 // --- Le canal d'annonces en direct venant de Python ---
 const flux = new EventSource("/flux");
 // Le point à côté du logo : vert = en ligne, rouge = connexion perdue
@@ -80,6 +122,7 @@ flux.onmessage = (e) => {
   const a = JSON.parse(e.data);
   switch (a.type) {
     case "message_utilisateur":
+      afficherDirect("");
       ajouterBulle("toi", a.texte);
       if (typeof conversationEnCours === "function") conversationEnCours();   // tu parles : rien ne devient flou
       bulleNeo = null;
@@ -223,6 +266,7 @@ flux.onmessage = (e) => {
       break;
     }
     case "entendu_ignore":        // phrase douteuse en conversation (télé, discussion à côté) : ignorée
+      afficherDirect("");
       ajouterBulle("systeme", "🔇 Pas sûr que c'était pour moi : « " + a.texte + " » (redis « Néo » si oui)");
       break;
     case "interruption":
@@ -238,6 +282,19 @@ flux.onmessage = (e) => {
       break;
     case "micro":
       afficherMicro(a.actif);
+      break;
+    case "transcription_direct":  // ce que tu dis, pendant que tu parles
+      afficherDirect(a.texte);
+      break;
+    case "latence":               // le chronomètre : temps de réponse de Néo
+      afficherLatence(a);
+      break;
+    case "orchestration":         // l'IA choisie par l'orchestrateur pour cette demande
+      derniereIA = a;
+      window.dispatchEvent(new CustomEvent("neo-orchestration", { detail: a }));
+      break;
+    case "orchestrateur_modifie": // mode ou conseiller changés (panneau, ou demandé à Néo)
+      window.dispatchEvent(new CustomEvent("neo-orchestrateur-modifie"));
       break;
   }
 };

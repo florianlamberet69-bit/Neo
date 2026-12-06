@@ -5,13 +5,15 @@ une phrase, la suite est gardée, rien n'est perdu (avant, on fermait et rouvrai
 """
 import audioop
 import collections
+import itertools
 import math
 import threading
+import time
 
 import sounddevice as sd
 import speech_recognition as sr
 
-from neo import config, deepgram
+from neo import config, deepgram, evenements
 
 # Adresse sécurisée (https) : ta voix voyage chiffrée jusqu'à Google
 ADRESSE_GOOGLE = "https://www.google.com/speech-api/v2/recognize"
@@ -218,6 +220,44 @@ class _Ebauche:
         return self.resultat
 
 
+# Pour le chronomètre de latence (neo/chrono.py) : quand ta dernière phrase s'est vraiment terminée (dernier son
+# de ta voix) et quand sa transcription a été prête (horloge time.monotonic)
+fin_voix = None
+transcrit_a = None
+_numeros = itertools.count(1)
+
+
+class _Direct:
+    """La transcription en direct : pendant que tu parles, ce que tu as déjà dit part régulièrement chez Deepgram
+    et s'affiche sous l'avatar (événement « transcription_direct »). Une seule demande à la fois."""
+
+    def __init__(self):
+        self.actif, self.en_cours, self.dernier, self.texte = True, False, 0.0, ""
+
+    def proposer(self, paquets, duree):
+        if (not config.TRANSCRIPTION_DIRECTE or self.en_cours or not deepgram.actif()
+                or duree - self.dernier < config.TRANSCRIPTION_DIRECTE_PAS or duree > 25):
+            return
+        self.dernier, self.en_cours = duree, True
+        threading.Thread(target=self._transcrire, args=(b"".join(paquets),), daemon=True).start()
+
+    def _transcrire(self, donnees):
+        try:
+            resultat = deepgram.transcrire(donnees, TAUX)
+        except RuntimeError:
+            resultat = None
+        finally:
+            self.en_cours = False
+        if self.actif and resultat and resultat[0] != self.texte:
+            self.texte = resultat[0]
+            evenements.emettre("transcription_direct", texte=resultat[0])
+
+    def fermer(self, effacer=False):
+        self.actif = False
+        if effacer and self.texte:
+            evenements.emettre("transcription_direct", texte="")
+
+
 def _limite_silence(ebauche, paquets_pause, duree_paquet):
     """Combien de paquets de silence terminent ta phrase. Avec Deepgram (qui ponctue), on regarde l'ébauche :
     une phrase qui a l'air finie se termine plus vite, une phrase inachevée te laisse plus de temps."""
@@ -237,7 +277,7 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
     est jetée. Si ta phrase s'arrête vraiment à cette pause, sa transcription est réutilisée : pas besoin
     de rappeler Google, on gagne du temps.
     """
-    global derniere_confiance, dernieres_alternatives, derniere_force
+    global derniere_confiance, dernieres_alternatives, derniere_force, fin_voix, transcrit_a
     derniere_confiance, dernieres_alternatives, derniere_force = None, [], None
     r = _reconnaisseur
     duree_paquet = PAQUET / TAUX
@@ -282,6 +322,7 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
         # 2) On enregistre jusqu'à un vrai silence, en préparant une ébauche à chaque petite pause
         debut, en_pause, compte, ebauche = ecoule, 0, 0, None
         voix_forte = []                        # le volume de ta voix dans cette phrase
+        direct = _Direct()
         while True:
             ecoule += duree_paquet
             if duree_max and ecoule - debut > duree_max:
@@ -308,18 +349,23 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
                 en_pause += 1
             if en_pause > _limite_silence(ebauche, paquets_pause, duree_paquet):
                 break
+            if en_pause == 0:
+                direct.proposer(paquets, compte * duree_paquet)
             ajuster(energie)
             if (config.ANTICIPATION and ebauche is None and en_pause == paquets_ebauche
                     and compte - en_pause >= paquets_phrase * 2):
                 garder = len(paquets) - max(0, en_pause - paquets_bord)
                 ebauche = _Ebauche(b"".join(paquets[:garder]), sur_pause, sur_reprise)
         if compte - en_pause >= paquets_phrase:
+            direct.fermer()
             break                              # assez long pour être une phrase (sinon : un clic, on recommence)
+        direct.fermer(effacer=True)
         if ebauche is not None:
             ebauche.valide = False
             if sur_reprise:
                 sur_reprise()
 
+    fin_voix = time.monotonic() - en_pause * duree_paquet
     for _ in range(max(0, en_pause - paquets_bord)):
         paquets.pop()                          # on retire le long silence de la fin
     donnees = b"".join(paquets)
@@ -327,6 +373,7 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
     resultat = ebauche.attendre() if ebauche is not None else None
     if resultat is None:                       # pas d'ébauche (ou elle a échoué) : transcription normale
         resultat = _reconnaitre(r, donnees)
+    transcrit_a = time.monotonic()
     if resultat is None:
         return None
     texte, derniere_confiance, dernieres_alternatives = resultat

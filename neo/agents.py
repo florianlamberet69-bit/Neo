@@ -277,7 +277,7 @@ def _verifier_tache(champs, complet):
         if modele not in config.MODELES:
             return None, "IA inconnue."
         propres["modele"] = modele
-    for cle in ("voix", "actif"):
+    for cle in ("voix", "actif", "lot"):
         if cle in champs or complet:
             propres[cle] = champs.get(cle) is True
     return propres, None

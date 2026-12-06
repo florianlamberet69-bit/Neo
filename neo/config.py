@@ -25,6 +25,13 @@ TAUX_EURO_SECOURS = 0.93             # 1 $ en euros, si le taux du jour est intr
 # qui répond plus vite et coûte moins cher. False = toujours l'IA choisie dans l'interface
 ROUTAGE_RAPIDE = True
 MODELE_RAPIDE = "claude-haiku-5-5"
+# L'orchestrateur (neo/orchestrateur.py) : petites demandes → Haiku, questions courantes → Sonnet, demandes
+# exigeantes → l'IA choisie ; il tient compte du cache pour ne changer d'IA que si c'est moins cher.
+# False = toujours l'IA choisie (sauf les petites demandes, si ROUTAGE_RAPIDE)
+ORCHESTRATEUR = True
+# Le conseiller (outil advisor) : Haiku fait le travail et consulte l'IA choisie pour le plan, dans les tâches
+# automatiques et les questions courantes à l'écrit. False = pas de conseiller.
+CONSEILLER = True
 
 # Niveau de réflexion : "low" = rapide et économique, "high" = plus approfondi
 EFFORT = "low"
@@ -110,6 +117,11 @@ CASQUE = False
 # Pendant qu'il parle, le même raccourci le coupe.
 RACCOURCI_APPEL = True
 SILENCE_ANTICIPATION = 0.45
+# Transcription en direct : pendant que tu parles, ce que tu as déjà dit est transcrit toutes les
+# TRANSCRIPTION_DIRECTE_PAS secondes et s'affiche sous l'avatar (avec Deepgram seulement : un peu de
+# consommation en plus). False = désactivée.
+TRANSCRIPTION_DIRECTE = True
+TRANSCRIPTION_DIRECTE_PAS = 1.2
 # Si ta phrase s'arrête sur un mot qui annonce une suite (« et », « de », « parce que », « euh »...),
 # Néo attend que tu reprennes, jusqu'à ce nombre de secondes, puis recolle les morceaux
 DELAI_SUITE_PHRASE = 4

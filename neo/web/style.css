@@ -271,6 +271,17 @@ main.focus:not(.parle) .fenetre:not(.active):not(#p-conversation), main.focus:no
 #noyau.parole .interieur { animation: bouche-ouverte 0.32s ease-in-out infinite alternate; }
 
 #etat { font-size: 15px; letter-spacing: 6px; color: var(--cyan); text-shadow: 0 0 8px var(--cyan-doux); }
+/* Ce que tu dis, transcrit en direct pendant que tu parles */
+#direct { min-height: 1.4em; max-width: 420px; margin-top: 4px; font-size: 13px; line-height: 1.4; text-align: center;
+          color: var(--texte); opacity: 0; transition: opacity 0.25s; font-style: italic; }
+#direct.visible { opacity: 0.85; }
+#direct::before { content: "« "; color: var(--cyan); }
+#direct::after { content: " »"; color: var(--cyan); }
+/* Le chronomètre : le temps de réponse de la dernière réponse vocale */
+#latence { margin-top: 2px; padding: 1px 8px; font-size: 10px; letter-spacing: 1px; color: var(--texte);
+           background: transparent; border: 1px solid var(--cyan-doux); box-shadow: none; opacity: 0.7; cursor: help; }
+#latence.lente { border-color: #ff9a3c; color: #ffc48a; }
+#latence.rapide { border-color: #3cffb0; }
 
 /* ---------- Les cartes des IA (barre du haut) : tokens et coût du mois ---------- */
 #ia-cartes { display: flex; gap: 6px; letter-spacing: 1px; }
@@ -289,12 +300,23 @@ main.focus:not(.parle) .fenetre:not(.active):not(#p-conversation), main.focus:no
 @media (max-width: 1500px) { .ia-tokens { display: none; } header { padding: 10px 18px; } }
 
 /* La rubrique « voix » : carte dans l'en-tête + panneau déroulant (compteur Deepgram, choix de la voix) */
-#voix-zone { position: relative; }
-#panneau-voix { position: absolute; top: calc(100% + 8px); right: 0; z-index: 50; width: 380px; padding: 12px 14px;
+#voix-zone, #orch-zone { position: relative; }
+#panneau-voix, #panneau-orch { position: absolute; top: calc(100% + 8px); right: 0; z-index: 50; width: 380px; padding: 12px 14px;
   max-height: 80vh; overflow-y: auto;
   background: rgba(6, 14, 24, 0.96); border: 1px solid var(--violet); border-radius: 6px;
   box-shadow: 0 0 24px rgba(180, 92, 255, 0.35); font-size: 12px; letter-spacing: 0.5px; }
-#panneau-voix[hidden] { display: none; }
+#panneau-voix[hidden], #panneau-orch[hidden] { display: none; }
+/* L'orchestrateur */
+#carte-orch.orch-force { border-color: var(--violet); }
+.orch-mode { margin: 3px 4px 3px 0; padding: 4px 9px; cursor: pointer; color: inherit; font: inherit; font-size: 11px;
+  background: transparent; border: 1px solid rgba(180, 92, 255, 0.3); border-radius: 4px; }
+.orch-mode:hover { border-color: var(--violet); }
+.orch-mode.actif { border-color: var(--violet); background: rgba(180, 92, 255, 0.18); color: var(--violet-clair); }
+.orch-aide { margin-top: 6px; font-size: 11px; opacity: 0.7; }
+.orch-case { display: flex; gap: 6px; align-items: flex-start; cursor: pointer; line-height: 1.35; }
+.orch-alerte { color: #ffc48a; }
+.orch-decision { display: flex; gap: 6px; align-items: baseline; margin: 3px 0; cursor: help; }
+.orch-heure { opacity: 0.55; font-variant-numeric: tabular-nums; }
 .voix-titre { margin: 4px 0 6px; font-size: 11px; letter-spacing: 2px; color: var(--violet-clair); }
 .voix-titre:not(:first-child) { margin-top: 12px; }
 .voix-info { opacity: 0.85; margin: 2px 0; font-variant-numeric: tabular-nums; }

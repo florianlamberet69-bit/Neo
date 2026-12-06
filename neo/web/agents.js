@@ -158,7 +158,7 @@
       coche.addEventListener("change", () => envoyer(`/agents/taches/${t.id}`, { actif: coche.checked }));
       const agent = donnees.assistants.find((a) => a.id === t.agent);
       const details = [quand(t), donnees.modeles[t.modele] || t.modele, agent ? "par " + agent.nom : null,
-                       t.voix ? "à voix haute" : null, t.actif ? "prochaine : " + dateLisible(t.prochaine) : "désactivée"];
+                       t.voix ? "à voix haute" : null, t.lot ? "en lot (½ prix)" : null, t.actif ? "prochaine : " + dateLisible(t.prochaine) : "désactivée"];
       const corps = creerElement("div", "fiche-corps");
       corps.append(creerElement("div", "fiche-titre", t.nom),
                    creerElement("div", "fiche-details", details.filter(Boolean).join(" · ")),
@@ -198,12 +198,15 @@
     const modele = liste(Object.entries(donnees.modeles), t?.modele || "claude-haiku-5-5");
     const voix = creerElement("input"); voix.type = "checkbox"; voix.checked = Boolean(t?.voix);
     const actif = creerElement("input"); actif.type = "checkbox"; actif.checked = t ? Boolean(t.actif) : true;
+    const lot = creerElement("input"); lot.type = "checkbox"; lot.checked = Boolean(t?.lot);
+    const caseLot = champ("Économique : API Batch, moitié prix, résultat en différé (souvent < 1 h)", lot);
+    caseLot.classList.add("case");
     const caseVoix = champ("Lire le résultat à voix haute", voix); caseVoix.classList.add("case");
     const caseActif = champ("Active", actif); caseActif.classList.add("case");
     const grille = creerElement("div", "fiches-grille");
     grille.append(champ("Nom *", nom), champ("Fréquence", frequence), blocJour, champ("Heure", heure),
                   champ("Exécutée par", agent), champ("IA (Haiku = la moins chère)", modele),
-                  champ("Consigne : ce que Néo doit faire *", consigne, true), caseVoix, caseActif);
+                  champ("Consigne : ce que Néo doit faire *", consigne, true), caseVoix, caseLot, caseActif);
     const boutons = creerElement("div", "fiches-form-boutons");
     const ok = creerElement("button", "fiches-bouton fiches-valider", "ENREGISTRER"); ok.type = "submit";
     boutons.append(bouton("", "ANNULER", () => { editionTache = null; afficherTaches(); }), ok);
@@ -211,7 +214,7 @@
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const corps = { nom: nom.value, consigne: consigne.value, frequence: frequence.value, heure: heure.value,
-                      agent: agent.value || null, modele: modele.value, voix: voix.checked, actif: actif.checked };
+                      agent: agent.value || null, modele: modele.value, voix: voix.checked, lot: lot.checked, actif: actif.checked };
       if (frequence.value !== "quotidien") corps.jour = Number(jour.value);
       if (await envoyer(t ? `/agents/taches/${t.id}` : "/agents/taches", corps)) {
         editionTache = null;

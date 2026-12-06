@@ -15,7 +15,7 @@ from pathlib import Path
 import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
-from neo import (agenda, agents, assistant, cerveau, config, consommation, deepgram, discussions, elevenlabs, evenements, fiches,
+from neo import (agenda, agents, assistant, cerveau, chrono, config, orchestrateur, consommation, deepgram, discussions, elevenlabs, evenements, fiches,
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
 from neo.mode_vocal import (PAUSE, QUITTER, appel_pendant_parole, comprendre, est_fin_conversation, est_stop,
@@ -483,8 +483,27 @@ def vider_journal():
     return jsonify(ok=True)
 
 
+def _executer_tache_en_lot(tache):
+    """Une tâche « en lot » (API Batch, moitié prix) : traitée en différé, sans bloquer Néo pendant l'attente.
+    Seul l'ajout du résultat à la conversation attend que Néo soit libre."""
+    evenements.emettre("tache_auto_debut", tache=tache["nom"] + " (en lot, résultat en différé)")
+    texte, erreur = assistant.executer_tache(_historique, tache, verrou=_occupe)
+    agents.noter_resultat(tache, texte, erreur)
+    evenements.emettre("agents_modifies")
+    if erreur:
+        evenements.emettre("erreur", message=f"Tâche « {tache['nom']} » : {erreur}")
+    elif tache.get("voix") and texte and _occupe.acquire(timeout=300):
+        try:
+            voix.dire(texte, sous_titre=False)
+            voix.attendre_fin()
+        finally:
+            _occupe.release()
+
+
 def _executer_tache(tache):
     """Néo exécute une tâche automatique (il attend jusqu'à 5 minutes s'il est occupé)."""
+    if tache.get("lot"):
+        return _executer_tache_en_lot(tache)
     if not _occupe.acquire(timeout=300):
         agents.noter_resultat(tache, "", "Néo était occupé : tâche non exécutée.")
         evenements.emettre("agents_modifies")
@@ -595,6 +614,28 @@ def essai_voix(nom):
     if chemin is None:
         return jsonify(erreur="Extrait indisponible."), 404
     return send_from_directory(chemin.parent, chemin.name, mimetype="audio/mpeg")
+
+
+@app.get("/latences")
+def latences():
+    """Le chronomètre : le temps de réponse de Néo sur ses dernières réponses vocales."""
+    return jsonify(chrono.resume())
+
+
+@app.get("/orchestrateur")
+def orchestration():
+    """L'orchestrateur : réglages, chiffres (demandes par niveau, économie) et dernières décisions."""
+    return jsonify(orchestrateur.etat_complet())
+
+
+@app.post("/orchestrateur")
+def regler_orchestration():
+    """Change le mode de l'orchestrateur et/ou le conseiller (panneau de l'interface)."""
+    d = request.get_json(silent=True) or {}
+    reglages, erreur = orchestrateur.regler(d.get("mode"), d.get("conseiller"))
+    if erreur:
+        return jsonify(erreur=erreur), 400
+    return jsonify(reglages)
 
 
 @app.get("/voix/lecture/<identifiant>")

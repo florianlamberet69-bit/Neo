@@ -64,13 +64,20 @@ def demander(historique, question, vocal=False, note=None, porte=None, annulatio
     return texte, erreur
 
 
-def executer_tache(historique, tache):
+def executer_tache(historique, tache, verrou=None):
     """Exécute une tâche automatique. Le résultat rejoint la conversation (pour pouvoir en reparler).
+    verrou : (tâches en lot) pris seulement pour ajouter le résultat, pas pendant la longue attente.
     Renvoie (texte, erreur)."""
     demande = f"[Tâche automatique « {tache['nom']} »] {tache['consigne']}"
-    texte, outils, erreur = _appeler(memoire.messages_pour_claude(historique) + [{"role": "user", "content": demande}],
+    texte, outils, erreur = _appeler(memoire.messages_pour_claude(list(historique)) + [{"role": "user", "content": demande}],
                                      automatique=tache)
     if texte:
-        historique.extend([{"role": "user", "content": demande}, _reponse(texte, outils)])
-        memoire.sauver_historique(historique)
+        if verrou is not None and not verrou.acquire(timeout=600):
+            return texte, erreur                 # Néo est resté occupé : le résultat est noté dans la tâche
+        try:
+            historique.extend([{"role": "user", "content": demande}, _reponse(texte, outils)])
+            memoire.sauver_historique(historique)
+        finally:
+            if verrou is not None:
+                verrou.release()
     return texte, erreur
