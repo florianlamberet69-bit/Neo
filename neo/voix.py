@@ -456,7 +456,7 @@ def _jouer_flux(texte, generation):
             if not bloc:
                 continue
             if not annonce:
-                evenements.emettre("voix_lecture", id=lecture, flux=True)
+                evenements.emettre("voix_lecture", id=lecture, flux=True, texte=_en_cours)   # (le texte : la forme des lèvres)
                 annonce = True
             volumes, clartes = _enveloppe(bloc)
             evenements.emettre("voix_enveloppe", id=lecture, env=volumes, clarte=clartes)
@@ -551,7 +551,7 @@ def _annoncer_lecture(chemin):
         _lectures[identifiant] = contenu
         while len(_lectures) > 6:
             _lectures.popitem(last=False)
-    evenements.emettre("voix_lecture", id=identifiant)
+    evenements.emettre("voix_lecture", id=identifiant, texte=_en_cours)
     return identifiant
 
 

@@ -116,10 +116,17 @@ boutonLatence.addEventListener("click", async () => {
 // --- Le canal d'annonces en direct venant de Python ---
 const flux = new EventSource("/flux");
 // Le point à côté du logo : vert = en ligne, rouge = connexion perdue
-flux.onopen = () => { statut.title = "Système en ligne"; statut.className = ""; };
-flux.onerror = () => { statut.title = "Connexion perdue"; statut.className = "hors-ligne"; };
+flux.onopen = () => {
+  statut.title = "Système en ligne"; statut.className = "";
+  window.dispatchEvent(new CustomEvent("neo-connexion", { detail: { enLigne: true } }));
+};
+flux.onerror = () => {
+  statut.title = "Connexion perdue"; statut.className = "hors-ligne";
+  window.dispatchEvent(new CustomEvent("neo-connexion", { detail: { enLigne: false } }));   // (l'avatar grésille)
+};
 flux.onmessage = (e) => {
   const a = JSON.parse(e.data);
+  window.dispatchEvent(new CustomEvent("neo-evenement", { detail: a }));   // l'avatar écoute tout (émotions, souvenirs...)
   switch (a.type) {
     case "message_utilisateur":
       afficherDirect("");

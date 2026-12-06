@@ -6,8 +6,13 @@
 // poussière de points. Le visage est remodelé (plus féminin), le crâne est ouvert sur un cerveau holographique
 // où vit le vrai réseau neuronal de Néo (ses souvenirs). Rendu WebGL, sans bibliothèque.
 //
-// Mouvement : immobile au repos ; quand vous parlez ensemble, elle se tourne vers toi et bouge doucement
-// (sa mâchoire bouge quand il parle). On peut aussi la tourner à la souris : elle reste où tu la laisses.
+// Mouvement : au repos, il respire et jette parfois un coup d'œil ailleurs ; quand vous parlez ensemble, il se tourne
+// vers toi et bouge doucement ; sa bouche suit la voix et le texte prononcé ; son visage prend l'émotion de ce qu'il
+// dit (joie, rire, surprise, peine, concentration, curiosité) ; il hoche la tête quand tu parles ; il s'assoupit après
+// 3 minutes sans rien ; ses souvenirs s'allument dans le cerveau quand ils servent ; il grésille si la connexion se perd.
+// On peut aussi le tourner à la souris : il reste où tu le laisses.
+// Tests : ?avatar_angle= (figé) avec avatar_emotion=, avatar_rire, avatar_sommeil=, avatar_glitch=, avatar_eclair,
+//         avatar_ecart=, avatar_respire=, avatar_expression=, avatar_levres=, avatar_voix=, avatar_souris=x,y
 (() => {
   const toile = document.getElementById("avatar");
   if (!toile) return;
@@ -158,6 +163,8 @@
   }
   // Le réseau neuronal de Néo : un noyau, un centre par rubrique de souvenirs (chacun sa couleur), un neurone par
   // souvenir, et des connexions où passent des influx. Reconstruit quand ses souvenirs changent.
+  const placeSouvenir = new Map(), centresReseau = [];                                      // id du souvenir → position de son neurone
+  let idsParRubrique = new Map(), listeSouvenirs = [];                  // (pour savoir quel souvenir s'allume)
   const DEMO = [["projets", 6], ["famille", 4], ["goûts", 5], ["santé", 3], ["travail", 6], ["idées", 4], ["lieux", 3]];
   function versCerveau(p, k = 0.86) {                                   // ramène un point à l'intérieur du cerveau
     while (!dansCerveau(p, k)) p = p.map((c, i) => CERVEAU[i] + (c - CERVEAU[i]) * 0.95);
@@ -173,6 +180,8 @@
   }
   function reseauNeuronal(rubriques) {                                  // rubriques : [[nom, nombre de souvenirs], ...]
     const noyau = [CERVEAU[0], CERVEAU[1] - 0.04, CERVEAU[2]];
+    placeSouvenir.clear();
+    centresReseau.length = 0;
     for (let k = 0; k < 30; k++) ajouter(noyau.map((c) => c + (Math.random() - 0.5) * 0.03), [Math.random(), 0.5, 1], 13, 1);
     const n = Math.max(1, rubriques.length), centres = [];
     rubriques.forEach(([, nb], i) => {
@@ -181,15 +190,19 @@
       const centre = versCerveau(d.map((c, j) => CERVEAU[j] + c * RAYONS_CERVEAU[j] * 0.58));
       const teinte = i / n;
       centres.push([centre, teinte]);
+      centresReseau.push(centre);
       for (let k = 0; k < 14; k++) ajouter(centre.map((c) => c + (Math.random() - 0.5) * 0.025), [Math.random(), teinte, 1], 13, 1);
       lien(noyau, centre, 0.18, Math.random(), teinte, 1);
+      const ids = idsParRubrique.get(rubriques[i][0]) || [], places = [];
       for (let j = 0; j < Math.min(nb, 60); j++) {                        // un neurone par souvenir
         const o = [Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5], lo = Math.hypot(...o) || 1;
         const rr2 = 0.08 + Math.random() * 0.12;
         const pos = versCerveau(centre.map((c, m) => c + (o[m] / lo) * rr2), 0.92);
         ajouter(pos, [Math.random(), teinte, 1], 13, 1);
         lien(centre, pos, 0.06, Math.random(), teinte, 0.6);
+        places.push(pos);
       }
+      ids.forEach((id, j) => placeSouvenir.set(id, places.length ? places[j % places.length] : centre));   // (au-delà de 60 : on partage)
     });
     centres.forEach(([c, t], i) => {                                    // les rubriques se parlent entre elles
       const [c2] = centres[(i + 1) % centres.length];
@@ -278,7 +291,8 @@
   function feminiser([x, y, z]) {
     const bas = lisse(-0.25, -0.78, y);
     x *= 1 - 0.13 * bas;                                                       // mâchoire et menton plus fins
-    const cou = 1 - 0.22 * lisse(-0.82, -1.12, y) - 0.1 * lisse(-0.62, -0.92, y) * (1 - lisse(0.12, 0.34, z));   // cou plus fin, jusque sous la mâchoire
+    const epaules = lisse(-1.15, -1.5, y);                                    // (plus bas, les épaules reprennent leur largeur)
+    const cou = 1 - (0.22 * lisse(-0.82, -1.12, y) + 0.1 * lisse(-0.62, -0.92, y) * (1 - lisse(0.12, 0.34, z))) * (1 - 0.55 * epaules);   // cou plus fin, jusque sous la mâchoire
     x *= cou; z = -0.2 + (z + 0.2) * cou;
     z -= 0.035 * lisse(-0.62, -0.8, y) * lisse(0.3, 0.6, z);                  // menton moins avancé
     const nez = 1 - lisse(0.5, 1.0, Math.hypot(x / 0.2, (y + 0.15) / 0.27));
@@ -413,6 +427,9 @@
     uniform vec3 uGlobe;
     uniform float uPasse;
     uniform vec3 uTeinte, uOeil;
+    uniform mat3 uRotCorps;                 // le buste tourne moins que la tête
+    uniform float uRespire, uMiClos, uGlitch, uEcart, uLumiere;
+    uniform vec4 uEclairs[4];               // souvenirs qui s'allument : position, âge en secondes (< 0 : rien)
     varying vec3 vCouleur;
     float hasard(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
     void main() {
@@ -420,7 +437,14 @@
       vec3 p = aPos, n = aNorm;
       float alpha = 1.0;
       vec3 couleur = vec3(0.16, 0.95, 0.80);
+      float corps = 0.0;                                                // 0 la tête … 1 le buste (épaules, poitrine)
+      float foyer = 0.0, onde = 0.0;                                    // (souvenirs qui s'allument)
       if (type < 2.5) {
+        corps = smoothstep(-0.98, -1.3, aPos.y);
+        // la respiration : les épaules montent un peu, la poitrine s'ouvre
+        p.y += uRespire * 0.014 * corps;
+        p.z += uRespire * 0.012 * corps * smoothstep(-0.6, 0.1, aPos.z);
+        p.x *= 1.0 + uRespire * 0.008 * corps;
         p.y -= uBouche * g * 0.07;                                      // la mâchoire
         if (p.z > 0.3) {                                                // le sourire : coins de la bouche et pommettes qui montent
           float ax = abs(aPos.x), ay = aPos.y;
@@ -453,7 +477,11 @@
         float k = 1.0 + 0.01 * sin(ang * 8.0 + uTemps) + uVoix * (fract(type) > 0.3 ? g * 0.16 * spectre : 0.02);
         p = vec3(p.x * k, 0.1 + (p.y - 0.1) * k, p.z);
       } else if (type > 14.5) {                                         // les éclats du crâne flottent doucement
-        p += n * 0.012 * sin(uTemps * 0.9 + g * 6.2832) + vec3(0.0, 0.008 * sin(uTemps * 0.6 + g * 12.0), 0.0);
+        float agite = 1.0 + 1.5 * max(uEcart, 0.0);                     // (plus agités quand il réfléchit)
+        p += n * 0.012 * agite * sin(uTemps * 0.9 * agite + g * 6.2832) + vec3(0.0, 0.008 * sin(uTemps * 0.6 + g * 12.0), 0.0);
+        // ils s'écartent quand il réfléchit fort, se resserrent quand il t'écoute (les plus hauts bougent le plus)
+        float haut = clamp((aPos.y - (0.62 + 0.3 * (aPos.z - 0.6))) / 0.3, 0.0, 1.0);
+        p += normalize(aPos - vec3(0.0, 0.3, -0.12)) * uEcart * (0.025 + 0.07 * haut);
       } else if (type > 11.5) {                                         // le cerveau respire doucement
         p = vec3(0.0, 0.6, -0.32) + (p - vec3(0.0, 0.6, -0.32)) * (1.0 + 0.012 * sin(uTemps * 1.1));
       } else if (type > 10.5) {                                         // l'anneau qui tourne autour de la tête
@@ -473,9 +501,16 @@
           n = normalize(v);
         }
         float f9 = fract(type);
+        // la paupière supérieure : au clignement, et mi-close (sommeil, rire, concentration ; < 0 : yeux écarquillés)
+        float ferme = uPaupiere + (1.0 - uPaupiere) * uMiClos;
+        if (f9 < 0.65 && uMiClos > 0.01) {                              // le globe disparaît sous la paupière qui descend
+          float dx = clamp((p.x - c.x) / 0.09, -1.0, 1.0);
+          float bordHaut = 0.046 * (0.62 * sqrt(1.0 - dx * dx) - 0.1) + 0.004 - uMiClos * (1.0 - uPaupiere) * 0.085;
+          alpha *= mix(1.0, smoothstep(bordHaut + 0.003, bordHaut - 0.003, p.y - c.y), smoothstep(0.0, 0.08, uMiClos));
+        }
         if (f9 > 0.75) {                                                // la paupière supérieure et les cils descendent au clignement
           vec3 v = p - c;
-          float d = uPaupiere * (1.0 - (f9 > 0.85 ? 0.0 : g)) * 0.085;
+          float d = ferme * (1.0 - (f9 > 0.85 ? 0.0 : g)) * 0.085;
           v.y -= d;
           if (f9 < 0.85) { v.z = sqrt(max(0.0, 0.089 * 0.089 - v.x * v.x - v.y * v.y)); n = normalize(v); }
           p = c + v;
@@ -496,7 +531,13 @@
         alpha = 0.22 + 0.22 * sin(uTemps * 1.3 + g * 40.0);
       }
       if (type < 4.5 || type > 5.5) p.y += uFlotte;
-      vec3 w = uRot * p, nw = normalize(uRot * n);
+      vec3 w = mix(uRot * p, uRotCorps * p, corps), nw = normalize(mix(uRot * n, uRotCorps * n, corps));
+      // les interférences : des bandes horizontales décalées, comme un hologramme qui capte mal
+      float bandeG = floor((w.y + 2.0) * 22.0), instant = floor(uTemps * 14.0), parasite = 0.0;
+      if (uGlitch > 0.001 && hasard(vec3(bandeG, instant, 1.0)) < uGlitch * 0.45) {
+        parasite = hasard(vec3(bandeG, instant, 2.0)) - 0.5;
+        w.x += parasite * 0.16 * uGlitch;
+      }
       vec4 clip = uPV * vec4(w, 1.0);
       gl_Position = clip;
       vec3 vers = normalize(uOeil - w);
@@ -519,16 +560,30 @@
       } else if (type > 11.5) {                           // le cerveau et le réseau neuronal
         vec3 arcEnCiel = clamp(abs(fract(aNorm.y + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
         vec3 teinteRubrique = mix(arcEnCiel, vec3(0.3, 1.0, 0.95), 0.35);
+        // un souvenir qui sert : son neurone s'allume, et une onde de lumière part de lui à travers le réseau
+        for (int i = 0; i < 4; i++) {
+          vec4 e = uEclairs[i];
+          if (e.w < 0.0) continue;
+          float dist = length(aPos - e.xyz);
+          foyer += exp(-dist * dist / 0.005) * exp(-e.w * 0.5) * smoothstep(0.0, 0.15, e.w);
+          onde += exp(-pow((dist - e.w * 0.45) / 0.05, 2.0)) * exp(-e.w * 0.9) + 0.12 * exp(-e.w * 2.5);
+        }
         if (type < 12.5) {                                // les plis du cortex
           couleur = mix(vec3(0.5, 0.45, 1.0), vec3(0.2, 0.95, 0.9), 0.5 + 0.5 * sin(p.y * 7.0 + p.z * 4.0 + uTemps * 0.6));
           alpha = (0.2 + 0.55 * pow(bord, 1.6)) * (0.75 + 0.25 * sin(uTemps * 1.6 + g * 30.0)) + 0.35 * scan;
+          couleur = mix(couleur, vec3(1.0, 0.85, 0.5), min(1.0, onde * 1.5));
+          alpha += 1.1 * onde;
         } else if (type < 13.5) {                         // les neurones : ils palpitent
           couleur = mix(teinteRubrique, vec3(1.0), 0.25 * aNorm.z);
           alpha = (aNorm.z > 0.5 ? 1.3 : 0.55) * (0.6 + 0.4 * sin(uTemps * (1.6 + uActivite) + aNorm.x * 40.0));
+          couleur = mix(couleur, vec3(1.0, 0.9, 0.6), min(1.0, foyer + 0.6 * onde));
+          alpha += 3.0 * foyer + 0.8 * onde;
         } else {                                          // les connexions, et les influx qui y passent
           float influx = smoothstep(0.9, 1.0, fract(g - uTemps * (0.25 + 0.35 * fract(aNorm.x * 7.0)) * (0.6 + uActivite) + aNorm.x));
           couleur = mix(teinteRubrique, vec3(1.0), 0.4 * influx);
           alpha = 0.1 + 0.18 * aNorm.z + influx * (0.35 + 0.9 * aNorm.z) * (0.5 + 0.5 * uActivite);
+          couleur = mix(couleur, vec3(1.0, 0.9, 0.6), min(1.0, foyer + onde));
+          alpha += 1.2 * foyer + 0.9 * onde;
         }
       } else if (type > 10.5) {                           // l'anneau : en pointillés, avec ses nœuds
         couleur = mix(vec3(0.3, 1.0, 0.9), vec3(0.75, 0.45, 1.0), 0.5 + 0.5 * sin(g * 2.0));
@@ -584,7 +639,7 @@
         lum *= 1.0 + 0.45 * flux;
         if (ndv < 0.0) lum *= 0.22;                                       // l'arrière, vu à travers
         lum += 0.7 * scan;
-        alpha *= lum * smoothstep(-1.7, -1.05, p.y - uFlotte);            // le cou s'efface
+        alpha *= lum * smoothstep(-1.78, -1.4, p.y - uFlotte);            // le buste s'efface vers le bas
       } else if (type > 4.5 && type < 5.5) {             // le sol
         float onde = uVoix * smoothstep(0.55, 1.0, sin(length(p.xz) * 8.0 - uTemps * 5.0));
         alpha = (0.2 + 0.9 * onde) * smoothstep(2.5, 0.5, length(p.xz));
@@ -604,8 +659,10 @@
         couleur = mix(couleur, vec3(0.7, 1.0, 0.95), 0.4);
         if (type > 3.5) alpha *= 1.0 + 2.0 * uVoix;                    // les poussières s'allument quand il parle
       }
-      vCouleur = mix(couleur, uTeinte, uMelange) * alpha;
-      gl_PointSize = uTaille * (type > 14.5 ? 1.0 : type > 3.5 && type < 4.5 ? 1.8 : type > 5.5 && type < 7.5 ? 1.35 : type > 13.5 ? 0.85 : type > 12.5 ? (aNorm.z > 0.5 ? 2.4 : 1.5) : type > 11.5 ? 0.85 : type > 10.5 ? (aPos.z > 0.5 ? 1.6 : 1.0) : type > 8.5 ? 0.8 : 1.0) * (4.5 / clip.w);
+      if (parasite != 0.0) couleur = parasite > 0.0 ? vec3(1.0, 0.25, 0.7) : vec3(0.2, 0.7, 1.0);   // (bande parasitée)
+      if (uGlitch > 0.001) alpha *= 1.0 - 0.5 * uGlitch * step(0.8, hasard(vec3(instant, bandeG, 3.0)));
+      vCouleur = mix(couleur, uTeinte, uMelange) * alpha * uLumiere;
+      gl_PointSize = uTaille * (type > 14.5 ? 1.0 : type > 3.5 && type < 4.5 ? 1.8 : type > 5.5 && type < 7.5 ? 1.35 : type > 13.5 ? 0.85 : type > 12.5 ? (aNorm.z > 0.5 ? 2.4 : 1.5) * (1.0 + 1.6 * min(1.0, foyer)) : type > 11.5 ? 0.85 : type > 10.5 ? (aPos.z > 0.5 ? 1.6 : 1.0) : type > 8.5 ? 0.8 : 1.0) * (4.5 / clip.w);
       if (uPasse > 0.5) {                                 // passe de profondeur : seule la peau, en gros points, un peu reculée
         if (type > 2.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; }
         else { gl_Position = uPV * vec4(w + normalize(w - uOeil) * 0.07, 1.0); gl_PointSize *= 2.6; }
@@ -644,7 +701,7 @@
   attribut("aNorm", 3, 12);
   attribut("aInfo", 2, 24);
   const u = {};
-  for (const nom of ["uPV", "uRot", "uTemps", "uBouche", "uScan", "uTaille", "uFlotte", "uMelange", "uTeinte", "uOeil", "uRegard", "uPaupiere", "uYeux", "uActivite", "uGlobe", "uPasse", "uSourcil", "uSourire", "uVoix", "uLevres"]) {
+  for (const nom of ["uRotCorps", "uRespire", "uMiClos", "uGlitch", "uEcart", "uLumiere", "uEclairs", "uPV", "uRot", "uTemps", "uBouche", "uScan", "uTaille", "uFlotte", "uMelange", "uTeinte", "uOeil", "uRegard", "uPaupiere", "uYeux", "uActivite", "uGlobe", "uPasse", "uSourcil", "uSourire", "uVoix", "uLevres"]) {
     u[nom] = gl.getUniformLocation(programme, nom);
   }
   gl.enable(gl.DEPTH_TEST);              // la peau cache ce qui est derrière elle (passe de profondeur)
@@ -652,7 +709,7 @@
   gl.blendFunc(gl.ONE, gl.ONE);          // les points s'additionnent : effet de lumière
 
   // La caméra (matrices écrites à la main : pas de bibliothèque)
-  const OEIL = [0, 0.22, 4.5], CIBLE = [0, -0.15, 0];
+  const OEIL = [0, 0.16, 4.85], CIBLE = [0, -0.3, 0];   // (un peu en retrait : on voit les épaules)
   function matriceVue() {                 // « regarder » de OEIL vers CIBLE, le haut en haut
     const norme = (v) => { const l = Math.hypot(...v); return v.map((c) => c / l); };
     const f = norme(CIBLE.map((c, i) => c - OEIL[i]));
@@ -687,14 +744,21 @@
     try {
       const r = await fetch("/souvenirs");
       if (!r.ok) throw new Error(r.status);
-      const compte = new Map();
-      for (const s of await r.json()) compte.set(s.rubrique || "non classé", (compte.get(s.rubrique || "non classé") || 0) + 1);
+      const compte = new Map(), ids = new Map(), liste = await r.json();
+      for (const s of liste) {
+        const rub = s.rubrique || "non classé";
+        compte.set(rub, (compte.get(rub) || 0) + 1);
+        if (!ids.has(rub)) ids.set(rub, []);
+        ids.get(rub).push(s.id);
+      }
       rubriques = [...compte].sort((a, b) => a[0].localeCompare(b[0], "fr"));
+      idsParRubrique = ids;
+      listeSouvenirs = liste.map((s) => ({ id: s.id, mots: motsCles(s.texte || "") })).filter((s) => s.mots.size);
     } catch {
       if (rubriquesConnues) return;                                 // (on garde le réseau d'avant)
       rubriques = DEMO;                                             // hors ligne : un réseau d'exemple
     }
-    const empreinte = JSON.stringify(rubriques);
+    const empreinte = JSON.stringify(rubriques) + JSON.stringify([...idsParRubrique]);
     if (empreinte === empreinteReseau) return;
     empreinteReseau = empreinte;
     rubriquesConnues = rubriques;
@@ -738,8 +802,180 @@
     }
     return [borne(x, REGARD_X), borne(y, REGARD_Y)];
   }
-  let sourcil = 0, sourire = 0, voixFond = 0, levres = 0;
+  let sourcil = 0, sourire = 0, voixFond = 0, levres = 0, ecart = 0, phaseRespire = 0, teteRegard = 0, teteCible = 0;
+  const RESPIRE_TEST = parametres.has("avatar_respire") ? Number(parametres.get("avatar_respire")) : 0;
+  const ECART_TEST = parametres.has("avatar_ecart") ? Number(parametres.get("avatar_ecart")) : null;
+  // (matrices 3×3 rangées par lignes ; colonnes() les met dans l'ordre attendu par WebGL)
+  const rotY = (a) => [Math.cos(a), 0, Math.sin(a), 0, 1, 0, -Math.sin(a), 0, Math.cos(a)];
+  const rotX = (a) => [1, 0, 0, 0, Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a)];
+  const rotZ = (a) => [Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a), 0, 0, 0, 1];
+  const produit = (a, b) => [0, 1, 2].flatMap((l) => [0, 1, 2].map((c) => a[l * 3] * b[c] + a[l * 3 + 1] * b[3 + c] + a[l * 3 + 2] * b[6 + c]));
+  const colonnes = (m) => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
   let regard = [0, 0], saccade = [0, 0], prochaineSaccade = 0, clin = -1e9, prochainClin = performance.now() + 3000, yeuxAllumes = 0.4;
+
+  // ---------- Les émotions : lues dans ce que Néo dit (et un peu dans ce que tu lui dis) ----------
+  // Chaque phrase est lue au moment où il la prononce : son visage change avec elle.
+  const sansAccents = (t) => t.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const EMOTIONS = {
+    //            sourcils, sourire, paupières (mi-closes > 0, écarquillées < 0), tête penchée sur le côté, tête baissée
+    joie:      { sourcil: 0.45, sourire: 1.0, miClos: 0.12, roulis: 0.03, baisse: -0.02 },
+    amuse:     { sourcil: 0.3, sourire: 1.15, miClos: 0.3, roulis: 0.05, baisse: -0.03 },
+    surpris:   { sourcil: 1.25, sourire: 0.15, miClos: -0.18, roulis: 0.0, baisse: -0.04 },
+    desole:    { sourcil: 0.55, sourire: -0.35, miClos: 0.18, roulis: 0.06, baisse: 0.05 },
+    concentre: { sourcil: -0.55, sourire: 0.05, miClos: 0.14, roulis: 0.0, baisse: 0.03 },
+    curieux:   { sourcil: 0.6, sourire: 0.3, miClos: -0.05, roulis: 0.09, baisse: 0.0 },
+  };
+  const INDICES = [
+    ["amuse", 3, /\b(ha ?ha|ah ?ah|hi ?hi|he ?he|mdr|ptdr|lol)\b|😂|🤣|😆|😜|😝/],
+    ["amuse", 1.5, /\b(blague|marrant|drole|rigol\w*|humour|plaisant\w*|farceur)\b|😄|😁|😉/],
+    ["joie", 1.5, /\b(super|genial|parfait|top|bravo|chouette|ravie?|trop bien|excellent\w*|youpi|felicitations|bonne nouvelle|formidable|magnifique|adore|heureu\w*|content\w*|cool)\b|😊|🙂|❤|🎉|🥳/],
+    ["surpris", 2, /\b(oh|waouh|wow|ouah|ouahou|incroyable|serieux ?\?|vraiment ?\?|pas possible|dingue|etonnant|impressionnant|fou)\b|😮|😲|😯|\?!|!\?/],
+    ["desole", 2, /\b(desolee?|dommage|malheureusement|triste|navree?|aie|courage|mince|zut|oups|helas|regrette|pas de chance)\b|😔|😢|😞|🥺/],
+    ["concentre", 1, /\b(voyons|attends|je regarde|je verifie|je cherche|calcul\w*|hmm+|euh|etape|d'abord|ensuite|precisement|analyse)\b/],
+  ];
+  function lireEmotion(texte) {
+    const t = sansAccents(texte || "");
+    if (!t.trim()) return null;
+    const score = {};
+    for (const [nom, poids, motif] of INDICES) if (motif.test(t)) score[nom] = (score[nom] || 0) + poids;
+    const exclamations = (t.match(/!/g) || []).length;
+    if (exclamations) { score.joie = (score.joie || 0) + 0.6 * Math.min(2, exclamations); }
+    if (/\?\s*$/.test(t.trim()) && !score.surpris) score.curieux = (score.curieux || 0) + 1.2;
+    const meilleur = Object.entries(score).sort((a, b) => b[1] - a[1])[0];
+    if (!meilleur || meilleur[1] < 1) return null;
+    return { nom: meilleur[0], force: Math.min(1, 0.45 + meilleur[1] * 0.2), rire: /\b(ha ?ha|ah ?ah|hi ?hi|mdr|ptdr)\b|😂|🤣|😆/.test(t) };
+  }
+  let emotion = null;                         // { nom, force, debut, fin }
+  const emo = { sourcil: 0, sourire: 0, miClos: 0, roulis: 0, baisse: 0 }, poidsEmotion = { v: 0 };
+  function ressentir(texte, duree = 4500, attenuation = 1) {
+    const e = lireEmotion(texte);
+    if (!e) return;
+    const maintenant = performance.now();
+    emotion = { nom: e.nom, force: e.force * attenuation, debut: maintenant, fin: maintenant + duree,
+                cote: emotion && maintenant - emotion.fin < 3000 ? emotion.cote : Math.random() < 0.5 ? -1 : 1 };
+    if (e.rire && attenuation >= 1) rireDepuis = maintenant;
+  }
+  if (parametres.has("avatar_emotion")) {                              // (tests : ?avatar_emotion=joie|amuse|surpris|desole|concentre|curieux)
+    emotion = { nom: parametres.get("avatar_emotion"), force: 1, debut: -1e9, fin: 1e15, cote: 1 };
+  }
+
+  // ---------- Les gestes : rire, hochement de tête ----------
+  let rireDepuis = -1e9, hocheDepuis = -1e9, dernierHochement = 0, longueurDirect = 0;
+  if (parametres.has("avatar_rire")) rireDepuis = 1e15;                // (tests : rire figé à son milieu)
+  function geste(maintenant) {                // → { baisse, saut, rire } : décalages de la tête
+    let baisse = 0, saut = 0, rire = 0;
+    const tr = (maintenant - rireDepuis) / 1000;
+    if (rireDepuis === 1e15) { rire = 1; saut = 0.012; }
+    else if (tr >= 0 && tr < 1.6) {          // le rire : la tête sursaute en petites secousses, les yeux se plissent
+      rire = Math.sin(Math.min(1, tr / 0.2) * Math.PI / 2) * (1 - lisse(1.0, 1.6, tr));
+      saut = rire * 0.014 * Math.abs(Math.sin(tr * Math.PI * 6.5));
+      baisse -= rire * 0.04;
+    }
+    const th = (maintenant - hocheDepuis) / 1000;
+    if (th >= 0 && th < 0.9) baisse += 0.075 * Math.sin((th / 0.45) * Math.PI) * (1 - th / 0.9);   // deux petits « oui »
+    return { baisse, saut, rire };
+  }
+
+  // ---------- La somnolence : sans rien faire pendant un moment, il s'assoupit ----------
+  const DELAI_SOMMEIL = 3 * 60 * 1000;
+  let derniereActivite = performance.now(), sommeil = 0, etatPrecedent = "";
+  const SOMMEIL_TEST = parametres.has("avatar_sommeil") ? Number(parametres.get("avatar_sommeil")) : null;
+  const reveiller = () => {
+    if (sommeil > 0.3) { clin = performance.now(); prochainClin = clin + 380; }   // il se réveille : il cligne deux fois
+    derniereActivite = performance.now();
+  };
+  window.addEventListener("pointermove", reveiller, { passive: true });
+  window.addEventListener("keydown", reveiller);
+
+  // ---------- Les interférences (connexion perdue, erreur, et de temps en temps, un petit grésillement) ----------
+  let horsLigne = false, glitchPic = 0, gresillementJusqua = 0, prochainGresillement = performance.now() + 20000 + Math.random() * 40000;
+  const GLITCH_TEST = parametres.has("avatar_glitch") ? Number(parametres.get("avatar_glitch")) : null;
+  window.addEventListener("neo-connexion", (e) => { horsLigne = !e.detail.enLigne; if (horsLigne) glitchPic = 1; });
+
+  // ---------- Les souvenirs qui s'allument quand ils servent ----------
+  const MOTS_VIDES = new Set(("avec dans pour sans sous chez vers mais donc puis alors comme quand quoi tout tous toute toutes "
+    + "elle elles ils nous vous leur leurs cette ceux celle celui cela ceci sont etait etre avoir fait faire plus moins tres "
+    + "bien aussi encore deja jamais toujours rien quelque chose ainsi autre autres meme memes peut veut aime aimes aimer "
+    + "florian neo souvenir parce depuis avant apres pendant entre leur notre votre mien tien sien").split(" "));
+  function motsCles(texte) {
+    const mots = new Set();
+    for (const m of sansAccents(texte).split(/[^a-z0-9]+/)) {
+      if (m.length < 4 || MOTS_VIDES.has(m)) continue;
+      mots.add(m.length > 5 ? m.slice(0, 6) : m.replace(/s$/, ""));   // (racine grossière : pluriels, conjugaisons)
+    }
+    return mots;
+  }
+  const eclairs = [];                         // { pos, debut }
+  const ECLAIRS_TEST = parametres.has("avatar_eclair");                // (tests : quelques souvenirs allumés)
+  function allumer(pos, maintenant = performance.now()) {
+    if (!pos) return;
+    if (eclairs.some((e) => e.pos === pos && maintenant - e.debut < 2500)) return;
+    eclairs.push({ pos, debut: maintenant });
+    while (eclairs.length > 4) eclairs.shift();
+  }
+  function souvenirsEvoques(texte, maximum = 2) {
+    const mots = motsCles(texte);
+    if (!mots.size) return;
+    const trouves = [];
+    for (const s of listeSouvenirs) {
+      let communs = 0;
+      for (const m of s.mots) if (mots.has(m)) communs++;
+      const score = communs / Math.min(5, s.mots.size);
+      if (communs >= 2 || (communs >= 1 && s.mots.size <= 2)) if (score >= 0.34) trouves.push([score, s.id]);
+    }
+    trouves.sort((a, b) => b[0] - a[0]).slice(0, maximum).forEach(([, id], k) => {
+      setTimeout(() => allumer(placeSouvenir.get(id)), k * 350);
+    });
+  }
+
+  // ---------- Ce qui se passe (annonces du serveur, relayées par app.js) ----------
+  let vocalEnCours = false, phraseEcrite = "";
+  window.addEventListener("neo-evenement", (e) => {
+    const a = e.detail || {};
+    if (a.type !== "voix_enveloppe" && a.type !== "latence") derniereActivite = performance.now();
+    switch (a.type) {
+      case "message_utilisateur":
+        vocalEnCours = Boolean(a.vocal); phraseEcrite = ""; longueurDirect = 0;
+        ressentir(a.texte, 3500, 0.6);       // il compatit déjà pendant qu'il réfléchit
+        souvenirsEvoques(a.texte, 1);
+        break;
+      case "texte":                          // à l'écrit : on lit ses phrases à mesure qu'elles arrivent
+        if (vocalEnCours) break;
+        phraseEcrite += a.morceau || "";
+        if (/[.!?…]\s*$|\n/.test(phraseEcrite) || phraseEcrite.length > 220) {
+          ressentir(phraseEcrite);
+          souvenirsEvoques(phraseEcrite);
+          phraseEcrite = "";
+        }
+        break;
+      case "hochement":
+        hocheDepuis = performance.now();
+        break;
+      case "transcription_direct":           // tu parles : de temps en temps, il acquiesce
+        if ((a.texte || "").length > longueurDirect + 30 && performance.now() - dernierHochement > 6000 && Math.random() < 0.5) {
+          hocheDepuis = dernierHochement = performance.now();
+        }
+        if ((a.texte || "").length > longueurDirect + 30) longueurDirect = (a.texte || "").length;
+        break;
+      case "souvenir_ajoute":                // un nouveau souvenir : le réseau se reconstruit, puis il s'allume
+        lireSouvenirs().then(() => {
+          const cible = motsCles(a.fait || "");
+          const s = listeSouvenirs.find((x) => x.mots.size === cible.size && [...x.mots].every((m) => cible.has(m)));
+          if (s) allumer(placeSouvenir.get(s.id));
+        });
+        break;
+      case "souvenir_oublie":
+      case "souvenir_classe":
+        lireSouvenirs();
+        break;
+      case "erreur":
+        glitchPic = 1;
+        break;
+      case "avertissement":
+        glitchPic = Math.max(glitchPic, 0.5);
+        break;
+    }
+  });
 
   // ---------- La bouche synchronisée sur la voix ----------
   // Le serveur annonce chaque son qu'il joue ; on relit ce son, on en tire le volume toutes les 10 ms,
@@ -787,12 +1023,21 @@
     const { type, id } = e.detail || {};
     const maintenant = performance.now();
     if (type === "voix_lecture" && id) {
-      const lecture = { id, debut: maintenant, pauseDepuis: null, enveloppe: null };
+      const lecture = { id, debut: maintenant, pauseDepuis: null, enveloppe: null, voyelles: voyelles(e.detail.texte) };
       voixEnCours = lecture;
+      if (e.detail.texte) {              // la phrase qui commence : son émotion, les souvenirs qu'elle évoque
+        ressentir(e.detail.texte);
+        souvenirsEvoques(e.detail.texte);
+      }
       if (e.detail.flux) {               // voix en flux : l'enveloppe arrivera morceau par morceau
         Object.assign(lecture, { enveloppe: [], forme: [], fort: 0.06, milieu: null, ecart: 0.15 });
       } else {
-        enveloppeDe(id).then((a) => { if (a) { lecture.enveloppe = a.env; lecture.forme = a.forme; } }).catch(() => {});
+        enveloppeDe(id).then((a) => {
+          if (!a) return;
+          const essai = { enveloppe: a.env };                  // on compte d'avance ses syllabes
+          suivreSyllabes(essai, a.env.length);
+          Object.assign(lecture, { enveloppe: a.env, forme: a.forme, nbSyllabes: essai.syllabes ? essai.syllabes.k + 1 : 0 });
+        }).catch(() => {});
       }
     } else if (!voixEnCours || voixEnCours.id !== id) {
       return;
@@ -820,6 +1065,78 @@
       voixEnCours = null;
     }
   });
+  // ---------- Les lèvres selon le texte prononcé ----------
+  // On connaît la phrase dite : on en tire la suite de ses voyelles (a, é, i, o, ou...) et les consonnes qui
+  // ferment la bouche (m, b, p). Chaque « bosse » du volume de la voix est une syllabe : on lui donne sa voyelle.
+  const VISEMES = {                   // forme : -1 arrondie … +1 étirée ; ouverture de la mâchoire
+    a: { forme: 0.15, ouv: 1.15 }, e: { forme: 0, ouv: 0.75 }, é: { forme: 0.65, ouv: 0.75 }, i: { forme: 0.95, ouv: 0.6 },
+    o: { forme: -0.65, ouv: 0.9 }, u: { forme: -1, ouv: 0.5 }, ou: { forme: -1, ouv: 0.55 }, an: { forme: -0.25, ouv: 0.95 },
+    on: { forme: -0.75, ouv: 0.7 }, in: { forme: 0.4, ouv: 0.8 },
+  };
+  const MOTIF_VOYELLES = /eau|au|ou|oû|où|oi|oy|ain|ein|aim|ai|ei|an|am|en|em|on|om|in|im|un|eu|œu|[aàâ]|[éèêë]|[iîïy]|[oô]|[uûü]|e/gy;
+  function voyelles(texte) {
+    const liste = [];
+    for (const mot of (texte || "").toLowerCase().split(/[^a-zàâäéèêëîïôöùûüçœ]+/)) {
+      if (!mot) continue;
+      let consonnes = "", dansLeMot = 0;
+      for (let i = 0; i < mot.length;) {
+        MOTIF_VOYELLES.lastIndex = i;
+        const m = MOTIF_VOYELLES.exec(mot);
+        if (!m) { consonnes += mot[i]; i++; continue; }
+        let v = m[0];
+        const suivant = mot[i + v.length] || "";
+        const nasale = /^(an|am|en|em|on|om|in|im|un|ain|ein|aim)$/.test(v);
+        if (v[0] === "u" && /[qg]$/.test(consonnes)) { consonnes += "u"; i++; continue; }   // « qu », « gu » : pas de voyelle
+        if (nasale && /[aeiouyéèêàâîôûnm]/.test(suivant)) {     // « a-n » suivi d'une voyelle (ou « nn ») : pas une nasale
+          v = v[0] === "a" && v.length === 3 ? "ai" : v.slice(0, -1);
+        }
+        i += v.length;
+        const fin = i >= mot.length || (i === mot.length - 1 && mot[i] === "s");
+        if (v === "e" && fin && dansLeMot) { consonnes = ""; continue; }   // le « e » muet en fin de mot
+        const cle = { eau: "o", au: "o", ou: "ou", "oû": "ou", "où": "ou", oi: "a", oy: "a", ai: "é", ei: "é", eu: "e", "œu": "e",
+                      an: "an", am: "an", en: "an", em: "an", on: "on", om: "on", in: "in", im: "in", un: "in", ain: "in", ein: "in", aim: "in",
+                      à: "a", â: "a", é: "é", è: "é", ê: "é", ë: "é", î: "i", ï: "i", y: "i", ô: "o", û: "u", ü: "u" }[v] || v;
+        liste.push({ ...(VISEMES[cle] || VISEMES.e), ferme: /[mbp]/.test(consonnes) ? 1 : /[fv]/.test(consonnes) ? 0.6 : 0 });
+        dansLeMot++;
+        consonnes = "";
+      }
+    }
+    return liste;
+  }
+  // Le suivi des syllabes dans le volume : une montée puis une descente = une syllabe
+  function suivreSyllabes(l, jusqua) {
+    const env = l.enveloppe;
+    if (!env) return;
+    const s = l.syllabes || (l.syllabes = { i: 0, k: 0, phase: "monte", max: 0, min: 1, aFrames: [] });
+    const moyenne = (i) => (env[Math.max(0, i - 1)] + env[i] + env[Math.min(env.length - 1, i + 1)]) / 3;
+    for (; s.i <= Math.min(jusqua, env.length - 2); s.i++) {
+      const v = moyenne(s.i);
+      if (s.phase === "monte") {
+        s.max = Math.max(s.max, v);
+        if (s.max > 0.22 && v < s.max * 0.72) { s.phase = "descend"; s.min = v; }
+      } else {
+        s.min = Math.min(s.min, v);
+        if (v > s.min + 0.12 && v > s.min * 1.5) { s.phase = "monte"; s.max = v; s.k++; }
+      }
+      s.aFrames[s.i] = s.k * 2 + (s.phase === "descend" ? 1 : 0);
+    }
+  }
+  function visemeVoix(maintenant) {   // { forme, ouv } selon le texte, ou null
+    const v = voixEnCours;
+    if (!v || !v.voyelles || !v.voyelles.length || !v.enveloppe || v.pauseDepuis !== null) return null;
+    const i = Math.floor((maintenant - v.debut + 40) / PAS_ENVELOPPE);
+    if (i < 0) return null;
+    suivreSyllabes(v, i);
+    const code = v.syllabes.aFrames[Math.min(i, v.syllabes.aFrames.length - 1)];
+    if (code === undefined) return null;
+    const k = Math.floor(code / 2), descend = code % 2 === 1;
+    // en mode fichier on connaît toutes les syllabes : on étale les voyelles dessus (au cas où il en manque, ou en trop)
+    const echelle = v.nbSyllabes ? v.voyelles.length / v.nbSyllabes : 1;
+    const n = Math.min(v.voyelles.length - 1, Math.floor(k * echelle));
+    const actuelle = v.voyelles[n], suivante = v.voyelles[Math.min(v.voyelles.length - 1, n + 1)];
+    // en fin de syllabe, si la suivante commence par m, b ou p, les lèvres se ferment
+    return { forme: actuelle.forme, ouv: actuelle.ouv * (descend && suivante !== actuelle ? 1 - 0.75 * suivante.ferme : 1) };
+  }
   function niveauVoix(maintenant) {   // 0..1, ou null si on ne connaît pas le son
     const v = voixEnCours;
     if (!v || !v.enveloppe) return null;
@@ -870,11 +1187,33 @@
       }
     }
 
-    // Le mouvement : immobile au repos ; pendant que vous parlez ensemble, il se tourne vers toi et bouge
-    // doucement ; à la souris, tu le tournes où tu veux (il y reste ensuite).
+    // Le mouvement : immobile au repos (il respire, à peine) ; pendant que vous parlez ensemble, il se tourne vers
+    // toi et bouge doucement ; à la souris, tu le tournes où tu veux (il y reste ensuite).
     const etat = noyauAvatar.className;
     const enDiscussion = /conversation|parole|reflexion/.test(etat);
+    if (etat !== etatPrecedent) { if (etat !== "veille") reveiller(); etatPrecedent = etat; }
     vivacite += ((enDiscussion ? 1 : 0) - vivacite) * Math.min(1, dt * 1.5);
+    const statique = FIGE !== null;                                    // (capture de test : pas de mouvement)
+
+    // La somnolence : après un long moment sans rien, il s'assoupit (paupières lourdes, lumière qui baisse)
+    const cibleSommeil = etat === "veille" && maintenant - derniereActivite > DELAI_SOMMEIL ? 1 : 0;
+    sommeil = SOMMEIL_TEST !== null ? SOMMEIL_TEST : sommeil + (cibleSommeil - sommeil) * Math.min(1, dt * (cibleSommeil > sommeil ? 0.12 : 3));
+
+    // L'émotion du moment (elle s'installe en un quart de seconde et s'efface doucement)
+    let poids = 0;
+    if (emotion) {
+      const reste = emotion.fin - maintenant;
+      if (reste < -1500) emotion = null;
+      else poids = emotion.force * Math.min(1, (maintenant - emotion.debut) / 250) * lisse(-1500, 0, reste);
+    }
+    const cibleEmo = emotion && EMOTIONS[emotion.nom];
+    for (const k of Object.keys(emo)) {
+      const but = cibleEmo ? cibleEmo[k] * poids : 0;
+      emo[k] += (but - emo[k]) * (statique ? 1 : Math.min(1, dt * 6));
+    }
+    poidsEmotion.v += (poids - poidsEmotion.v) * (statique ? 1 : Math.min(1, dt * 6));
+    const gestes = geste(maintenant);
+
     if (FIGE !== null) {
       angle = FIGE;
     } else if (glisse) {
@@ -888,69 +1227,126 @@
       const but = enDiscussion ? 0.12 + 0.14 * Math.sin(t * 0.55) * vivacite : repos;   // vers toi, ou sa place
       angle += (but - angle) * Math.min(1, dt * 2.2);
     }
+    // La respiration (plus lente et plus profonde quand il somnole), et un très léger balancement au repos
+    phaseRespire += (dt * 2 * Math.PI) / (4.6 + 2.2 * sommeil);
+    const respire = statique ? RESPIRE_TEST : Math.sin(phaseRespire) * (1 + 0.6 * sommeil);
+    const calme = statique ? 0 : 1 - vivacite;
+    const balance = calme * (0.01 * Math.sin(t * 0.21) + 0.006 * Math.sin(t * 0.37 + 1));
+    teteRegard += (teteCible - teteRegard) * Math.min(1, dt * 3);
+    const angleVu = angle + balance + (statique ? 0 : teteRegard);
     const inclinaison = vivacite * (0.035 * Math.sin(t * 0.8) + (etat === "reflexion" ? 0.06 : 0)
-                                    + (etat === "parole" ? 0.02 * Math.sin(t * 3.1) : 0));
-    const ca = Math.cos(angle), sa = Math.sin(angle), ci = Math.cos(inclinaison), si = Math.sin(inclinaison);
-    const rot = [ca, 0, -sa, sa * si, ci, ca * si, sa * ci, -si, ca * ci];   // Ry(angle) × Rx(inclinaison)
+                                    + (etat === "parole" ? 0.02 * Math.sin(t * 3.1) : 0))
+                      + calme * (0.007 * Math.sin(t * 0.29) + 0.004 * respire)
+                      + gestes.baisse + emo.baisse + 0.1 * sommeil;
+    const roulis = emo.roulis * (emotion ? emotion.cote : 1) + 0.06 * sommeil;
+    const rot = colonnes(produit(produit(rotY(angleVu), rotX(inclinaison)), rotZ(roulis)));
+    const rotCorps = colonnes(rotY(angle * 0.3 + balance * 0.5));      // le buste suit à peine la tête
 
-    // La bouche suit le volume réel de la voix (sinon, en secours, un mouvement imité)
+    // La bouche suit le volume réel de la voix (sinon, en secours, un mouvement imité) ; le texte dit la forme des lèvres
     const niveau = niveauVoix(maintenant);
-    const cibleBouche = niveau !== null ? niveau
+    const viseme = visemeVoix(maintenant);
+    let cibleBouche = niveau !== null ? Math.min(1, niveau * (viseme ? viseme.ouv : 1))
       : etat === "parole" ? 0.3 + 0.7 * Math.abs(Math.sin(t * 9.1) * Math.sin(t * 5.3 + 1)) : 0;
-    bouche += (cibleBouche - bouche) * Math.min(1, dt * (cibleBouche > bouche ? 30 : 16));
+    if (niveau === null && etat !== "parole") {                          // sans parler : il rit, ou reste bouche bée
+      cibleBouche = Math.max(cibleBouche, 0.22 * gestes.rire * (0.5 + 0.5 * Math.abs(Math.sin(t * 20))),
+                             emotion && emotion.nom === "surpris" ? 0.18 * poidsEmotion.v : 0);
+    }
+    bouche += (cibleBouche - bouche) * (statique ? 1 : Math.min(1, dt * (cibleBouche > bouche ? 30 : 16)));
 
-    // Le regard : vers toi (il compense la rotation de la tête), avec de petits mouvements d'yeux et des clignements
+    // Le regard : vers toi (il compense la rotation de la tête), avec de petits mouvements d'yeux, parfois un coup
+    // d'œil ailleurs (la tête suit un peu), et des clignements
     if (maintenant > prochaineSaccade) {
       const attentif = enDiscussion || etat === "ecoute";
-      saccade = attentif ? [(Math.random() - 0.5) * 0.004, (Math.random() - 0.5) * 0.003]
-                         : [(Math.random() - 0.5) * 0.012, (Math.random() - 0.5) * 0.006];
-      prochaineSaccade = maintenant + (attentif ? 900 : 1200) + Math.random() * 2600;
+      if (sommeil < 0.5 && Math.random() < (attentif ? 0.06 : 0.22)) {
+        const cote = Math.random() < 0.5 ? -1 : 1;
+        saccade = [cote * (0.02 + Math.random() * 0.012), (Math.random() - 0.35) * 0.014];
+        teteCible = attentif ? 0 : cote * 0.05;
+        prochaineSaccade = maintenant + 700 + Math.random() * 800;
+        if (Math.random() < 0.5) { clin = maintenant; prochainClin = Math.max(prochainClin, maintenant + 1500); }
+      } else {
+        saccade = attentif ? [(Math.random() - 0.5) * 0.004, (Math.random() - 0.5) * 0.003]
+                           : [(Math.random() - 0.5) * 0.012, (Math.random() - 0.5) * 0.006];
+        teteCible = 0;
+        prochaineSaccade = maintenant + (attentif ? 900 : 1200) + Math.random() * 2600;
+      }
     }
     let [gx, gy] = cibleRegard(maintenant);
     if (etat === "reflexion") { gx += 0.014 * Math.sign(Math.sin(t * 0.35)); gy += 0.012; }   // il réfléchit : le regard part en haut, sur le côté
+    gy -= 0.008 * sommeil;
     regard[0] += (gx + saccade[0] - regard[0]) * Math.min(1, dt * 14);
     regard[1] += (gy + saccade[1] - regard[1]) * Math.min(1, dt * 14);
-    if (maintenant > prochainClin) { clin = maintenant; prochainClin = maintenant + 2500 + Math.random() * 4000; }
+    if (maintenant > prochainClin) { clin = maintenant; prochainClin = maintenant + (2500 + Math.random() * 4000) * (1 + 2 * sommeil); }
     const depuisClin = (maintenant - clin) / 1000;
-    const paupiere = depuisClin < 0.16 ? Math.sin((depuisClin / 0.16) * Math.PI) : 0;
-    const cibleYeux = /ecoute|conversation/.test(etat) ? 1.15 : etat === "parole" ? 1.0
-                    : etat === "reflexion" ? 0.7 + 0.25 * Math.sin(t * 6) : 0.75;
+    const dureeClin = 0.16 + 0.25 * sommeil;
+    const paupiere = depuisClin < dureeClin ? Math.sin((depuisClin / dureeClin) * Math.PI) : 0;
+    const cibleYeux = (/ecoute|conversation/.test(etat) ? 1.15 : etat === "parole" ? 1.0
+                    : etat === "reflexion" ? 0.7 + 0.25 * Math.sin(t * 6) : 0.75) * (1 - 0.5 * sommeil)
+                    + (emotion && emotion.nom === "surpris" ? 0.25 * poidsEmotion.v : 0);
     yeuxAllumes += (cibleYeux - yeuxAllumes) * Math.min(1, dt * 4);
-    // L'expression : sourcils levés quand il t'écoute, froncés quand il réfléchit ; sourire en conversation
+    // L'expression : sourcils levés quand il t'écoute, froncés quand il réfléchit ; sourire en conversation ;
+    // par-dessus, l'émotion de ce qu'il dit, et le rire
     const ex = EXPRESSION || etat;
-    const cibleSourcil = ex === "reflexion" ? -0.8 : /ecoute|conversation/.test(ex) ? 0.6 : ex === "parole" ? 0.2 + 0.5 * bouche : ex === "sourire" ? 0.3 : 0;
-    const cibleSourire = ex === "reflexion" ? 0 : ex === "parole" ? 0.55 : /ecoute|conversation/.test(ex) ? 0.5 : ex === "sourire" ? 1 : 0.15;
-    sourcil += (cibleSourcil - sourcil) * (FIGE !== null ? 1 : Math.min(1, dt * 5));
-    sourire += (cibleSourire - sourire) * (FIGE !== null ? 1 : Math.min(1, dt * 3));
+    const baseSourcil = ex === "reflexion" ? -0.8 : /ecoute|conversation/.test(ex) ? 0.6 : ex === "parole" ? 0.2 + 0.5 * bouche : ex === "sourire" ? 0.3 : 0;
+    const baseSourire = ex === "reflexion" ? 0 : ex === "parole" ? 0.55 : /ecoute|conversation/.test(ex) ? 0.5 : ex === "sourire" ? 1 : 0.15;
+    const cibleSourcil = baseSourcil * (1 - poidsEmotion.v) + emo.sourcil - 0.3 * sommeil;
+    const cibleSourire = Math.max(baseSourire * (1 - poidsEmotion.v) * (1 - sommeil) + emo.sourire, 1.1 * gestes.rire);
+    sourcil += (cibleSourcil - sourcil) * (statique ? 1 : Math.min(1, dt * 5));
+    sourire += (cibleSourire - sourire) * (statique ? 1 : Math.min(1, dt * 3));
+    const miClos = Math.min(0.85, Math.max(-0.2, emo.miClos + 0.32 * gestes.rire + 0.62 * sommeil));
     const forme = formeVoix(maintenant);
-    const cibleLevres = LEVRES_TEST !== null ? LEVRES_TEST : forme !== null ? forme
-      : etat === "parole" ? 0.5 * Math.sin(t * 4.3) * Math.sin(t * 2.1 + 1) : 0;
+    const formeSon = forme !== null ? forme : etat === "parole" ? 0.5 * Math.sin(t * 4.3) * Math.sin(t * 2.1 + 1) : 0;
+    const cibleLevres = LEVRES_TEST !== null ? LEVRES_TEST : viseme ? 0.3 * formeSon + 0.7 * viseme.forme : formeSon;
     levres += (cibleLevres - levres) * (LEVRES_TEST !== null ? 1 : Math.min(1, dt * 18));
     voixFond = VOIX_TEST !== null ? VOIX_TEST : voixFond + (bouche - voixFond) * Math.min(1, dt * 10);
+    // Les éclats du crâne : écartés quand il réfléchit fort, resserrés quand il t'écoute
+    const cibleEcart = ECART_TEST !== null ? ECART_TEST : (etat === "reflexion" ? 1 : /ecoute|conversation/.test(etat) ? -0.6
+                     : etat === "parole" ? 0.15 + 0.5 * voixFond : 0) - 0.4 * sommeil;
+    ecart += (cibleEcart - ecart) * (statique ? 1 : Math.min(1, dt * 1.5));
+    // Les interférences
+    if (maintenant > prochainGresillement) {
+      if (sommeil < 0.5 && !statique) gresillementJusqua = maintenant + 120 + Math.random() * 120;
+      prochainGresillement = maintenant + 25000 + Math.random() * 45000;
+    }
+    glitchPic *= Math.pow(0.2, dt);
+    const glitch = GLITCH_TEST !== null ? GLITCH_TEST
+      : Math.max(horsLigne ? 0.45 + 0.3 * Math.max(0, Math.sin(t * 2.3) * Math.sin(t * 5.1)) : 0, glitchPic,
+                 maintenant < gresillementJusqua ? 0.3 : 0);
+    // Les souvenirs allumés
+    const eclairsShader = new Float32Array(16).fill(-1);
+    const actifs = ECLAIRS_TEST ? centresReseau.slice(0, 2).map((pos, i) => ({ pos, age: 0.6 + i * 0.8 }))
+      : eclairs.map((e) => ({ pos: e.pos, age: (maintenant - e.debut) / 1000 })).filter((e) => e.age < 7);
+    actifs.slice(0, 4).forEach((e, i) => eclairsShader.set([e.pos[0], e.pos[1], e.pos[2], e.age], i * 4));
 
     const ratio = dimensionner();
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniformMatrix4fv(u.uPV, false, multiplier(perspective(0.6, toile.width / toile.height, 0.1, 20), VUE));
     gl.uniformMatrix3fv(u.uRot, false, rot);
+    gl.uniformMatrix3fv(u.uRotCorps, false, rotCorps);
     gl.uniform1f(u.uTemps, FIGE !== null ? 3 : t);
     gl.uniform1f(u.uBouche, bouche);
     gl.uniform1f(u.uScan, FIGE !== null ? -3 : ((t * 0.3) % 1) * 3.0 - 1.7);
     gl.uniform1f(u.uTaille, 1.5 * ratio * (toile.clientWidth / 380));
-    gl.uniform1f(u.uFlotte, FIGE !== null ? 0 : 0.025 * Math.sin(t * 0.8) * vivacite);
+    gl.uniform1f(u.uFlotte, FIGE !== null ? gestes.saut : 0.025 * Math.sin(t * 0.8) * vivacite + gestes.saut + 0.003 * respire);
     gl.uniform1f(u.uMelange, etat === "parole" ? 0.4 : etat === "veille" ? 0 : 0.18);
     gl.uniform3fv(u.uTeinte, teinte);
     gl.uniform3fv(u.uOeil, OEIL);
     gl.uniform2fv(u.uRegard, FIGE !== null ? cibleRegard(maintenant) : regard);
     gl.uniform1f(u.uPaupiere, FIGE !== null ? 0 : paupiere);
-    gl.uniform1f(u.uYeux, FIGE !== null ? 1 : yeuxAllumes);
-    activite += ((etat === "reflexion" ? 1.6 : etat === "parole" ? 1.0 : enDiscussion ? 0.7 : 0.35) - activite) * Math.min(1, dt * 2);
+    gl.uniform1f(u.uYeux, FIGE !== null ? 1 - 0.5 * sommeil : yeuxAllumes);
+    activite += ((etat === "reflexion" ? 1.6 : etat === "parole" ? 1.0 : enDiscussion ? 0.7 : 0.35) * (1 - 0.6 * sommeil) - activite) * Math.min(1, dt * 2);
     gl.uniform1f(u.uActivite, FIGE !== null ? 1 : activite);
     gl.uniform3fv(u.uGlobe, centreGlobe);
     gl.uniform1f(u.uSourcil, sourcil);
     gl.uniform1f(u.uSourire, sourire);
     gl.uniform1f(u.uVoix, voixFond);
     gl.uniform1f(u.uLevres, levres);
+    gl.uniform1f(u.uRespire, respire);
+    gl.uniform1f(u.uMiClos, miClos);
+    gl.uniform1f(u.uGlitch, glitch);
+    gl.uniform1f(u.uEcart, ecart);
+    gl.uniform1f(u.uLumiere, 1 - 0.45 * sommeil);
+    gl.uniform4fv(u.uEclairs, eclairsShader);
     // 1) la profondeur de la peau seule (rien n'est dessiné) ; 2) tout, sauf ce qui est caché derrière la peau
     gl.colorMask(false, false, false, false); gl.depthMask(true); gl.depthFunc(gl.LESS); gl.uniform1f(u.uPasse, 1);
     gl.drawArrays(gl.POINTS, 0, dejaEnvoyes);
