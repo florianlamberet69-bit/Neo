@@ -428,6 +428,10 @@ OUTILS = [
                                         "toujours Sonnet ; choisie = toujours l'IA choisie (orchestrateur coupé)."},
                 "conseiller": {"type": "boolean", "description": "true = Haiku peut consulter l'IA choisie "
                                                                  "(outil advisor) ; false = jamais."},
+                "vocal_haiku": {"type": "boolean", "description": "true = à l'oral aussi, les questions courantes "
+                                                                  "vont à Haiku conseillé par l'IA choisie (moins "
+                                                                  "cher ; quelques secondes de plus quand il "
+                                                                  "consulte) ; false = Sonnet à l'oral."},
             },
             "required": ["action"],
         },
@@ -649,7 +653,7 @@ def _executer_outil(bloc, automatique=False):
     if bloc.name == "orchestrateur":
         entree = bloc.input if isinstance(bloc.input, dict) else {}
         if entree.get("action") == "regler":
-            _, erreur = orchestrateur.regler(entree.get("mode"), entree.get("conseiller"))
+            _, erreur = orchestrateur.regler(entree.get("mode"), entree.get("conseiller"), entree.get("vocal_haiku"))
             if erreur:
                 return {**resultat, "is_error": True, "content": erreur}
             return {**resultat, "content": "C'est réglé (effet dès la prochaine demande). " + orchestrateur.decrire()}
@@ -909,6 +913,17 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
     if contacts:
         systeme += "\n\nSes contacts (identifiant pour le champ « client ») :\n" + \
             "\n".join(f"- [{c['id']}] {c['nom']}" for c in contacts)
+    a_reprendre, suivis = fiches.suivis_a_reprendre()
+    if suivis:
+        systeme += "\n\nCe que tu suis dans la vie de Florian (fiches « suivi », pour lui en reparler) :\n" + "\n".join(
+            f"- [{f['id']}] {f.get('sujet', '?')}" + (f" ({f['type']})" if f.get("type") else "")
+            + (f" — dernier point : {str(f['point'])[:160]}" if f.get("point") else "")
+            + (f" — à reprendre le {f['prochaine']}" if f.get("prochaine") else "") for f in suivis[:25])
+    if a_reprendre:
+        systeme += ("\n\nSUJETS À REPRENDRE MAINTENANT (leur date est arrivée) : glisse-en UN, naturellement, au bon "
+                    "moment (pas au milieu d'une tâche ni d'une question pressée), comme un ami qui se souvient : "
+                    + " ; ".join(f"[{f['id']}] {f.get('sujet', '?')}" for f in a_reprendre[:5])
+                    + ". Après en avoir parlé, mets à jour sa fiche (dernier point, prochaine date ou état).")
     bientot = fiches.echeances(30)
     if bientot:
         systeme += "\n\nÉchéances dans les 30 jours (signale-les à Florian au début d'une conversation, " \

@@ -116,10 +116,11 @@ def reglages():
     r = memoire._lire(config.FICHIER_REGLAGES)
     o = (r if isinstance(r, dict) else {}).get("orchestrateur") or {}
     mode = o.get("mode") if o.get("mode") in MODES else "auto"
-    return {"mode": mode, "conseiller": o.get("conseiller", True) is not False}
+    return {"mode": mode, "conseiller": o.get("conseiller", True) is not False,
+            "vocal_haiku": o.get("vocal_haiku") is True}
 
 
-def regler(mode=None, conseiller=None):
+def regler(mode=None, conseiller=None, vocal_haiku=None):
     """Change le mode et/ou le conseiller. Renvoie (réglages, erreur)."""
     if mode is not None and mode not in MODES:
         return None, "Mode inconnu : auto, rapide, courant ou choisie."
@@ -131,6 +132,8 @@ def regler(mode=None, conseiller=None):
             o["mode"] = mode
         if conseiller is not None:
             o["conseiller"] = bool(conseiller)
+        if vocal_haiku is not None:
+            o["vocal_haiku"] = bool(vocal_haiku)
         r["orchestrateur"] = o
         memoire._ecrire(config.FICHIER_REGLAGES, r)
     evenements.emettre("orchestrateur_modifie")
@@ -141,7 +144,8 @@ def decrire():
     """L'état en une phrase (pour Néo)."""
     r, s = reglages(), resume()
     n = s.get("niveaux", {})
-    texte = (f"Mode : {MODES[r['mode']]} ; conseiller {'activé' if r['conseiller'] else 'désactivé'}"
+    texte = (f"Mode : {MODES[r['mode']]} ; conseiller {'activé' if r['conseiller'] else 'désactivé'} ; "
+             f"à l'oral, questions courantes : {'Haiku + conseiller' if r['vocal_haiku'] else 'Sonnet'}"
              + (f" (refusé par l'API pour cette session : {_panne_conseiller})" if _panne_conseiller else "") + ". "
              f"Depuis le début : {n.get('rapide', 0)} petites demandes, {n.get('courant', 0)} courantes, "
              f"{n.get('expert', 0)} exigeantes ; {s.get('conseils', 0)} consultations du conseiller ; "
@@ -195,7 +199,7 @@ def choisir(question, modele_choisi, vocal=False):
             raison += f", conseillé au besoin par {config.MODELES[modele_choisi]['nom']}"
         return impose, n, raison
     cible = {"rapide": config.MODELE_RAPIDE, "courant": MODELE_COURANT, "expert": modele_choisi}[n]
-    if n == "courant" and not vocal and conseiller(config.MODELE_RAPIDE, modele_choisi):
+    if n == "courant" and (not vocal or reglages()["vocal_haiku"]) and conseiller(config.MODELE_RAPIDE, modele_choisi):
         cible = config.MODELE_RAPIDE
     if cible not in config.MODELES or _plus_cher(cible, modele_choisi):
         cible = modele_choisi                       # jamais au-dessus de l'IA choisie

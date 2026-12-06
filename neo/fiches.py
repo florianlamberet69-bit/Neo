@@ -104,6 +104,17 @@ SECTIONS = {
                 ("prochaine", "Prochaine fois", "date", False, None),
                 ("notes", "Notes", "long", False, None),
             ]},
+            # Le suivi de sa vie : ce que Néo suit pour en reparler au bon moment (projets, objectifs, événements…)
+            "suivi": {"nom": "Suivi de vie", "titre": "sujet", "champs": [
+                ("sujet", "Sujet", "texte", True, None),
+                ("type", "Type", "choix", False,
+                 ["projet", "objectif", "événement", "habitude", "santé", "souci", "envie", "proche", "autre"]),
+                ("etat", "État", "choix", False, ["en cours", "terminé", "abandonné"]),
+                ("depuis", "Depuis le", "date", False, None),
+                ("prochaine", "À reprendre le", "date", False, None),
+                ("point", "Dernier point", "long", False, None),
+                ("notes", "Notes", "long", False, None),
+            ]},
         },
     },
     "biblio": {
@@ -452,6 +463,14 @@ def details_projets():
 
 def euros(montant):
     return f"{montant:,.2f} €".replace(",", " ").replace(".", ",")
+
+
+def suivis_a_reprendre(aujourdhui=None):
+    """Le suivi de vie : (sujets dont la date « à reprendre » est arrivée, sujets suivis en cours)."""
+    aujourdhui = (aujourdhui or date.today()).isoformat()
+    en_cours = [f for f in charger("life", "suivi") if f.get("etat", "en cours") == "en cours"]
+    dus = [f for f in en_cours if f.get("prochaine") and f["prochaine"] <= aujourdhui]
+    return sorted(dus, key=lambda f: f["prochaine"]), en_cours
 
 
 def echeances(jours=30, aujourdhui=None):

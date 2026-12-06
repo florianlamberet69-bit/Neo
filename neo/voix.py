@@ -3,7 +3,9 @@
 - Les phrases courtes sont gardées en mémoire (dossier data/voix_cache) : redites instantanément.
 - Néo peut être interrompu à tout moment (interrompre()) : il se tait aussitôt.
 """
+import array
 import asyncio
+import audioop
 import collections
 import ctypes
 import hashlib
@@ -16,6 +18,7 @@ import threading
 import time
 
 import edge_tts
+import sounddevice as sd
 
 from neo import config, deepgram, elevenlabs, evenements, memoire
 
@@ -359,6 +362,129 @@ def _vers_mp3(texte, destination, moteur=None, identifiant=None):
     asyncio.run(edge_tts.Communicate(texte, identifiant, **_prosodie(identifiant)).save(destination))
 
 
+def _chemin_cache(texte):
+    """Le MP3 déjà fabriqué pour cette phrase (avec la voix et le réglage actuels), ou None."""
+    if len(texte) > CACHE_LONGUEUR_MAX:
+        return None
+    moteur, identifiant = _moteur()
+    reglage = _prosodie(identifiant) if moteur == "edge" else vitesse()
+    chemin = DOSSIER_CACHE / (hashlib.sha1(f"{identifiant}|{reglage}|{texte}".encode("utf-8")).hexdigest() + ".mp3")
+    return chemin if chemin.exists() and chemin.stat().st_size > 0 else None
+
+
+# --- La voix en flux : la phrase est jouée pendant qu'elle arrive (ElevenLabs seulement) ---
+# Utile pour la phrase qui doit partir tout de suite (la première d'une réponse) : on gagne le temps de
+# fabrication complète du MP3. Les suivantes sont fabriquées pendant qu'elle est dite, comme avant.
+FLUX = "<flux>"
+PAS_FLUX = 240                     # 10 ms de son à 24 000 mesures/s : le pas de l'enveloppe envoyée à l'avatar
+
+
+def _flux_possible(texte):
+    """Jouer cette phrase en flux ? Seulement si elle doit partir tout de suite et qu'elle n'est pas en cache."""
+    if not getattr(config, "VOIX_EN_FLUX", False) or not texte or _en_cours or not _a_jouer.empty():
+        return False
+    moteur, identifiant = _moteur()
+    return moteur == "elevenlabs" and bool(identifiant) and _chemin_cache(texte) is None
+
+
+_sortie = None                     # la sortie audio du flux, gardée ouverte (l'ouvrir prend ~0,6 s)
+_sortie_verrou = threading.Lock()
+
+
+def _sortie_audio():
+    """La sortie audio du flux, ouverte une fois pour toutes (au repos, elle ne joue que du silence)."""
+    global _sortie
+    with _sortie_verrou:
+        if _sortie is None or not _sortie.active:
+            if _sortie is not None:
+                try:
+                    _sortie.close()
+                except Exception:
+                    pass
+            _sortie = sd.RawOutputStream(samplerate=elevenlabs.TAUX_FLUX, channels=1, dtype="int16")
+            _sortie.start()
+        return _sortie
+
+
+def prechauffer():
+    """Ouvre la sortie audio à l'avance (en arrière-plan), pour que la première phrase en flux parte sans délai."""
+    if getattr(config, "VOIX_EN_FLUX", False):
+        threading.Thread(target=lambda: _essayer(_sortie_audio), daemon=True).start()
+
+
+def _essayer(fonction):
+    try:
+        fonction()
+    except Exception as erreur:
+        print(f"   (sortie audio du flux indisponible : {erreur})")
+
+
+def _enveloppe(bloc):
+    """Pour la bouche de l'avatar : volume et « clarté » (part des aigus) de chaque tranche de 10 ms."""
+    volumes, clartes = [], []
+    for debut in range(0, len(bloc), PAS_FLUX * 2):
+        tranche = bloc[debut:debut + PAS_FLUX * 2]
+        if len(tranche) < 4:
+            break
+        echantillons = array.array("h", tranche)
+        total = sum(x * x for x in echantillons)
+        aigus = sum((echantillons[i] - echantillons[i - 1]) ** 2 for i in range(1, len(echantillons)))
+        volumes.append(round(audioop.rms(tranche, 2) / 32768, 4))
+        clartes.append(round((aigus / total) ** 0.5, 3) if total > 0 else 0)
+    return volumes, clartes
+
+
+def _jouer_flux(texte, generation):
+    """Joue la phrase pendant qu'ElevenLabs l'envoie. RuntimeError avant le premier son = repasser par le MP3."""
+    _, identifiant = _moteur()
+    morceaux = elevenlabs.flux(texte, identifiant, _facteur_vitesse())      # (lève RuntimeError si panne)
+    lecture, annonce, en_pause_ici, reste = f"{time.time_ns():x}", False, False, b""
+    try:
+        sortie = _sortie_audio()
+    except Exception as erreur:
+        morceaux.close()
+        raise RuntimeError(f"sortie audio indisponible : {erreur}") from erreur
+    interrompu = False
+    try:
+        for morceau in morceaux:
+            if _perime(generation):
+                interrompu = True
+                break
+            donnees = reste + morceau
+            coupe = len(donnees) - len(donnees) % (PAS_FLUX * 2)
+            bloc, reste = donnees[:coupe], donnees[coupe:]
+            if not bloc:
+                continue
+            if not annonce:
+                evenements.emettre("voix_lecture", id=lecture, flux=True)
+                annonce = True
+            volumes, clartes = _enveloppe(bloc)
+            evenements.emettre("voix_enveloppe", id=lecture, env=volumes, clarte=clartes)
+            while _pause_depuis is not None and not _perime(generation):
+                if not en_pause_ici:
+                    evenements.emettre("voix_pause", id=lecture)
+                    en_pause_ici = True
+                time.sleep(0.03)
+            if en_pause_ici:
+                evenements.emettre("voix_reprise", id=lecture)
+                en_pause_ici = False
+            sortie.write(bloc)                 # (attend qu'il y ait de la place : le rythme du son)
+        if not interrompu and reste and len(reste) >= 2:
+            sortie.write(reste[:len(reste) - len(reste) % 2])
+    finally:
+        morceaux.close()
+        try:
+            if interrompu or _perime(generation):
+                sortie.abort()                 # coupé : on jette ce qui reste à jouer…
+                sortie.start()                 # … et la sortie reste prête pour la suite
+            else:
+                time.sleep(sortie.latency)     # fini : on laisse jouer ce qui est encore dans le tampon
+        except Exception:
+            pass
+        if annonce:
+            evenements.emettre("voix_fin", id=lecture)
+
+
 def _fabriquer_mp3(texte):
     """Fabrique l'audio d'une phrase. Renvoie (chemin du MP3, temporaire ?) : un fichier temporaire est à effacer."""
     global _ecritures
@@ -495,7 +621,26 @@ def _dire_maintenant(texte, chemin, temporaire, generation):
     global _en_cours
     _en_cours = texte
     try:
-        if chemin:
+        if chemin == FLUX:
+            try:
+                _jouer_flux(texte, generation)
+            except RuntimeError as erreur:     # pas de flux (panne, sortie audio) : le MP3 classique
+                print(f"   ({erreur} → MP3)")
+                try:
+                    chemin, temporaire = _fabriquer_mp3(texte)
+                except Exception:
+                    chemin, temporaire = None, False
+                if _perime(generation):
+                    pass
+                elif chemin:
+                    try:
+                        _jouer_mp3(chemin, generation)
+                    finally:
+                        if temporaire:
+                            os.remove(chemin)
+                else:
+                    _parler_windows(texte, generation)
+        elif chemin:
             try:
                 _jouer_mp3(chemin, generation)
             finally:
@@ -541,6 +686,9 @@ def _fabricant():
             if _perime(generation):
                 continue                          # Néo a été interrompu : on jette la phrase
             chemin, temporaire = None, False
+            if _flux_possible(texte):
+                _a_jouer.put((FLUX, False, texte, affiche, sous_titre, generation))   # joué pendant qu'il arrive
+                continue
             if texte:
                 try:
                     chemin, temporaire = _fabriquer_mp3(texte)
@@ -558,7 +706,7 @@ def _lecteur():
         chemin, temporaire, texte, affiche, sous_titre, generation = _a_jouer.get()
         try:
             if _perime(generation):
-                if chemin and temporaire:
+                if chemin and temporaire and chemin != FLUX:
                     os.remove(chemin)
                 continue
             while _pause_depuis is not None and not _perime(generation):
@@ -590,6 +738,7 @@ def dire(phrase, sous_titre=True):
         if not _demarre:
             threading.Thread(target=_fabricant, daemon=True).start()
             threading.Thread(target=_lecteur, daemon=True).start()
+            prechauffer()
             _demarre = True
     _a_fabriquer.put((phrase, affiche, sous_titre, _generation))
 

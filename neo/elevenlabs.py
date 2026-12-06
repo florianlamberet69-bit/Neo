@@ -231,6 +231,51 @@ def parler(texte, identifiant, destination, vitesse=1.0):
         f.write(audio)
 
 
+TAUX_FLUX = 24000                 # son brut (PCM 16 bits mono) reçu en flux : 24 000 mesures par seconde
+
+
+def flux(texte, identifiant, vitesse=1.0):
+    """La voix en flux : renvoie un générateur de morceaux de son brut (PCM 16 bits, mono, TAUX_FLUX), joués
+    pendant que la suite arrive. La connexion est ouverte AVANT de rendre la main : une panne lève RuntimeError
+    tout de suite (Néo repasse alors par le MP3 classique)."""
+    global _precedent
+    texte = texte[:3000]
+    corps = {
+        "text": texte,
+        "model_id": config.ELEVEN_MODELE,
+        "language_code": "fr",
+        "voice_settings": {**config.ELEVEN_REGLAGES, "speed": round(max(0.7, min(1.2, vitesse)), 2)},
+    }
+    with _verrou:
+        moment, avant = _precedent
+    if avant and time.monotonic() - moment < 8:
+        corps["previous_text"] = avant[-300:]
+    adresse = (f"{ADRESSE}/v1/text-to-speech/{urllib.parse.quote(identifiant)}/stream?"
+               + urllib.parse.urlencode({"output_format": f"pcm_{TAUX_FLUX}"}))
+    requete = urllib.request.Request(adresse, method="POST", data=json.dumps(corps).encode("utf-8"),
+                                     headers={"xi-api-key": cle(), "Content-Type": "application/json"})
+    try:
+        reponse = urllib.request.urlopen(requete, timeout=15)
+    except urllib.error.HTTPError as e:
+        message = f"erreur {e.code} {e.read()[:200]!r}"
+        if e.code in (401, 402, 429) or e.code >= 500:
+            _en_panne(message)
+        raise RuntimeError(f"voix ElevenLabs en flux : {message}") from e
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise RuntimeError(f"voix ElevenLabs en flux : {e}") from e
+    with _verrou:
+        _precedent = (time.monotonic(), texte)
+
+    def morceaux():
+        with reponse:
+            while True:
+                morceau = reponse.read1(4800) if hasattr(reponse, "read1") else reponse.read(4800)
+                if not morceau:
+                    return
+                yield morceau
+    return morceaux()
+
+
 def abonnement():
     """Pour l'interface : caractères utilisés / quota du mois (None si indisponible)."""
     global _abonnement

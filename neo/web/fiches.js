@@ -8,7 +8,7 @@
   const liens = { projets: [], contacts: [] };   // pour les menus « Projet » et « Client »
   let schema = null;
   const ECHEANCE = { taches: "echeance", documents: "expiration", abonnements: "prochaine",
-                     vehicule: "prochaine", sante: "prochaine" };
+                     vehicule: "prochaine", sante: "prochaine", suivi: "prochaine" };
   const EXPORT = ["heures", "depenses"];    // les sous-catégories qu'on peut télécharger pour Excel
   const TAILLE_MAX = 15 * 1024 * 1024;      // 15 Mo par fichier joint
 

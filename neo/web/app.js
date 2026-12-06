@@ -141,6 +141,7 @@ flux.onmessage = (e) => {
     case "voix_pause":
     case "voix_reprise":
     case "voix_fin":
+    case "voix_enveloppe":        // (voix en flux : le volume arrive au fil du son)
       window.dispatchEvent(new CustomEvent("neo-voix", { detail: a }));
       break;
     case "parole_phrase":         // Néo commence à dire une phrase → on l'affiche

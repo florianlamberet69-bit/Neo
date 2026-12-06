@@ -48,6 +48,11 @@ async function chargerOrchestrateur() {
   coche.addEventListener("change", () => reglerOrchestrateur({ conseiller: coche.checked }));
   ligne.append(coche, " Haiku peut consulter ton IA pour le plan (tâches auto, questions courantes à l'écrit)");
   panneauOrch.append(ligne);
+  const ligneVocal = el("label", "orch-case");
+  const cocheVocal = el("input"); cocheVocal.type = "checkbox"; cocheVocal.checked = r.reglages.vocal_haiku;
+  cocheVocal.addEventListener("change", () => reglerOrchestrateur({ vocal_haiku: cocheVocal.checked }));
+  ligneVocal.append(cocheVocal, " À l'oral aussi : Haiku conseillé par ton IA (moins cher ; quelques secondes de plus quand il consulte)");
+  panneauOrch.append(ligneVocal);
   if (r.panne_conseiller) panneauOrch.append(el("div", "voix-info orch-alerte", "⚠ Refusé par l'API pour cette session : " + r.panne_conseiller));
 
   const s = r.resume, n = s.niveaux || {};

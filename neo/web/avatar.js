@@ -789,9 +789,28 @@
     if (type === "voix_lecture" && id) {
       const lecture = { id, debut: maintenant, pauseDepuis: null, enveloppe: null };
       voixEnCours = lecture;
-      enveloppeDe(id).then((a) => { if (a) { lecture.enveloppe = a.env; lecture.forme = a.forme; } }).catch(() => {});
+      if (e.detail.flux) {               // voix en flux : l'enveloppe arrivera morceau par morceau
+        Object.assign(lecture, { enveloppe: [], forme: [], fort: 0.06, milieu: null, ecart: 0.15 });
+      } else {
+        enveloppeDe(id).then((a) => { if (a) { lecture.enveloppe = a.env; lecture.forme = a.forme; } }).catch(() => {});
+      }
     } else if (!voixEnCours || voixEnCours.id !== id) {
       return;
+    } else if (type === "voix_enveloppe" && voixEnCours.enveloppe) {
+      // normalisation au fil de l'eau (on ne connaît pas encore la fin de la phrase)
+      const l = voixEnCours, env = e.detail.env || [], clarte = e.detail.clarte || [];
+      for (let i = 0; i < env.length; i++) {
+        const v = env[i], c = clarte[i] || 0;
+        l.fort = Math.max(l.fort * 0.9995, v * 0.92);
+        if (v > l.fort * 0.25) {
+          l.milieu = l.milieu === null ? c : l.milieu + (c - l.milieu) * 0.02;
+          l.ecart += (Math.abs(c - l.milieu) * 2.2 - l.ecart) * 0.02;
+        }
+        l.enveloppe.push(Math.min(1, Math.max(0, (v / l.fort - 0.12) / 0.88)));
+        const brut = v > l.fort * 0.15 && l.milieu !== null ? Math.max(-1, Math.min(1, (c - l.milieu) / Math.max(0.02, l.ecart * 0.6))) : 0;
+        const n = l.forme.length;
+        l.forme.push(n > 1 ? (brut + l.forme[n - 1] + l.forme[n - 2]) / 3 : brut);
+      }
     } else if (type === "voix_pause") {
       voixEnCours.pauseDepuis = maintenant;
     } else if (type === "voix_reprise" && voixEnCours.pauseDepuis !== null) {

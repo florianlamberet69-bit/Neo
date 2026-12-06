@@ -97,6 +97,9 @@ DEEPGRAM_MODELE = "nova-3"
 # eleven_v4_turbo : très rapide (~0,1 s) et expressif. Si ElevenLabs le refuse, le modèle de secours est pris.
 ELEVEN_MODELE = "eleven_v4_turbo"
 ELEVEN_MODELE_SECOURS = "eleven_flash_v2_5"
+# Voix en flux (ElevenLabs) : la première phrase d'une réponse est jouée pendant qu'elle arrive, au lieu
+# d'attendre le fichier complet (~0,5 s gagnée). False = toujours le MP3 complet.
+VOIX_EN_FLUX = True
 # stability : plus bas = plus expressif et vivant (mais moins régulier) ; style : un peu de caractère en plus
 ELEVEN_REGLAGES = {"stability": 0.4, "similarity_boost": 0.8, "style": 0.25, "use_speaker_boost": True}
 PRIX_DEEPGRAM = {"transcription_min": 0.0043, "mots_cles_min": 0.0013, "voix_1000_car": 0.030, "flux_min": 0.0078}

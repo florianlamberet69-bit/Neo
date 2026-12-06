@@ -632,7 +632,7 @@ def orchestration():
 def regler_orchestration():
     """Change le mode de l'orchestrateur et/ou le conseiller (panneau de l'interface)."""
     d = request.get_json(silent=True) or {}
-    reglages, erreur = orchestrateur.regler(d.get("mode"), d.get("conseiller"))
+    reglages, erreur = orchestrateur.regler(d.get("mode"), d.get("conseiller"), d.get("vocal_haiku"))
     if erreur:
         return jsonify(erreur=erreur), 400
     return jsonify(reglages)
@@ -1343,6 +1343,7 @@ def lancer():
     # La surveillance des rappels de l'agenda tourne en arrière-plan
     threading.Thread(target=agenda.boucle_rappels, args=(_annoncer_rappel,), daemon=True).start()
     # Les tâches automatiques : chacune s'exécute dans son propre fil, pour ne pas bloquer la surveillance
+    voix.prechauffer()                    # la sortie audio de la voix en flux, ouverte à l'avance
     threading.Thread(target=agents.boucle, daemon=True, args=(
         lambda t: threading.Thread(target=_executer_tache, args=(t,), daemon=True).start(),)).start()
     app.run(host=HOTE, port=PORT, threaded=True)
