@@ -597,6 +597,15 @@ def essai_voix(nom):
     return send_from_directory(chemin.parent, chemin.name, mimetype="audio/mpeg")
 
 
+@app.get("/voix/lecture/<identifiant>")
+def lecture_voix(identifiant):
+    """Le son que Néo est en train de dire : l'avatar en lit le volume pour bouger la bouche."""
+    contenu = voix.audio_lecture(identifiant)
+    if contenu is None:
+        return jsonify(erreur="Lecture inconnue."), 404
+    return Response(contenu, mimetype="audio/mpeg", headers={"Cache-Control": "no-store"})
+
+
 @app.post("/modele")
 def changer_modele():
     """Un clic sur une carte de l'interface : Néo passe sur cette IA."""

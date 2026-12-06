@@ -408,6 +408,33 @@ def preparer(phrases):
 
 # --- Lecture (interruptible) ---
 
+# Les derniers fichiers lus, gardés en mémoire : l'interface les relit pour synchroniser la bouche de l'avatar
+_lectures = collections.OrderedDict()
+_lectures_verrou = threading.Lock()
+
+
+def _annoncer_lecture(chemin):
+    """Garde une copie du son qui commence et prévient l'interface (événement « voix_lecture »)."""
+    try:
+        with open(chemin, "rb") as f:
+            contenu = f.read()
+    except OSError:
+        return None
+    identifiant = f"{time.time_ns():x}"
+    with _lectures_verrou:
+        _lectures[identifiant] = contenu
+        while len(_lectures) > 6:
+            _lectures.popitem(last=False)
+    evenements.emettre("voix_lecture", id=identifiant)
+    return identifiant
+
+
+def audio_lecture(identifiant):
+    """Le son d'une lecture récente (ou None)."""
+    with _lectures_verrou:
+        return _lectures.get(identifiant)
+
+
 def _jouer_mp3(chemin, generation):
     """Joue un fichier MP3 avec le lecteur intégré à Windows, jusqu'à la fin ou jusqu'à une interruption."""
     winmm = ctypes.windll.winmm
@@ -420,6 +447,7 @@ def _jouer_mp3(chemin, generation):
         erreur = winmm.mciSendStringW(f"play {alias}", None, 0, None)
         if erreur:
             raise RuntimeError(f"lecture audio impossible (code {erreur})")
+        lecture = _annoncer_lecture(chemin)
         en_pause_ici = False
         while True:
             if _perime(generation):
@@ -428,13 +456,16 @@ def _jouer_mp3(chemin, generation):
             if _pause_depuis is not None and not en_pause_ici:
                 winmm.mciSendStringW(f"pause {alias}", None, 0, None)
                 en_pause_ici = True
+                evenements.emettre("voix_pause", id=lecture)
             elif _pause_depuis is None and en_pause_ici:
                 winmm.mciSendStringW(f"resume {alias}", None, 0, None)
                 en_pause_ici = False
+                evenements.emettre("voix_reprise", id=lecture)
             winmm.mciSendStringW(f"status {alias} mode", etat, 32, None)
             if etat.value not in ("playing", "seeking", "not ready", "paused"):
                 break                         # "stopped" : la phrase est finie
             time.sleep(0.03)
+        evenements.emettre("voix_fin", id=lecture)
     finally:
         winmm.mciSendStringW(f"close {alias}", None, 0, None)
 

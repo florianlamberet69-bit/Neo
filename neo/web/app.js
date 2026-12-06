@@ -94,6 +94,12 @@ flux.onmessage = (e) => {
       changerEtat(a.etat);
       if (a.etat === "veille" || a.etat === "ecoute" || a.etat === "conversation") sousTitres = false;
       break;
+    case "voix_lecture":          // un son commence, se met en pause, reprend, finit → la bouche de l'avatar
+    case "voix_pause":
+    case "voix_reprise":
+    case "voix_fin":
+      window.dispatchEvent(new CustomEvent("neo-voix", { detail: a }));
+      break;
     case "parole_phrase":         // Néo commence à dire une phrase → on l'affiche
       if (!bulleNeo) bulleNeo = ajouterBulle("neo", "");
       completerBulle(bulleNeo, (bulleNeo.brut ? " " : "") + a.texte);
