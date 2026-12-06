@@ -367,6 +367,14 @@ saisie.addEventListener("keydown", (e) => {   // Entrée = envoyer, Maj+Entrée 
 });
 
 // --- Envoi d'un message ---
+// Les idées de questions de l'accueil (Communication vide) : un clic = la question est envoyée
+for (const b of document.querySelectorAll("#accueil-conv .suggestion")) {
+  b.addEventListener("click", () => {
+    saisie.value = b.textContent;
+    formulaire.requestSubmit();
+  });
+}
+
 formulaire.addEventListener("submit", async (e) => {
   e.preventDefault();                 // empêche la page de se recharger
   const texte = saisie.value.trim();

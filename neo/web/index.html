@@ -32,6 +32,7 @@
     </div>
     <div class="entete-droite">
       <span id="horloge"></span>
+      <span class="outils-entete">
       <button id="texte-moins" class="bouton-entete" type="button" title="Texte plus petit">A−</button>
       <button id="texte-plus" class="bouton-entete" type="button" title="Texte plus grand">A+</button>
       <span class="reglage-opacite">
@@ -43,6 +44,7 @@
       </span>
       <button id="plein-ecran" class="bouton-entete" type="button" title="Plein écran">⛶</button>
       <button id="reinitialiser" class="bouton-entete" type="button" title="Remettre les fenêtres à leur place">⟲</button>
+      </span>
     </div>
   </header>
 
@@ -184,6 +186,13 @@
         <button type="submit" title="Sauvegarder">OK</button>
       </form>
       <div id="conversation"></div>
+      <div id="accueil-conv">
+        <div class="accueil-titre">Néo t'écoute<span class="accueil-points">…</span></div>
+        <div class="accueil-aide">Parle-lui, ou essaie :</div>
+        <button type="button" class="suggestion">Quel temps fera-t-il demain ?</button>
+        <button type="button" class="suggestion">Qu'est-ce que j'ai à l'agenda aujourd'hui ?</button>
+        <button type="button" class="suggestion">Résume mes dernières notes</button>
+      </div>
       <form id="formulaire">
         <textarea id="saisie" rows="1" autocomplete="off" placeholder="Parle à Néo... (Maj+Entrée : nouvelle ligne)"></textarea>
         <button type="submit">⏎</button>

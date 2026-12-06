@@ -34,6 +34,13 @@
 
 * { box-sizing: border-box; }
 
+/* La teinte d'ambiance suit l'état de Néo (effets.js) : cyan en veille, violet quand il réfléchit, doré quand il parle */
+@property --ambiance { syntax: "<color>"; inherits: true; initial-value: #00e5ff; }
+body { --ambiance: var(--cyan); transition: --ambiance 1.2s ease; }
+body[data-etat="reflexion"] { --ambiance: var(--violet); }
+body[data-etat="parole"] { --ambiance: var(--or); }
+body[data-etat="ecoute"], body[data-etat="conversation"] { --ambiance: #5cf2ff; }
+
 /* ---------- Fond : halo + quadrillage holographique ---------- */
 body {
   margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden;
@@ -59,8 +66,8 @@ body::after {
 header {
   display: flex; align-items: center; justify-content: space-between;
   padding: 12px 28px; font-size: 14px; letter-spacing: 3px;
-  border-bottom: 1px solid var(--cyan-doux);
-  background: linear-gradient(to bottom, rgba(0, 229, 255, 0.08), transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--ambiance) 35%, transparent);
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--ambiance) 8%, transparent), transparent);
 }
 .logo { font-size: 22px; font-weight: bold; color: var(--cyan);
         text-shadow: 0 0 8px var(--cyan), 0 0 24px var(--cyan-doux); }
@@ -71,6 +78,15 @@ header {
 
 /* ---------- Disposition : le noyau en plein écran, les fenêtres flottent par-dessus ---------- */
 main { flex: 1; position: relative; min-height: 0; }
+/* Fond : une aurore qui ondule doucement en bas, et une lueur de l'état autour du noyau */
+main::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(ellipse 45% 40% at 50% 45%, color-mix(in srgb, var(--ambiance) 11%, transparent), transparent 70%),
+    radial-gradient(ellipse 60% 30% at 25% 105%, rgba(61, 255, 168, 0.09), transparent 70%),
+    radial-gradient(ellipse 55% 35% at 70% 108%, rgba(180, 92, 255, 0.13), transparent 70%),
+    radial-gradient(ellipse 40% 25% at 50% 110%, color-mix(in srgb, var(--ambiance) 10%, transparent), transparent 70%);
+  animation: aurore 18s ease-in-out infinite alternate; }
+@keyframes aurore { 50% { transform: translateX(2%) scaleY(1.06); opacity: 0.85; } 100% { transform: translateX(-2%); } }
 
 /* ---------- Panneaux aux coins coupés ---------- */
 .panneau {
@@ -78,7 +94,7 @@ main { flex: 1; position: relative; min-height: 0; }
   background: linear-gradient(160deg, rgba(0, 229, 255, 0.06), rgba(0, 20, 30, 0.55));
   border: 1px solid color-mix(in srgb, var(--accent, var(--cyan)) 38%, transparent);
   clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
-  box-shadow: inset 0 0 40px rgba(0, 229, 255, 0.1);
+  box-shadow: inset 0 0 40px color-mix(in srgb, var(--ambiance) 10%, transparent);
 }
 .panneau::after {    /* 2e trait doré, en bas à droite */
   content: ""; position: absolute; bottom: 0; right: 16px; width: 40px; height: 2px;
@@ -131,16 +147,36 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 .sous-onglet::before { content: "› "; }
 .sous-onglet:hover, .sous-onglet.ouvert { color: var(--accent); opacity: 1;
                                           text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent); }
-[data-groupe="travail"] { --accent: var(--orange); }
-[data-groupe="life"] { --accent: var(--lime); }
-[data-groupe="biblio"] { --accent: var(--indigo); }
-[data-groupe="agents"] { --accent: var(--magenta); }
+[data-groupe="travail"] { --accent: color-mix(in srgb, var(--or) 80%, var(--texte)); }
+[data-groupe="life"] { --accent: color-mix(in srgb, var(--menthe) 75%, var(--texte)); }
+[data-groupe="biblio"] { --accent: color-mix(in srgb, var(--lavande) 80%, var(--texte)); }
+[data-groupe="agents"] { --accent: color-mix(in srgb, var(--rose) 75%, var(--texte)); }
+.sous-menu > .sous-onglet { --accent: inherit; }   /* les sous-onglets prennent la couleur du groupe, pas celle de leur fenêtre */
+#menu > .onglet { --accent: var(--cyan); }
+#menu > .onglet::before { opacity: 0.6; }
 
 /* Les fenêtres des onglets : cachées, puis ouvertes au milieu */
 .tiroir { display: none; }
 .tiroir.ouverte { display: flex; animation: ouverture 0.25s ease-out; }
 .panneau.tiroir h2::after { content: none; }             /* pas de flèche : on ne les replie pas */
 @keyframes ouverture { from { opacity: 0; transform: scale(0.94); } }
+/* À l'ouverture, une ligne lumineuse balaie la fenêtre de haut en bas, et la dévoile */
+.fenetre.deploiement { animation: deploiement 0.55s ease-out; }
+@keyframes deploiement { from { clip-path: polygon(16px 0, 100% 0, 100% 0, 0 0, 0 0); } }
+.balayage-fenetre { position: absolute; left: 0; right: 0; top: 0; height: 2px; z-index: 6; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--accent, var(--cyan)), #fff, var(--accent, var(--cyan)), transparent);
+  box-shadow: 0 0 14px var(--accent, var(--cyan)), 0 0 30px color-mix(in srgb, var(--accent, var(--cyan)) 50%, transparent);
+  animation: balayage-fenetre 0.55s ease-out forwards; }
+@keyframes balayage-fenetre { to { top: 100%; opacity: 0.2; } }
+/* Au survol, un reflet de lumière court le long du bord */
+.reflet { position: absolute; inset: 0; z-index: 5; pointer-events: none; padding: 1px; opacity: 0;
+  background: conic-gradient(from var(--angle-reflet), transparent 0 80%, color-mix(in srgb, var(--accent, var(--cyan)) 90%, #fff) 90%, transparent 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude; transition: opacity 0.4s; }
+@property --angle-reflet { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+.fenetre:hover > .reflet { opacity: 0.9; animation: reflet 2.4s linear infinite; }
+@keyframes reflet { to { --angle-reflet: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .fenetre:hover > .reflet { animation: none; opacity: 0.4; } }
 #agenda-ajout input { min-width: 0; }
 
 /* Positions et tailles de départ */
@@ -153,7 +189,7 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 .poignee-radar { position: absolute; right: 0; bottom: 0; padding: 2px 4px; font-size: 12px; line-height: 1;
                  color: var(--violet); cursor: nwse-resize; opacity: 0; transition: opacity 0.2s; user-select: none; }
 #p-radar:hover .poignee-radar, #p-radar.deplace .poignee-radar { opacity: 0.8; }
-#p-conversation  { left: calc(100% - 358px); top: 18px; width: 340px; height: 380px; }
+#p-conversation  { left: calc(100% - 418px); top: 18px; width: 400px; height: 380px; }
 
 /* ---------- Premier plan : la fenêtre choisie est nette et opaque, les autres floues ---------- */
 .fenetre { transition: filter 0.25s, opacity 0.25s; }
@@ -163,7 +199,8 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
                   box-shadow: inset 0 0 40px color-mix(in srgb, var(--accent, var(--cyan)) 22%, transparent); }
 /* La couleur de chaque fenêtre (et du tiret de son onglet) */
 #p-conversation { --accent: var(--cyan); }
-#p-meteo, #p-agenda, [data-fenetre="p-agenda"] { --accent: var(--vert); }
+#p-agenda, [data-fenetre="p-agenda"] { --accent: var(--vert); }
+#p-meteo { --accent: var(--cyan); }   /* même liseré que la Communication */
 #p-radar, #carte-memoire { --accent: var(--violet); }
 #p-recherches, [data-fenetre="p-recherches"] { --accent: var(--or); }
 #p-notes, [data-fenetre="p-notes"] { --accent: var(--magenta); }
@@ -190,16 +227,19 @@ main.focus:not(.parle) .fenetre:not(.active):not(#p-conversation), main.focus:no
 #centre { transition: filter 0.25s, opacity 0.25s; }
 
 /* ---------- Taille du texte (boutons A− / A+) ---------- */
-.fenetre > :not(h2):not(.zone-radar) { zoom: var(--taille-texte, 1); }
+.fenetre > :not(h2):not(.zone-radar):not(.reflet):not(.balayage-fenetre) { zoom: var(--taille-texte, 1); }
 
 /* ---------- Centre : le noyau ---------- */
-#centre { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+#centre { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
 
-#noyau { --couleur: var(--cyan); position: relative; width: 380px; height: 380px; }
+#noyau { --couleur: var(--cyan); position: relative; width: clamp(340px, 52vh, 580px); height: clamp(340px, 52vh, 580px);
+         margin-bottom: -18px; }   /* grand, et suit la hauteur de l'écran */
 #noyau.parole { --couleur: var(--or); }   /* quand Néo parle, tout passe en doré */
 
 /* Le réseau neuronal autour du visage (dessiné par effets.js) */
 #reseau, #reseau-avant { position: absolute; left: -8%; top: -8%; width: 116%; height: 116%; pointer-events: none; }
+#reseau { opacity: 0.28; filter: blur(0.4px); }   /* juste une présence, en arrière-plan */
+#reseau-avant { display: none; }
 /* Halo lumineux derrière le visage */
 .halo { position: absolute; inset: 22%; border-radius: 50%;
         background: radial-gradient(circle, var(--couleur) 0%, transparent 70%); opacity: 0.25;
@@ -345,7 +385,7 @@ main.focus:not(.parle) .fenetre:not(.active):not(#p-conversation), main.focus:no
 
 /* ---------- Conversation ---------- */
 #conversation { padding-right: 6px; }
-.bulle { margin: 10px 0; padding: 10px 12px; font-family: "Segoe UI", sans-serif; font-size: 16px; white-space: pre-wrap; line-height: 1.45;
+.bulle { margin: 10px 0; padding: 10px 12px; font-family: "Segoe UI", sans-serif; font-size: 15px; white-space: pre-wrap; line-height: 1.45;
          border-left: 2px solid; background: rgba(0, 229, 255, 0.04); animation: apparition 0.35s ease-out; }
 .toi::before, .neo::before { display: block; margin-bottom: 4px; font-size: 11px; letter-spacing: 3px; opacity: 0.9;
                               font-family: "Bahnschrift", sans-serif; }
@@ -369,10 +409,27 @@ button:hover { background: var(--or); box-shadow: 0 0 14px var(--or-doux); }
 
 /* La zone d'écriture de la Discussion, plus fine */
 #formulaire { margin-top: 8px; }
-#saisie { padding: 6px 10px; font-size: 14px; resize: none; max-height: 40vh; overflow-y: auto; font-family: inherit; line-height: 1.4; }
+#saisie { padding: 7px 10px; font-size: 15px; resize: none; max-height: 40vh; overflow-y: auto; font-family: "Segoe UI", sans-serif; line-height: 1.4; }
 #formulaire button { padding: 0 12px; font-size: 15px; }
 
 /* Fenêtre rapetissée : on cache sa zone d'écriture (elle revient quand on agrandit) */
+/* La Communication vide : un accueil discret, avec des idées de questions (un clic = l'envoyer) */
+#accueil-conv { display: none; }
+#conversation:empty { display: none; }
+#conversation:empty + #accueil-conv { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 6px; text-align: center; overflow: hidden; }
+.accueil-titre { font-size: 16px; letter-spacing: 4px; text-transform: uppercase; color: var(--accent, var(--cyan));
+                 text-shadow: 0 0 10px var(--accent, var(--cyan)); }
+.accueil-points { animation: clignote 1.6s infinite; }
+.accueil-aide { margin: 4px 0 6px; font-size: 12px; opacity: 0.55; }
+.suggestion { padding: 5px 12px; font: 13px "Segoe UI", sans-serif; color: var(--texte); cursor: pointer;
+              background: color-mix(in srgb, var(--accent, var(--cyan)) 5%, transparent); box-shadow: none;
+              border: 1px solid color-mix(in srgb, var(--accent, var(--cyan)) 25%, transparent); border-radius: 14px;
+              transition: border-color 0.2s, background 0.2s; }
+.suggestion:hover { border-color: var(--accent, var(--cyan)); background: color-mix(in srgb, var(--accent, var(--cyan)) 12%, transparent);
+                    box-shadow: 0 0 10px color-mix(in srgb, var(--accent, var(--cyan)) 30%, transparent); }
+#p-conversation.petite #accueil-conv .suggestion { display: none; }
+
 #p-conversation.petite #formulaire,
 #p-meteo.petite :is(#meteo-recherche, #meteo-suggestions, #meteo-retour) { display: none; }
 
@@ -421,6 +478,15 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .bouton-entete { padding: 2px 10px; font-size: 16px; color: var(--cyan); background: transparent;
                border: 1px solid var(--cyan-doux); box-shadow: none; }
 .bouton-entete:hover { background: var(--cyan-faible); border-color: var(--cyan); }
+/* A− A+ ◐ ⛶ ⟲ : un seul bloc fin, boutons de même taille séparés par un trait */
+.outils-entete { display: flex; align-items: stretch; border: 1px solid var(--cyan-doux); border-radius: 3px;
+                 background: rgba(0, 20, 30, 0.45); }
+.outils-entete .bouton-entete { width: 34px; height: 26px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+                                font-size: 13px; letter-spacing: 0; line-height: 1; border: none; border-radius: 0; opacity: 0.8; }
+.outils-entete > :not(:first-child) { border-left: 1px solid color-mix(in srgb, var(--cyan) 18%, transparent); }
+.outils-entete .reglage-opacite { display: flex; }
+.outils-entete .bouton-entete:hover { opacity: 1; background: var(--cyan-faible); text-shadow: 0 0 8px var(--cyan); }
+#horloge { font-size: 13px; letter-spacing: 2px; }
 
 /* ---------- Panneaux repliables ---------- */
 .panneau h2 { user-select: none; }
@@ -639,7 +705,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 #meteo-ici { padding: 0 10px; font-size: 11px; letter-spacing: 2px; }
 #meteo-suggestions li { padding: 4px 6px; font-size: 13px; cursor: pointer; }
 #meteo-suggestions li:hover { background: var(--cyan-faible); color: var(--or); }
-#meteo { flex: 1; min-height: 0; overflow-y: auto; font-family: "Segoe UI", sans-serif; font-size: 14px; }
+#meteo { flex: 1; min-height: 0; overflow-y: auto; font-family: inherit; font-size: 14px; }
 /* La Météo, sans barre de titre : on la tire par un endroit vide ; ◐ (opacité) en bas à droite, au survol */
 #p-meteo { user-select: none; cursor: grab; }
 #p-meteo :is(button, a, .meteo-jour, .meteo-actuel, li, table) { cursor: pointer; }
@@ -723,10 +789,11 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 /* ---------- Radar ---------- */
 .zone-radar { flex: 1; min-height: 0; container-type: size;
               display: flex; align-items: center; justify-content: center; }
-#radar { display: block; width: min(100cqw, 100cqh); aspect-ratio: 1; }   /* le plus grand carré qui tient */
+#radar { display: block; width: min(100cqw, 100cqh); aspect-ratio: 1;
+         filter: drop-shadow(0 0 6px color-mix(in srgb, var(--ambiance) 35%, transparent)); transition: filter 1.2s; }   /* le plus grand carré qui tient */
 
 /* ---------- Onde sonore ---------- */
-#onde { width: 400px; height: 60px; }
+#onde { width: 400px; height: 48px; margin: -6px 0 -4px; }
 
 /* ---------- Barres de défilement fines ---------- */
 ::-webkit-scrollbar { width: 6px; }

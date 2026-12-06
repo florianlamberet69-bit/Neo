@@ -1,6 +1,10 @@
 // Effets visuels de l'interface : purement décoratifs, rien ici ne parle à Python
 const calme = matchMedia("(prefers-reduced-motion: reduce)").matches;   // Windows demande moins d'animations ?
 const noyauVisuel = document.getElementById("noyau");
+// La teinte d'ambiance de toute l'interface suit l'état de Néo (voir --ambiance dans style.css)
+const suivreEtat = () => { document.body.dataset.etat = noyauVisuel.className; };
+new MutationObserver(suivreEtat).observe(noyauVisuel, { attributes: true, attributeFilter: ["class"] });
+suivreEtat();
 
 // --- 1. Séquence de démarrage ---
 const LIGNES = [
@@ -20,37 +24,50 @@ setTimeout(() => demarrage.remove(), 350 * LIGNES.length + 1400);               
 const toile = document.getElementById("particules");
 const ctx = toile.getContext("2d");
 let points = [];
+// La souris décale un peu les particules : les proches bougent plus que les lointaines (effet de profondeur)
+let sourisX = 0, sourisY = 0, decalX = 0, decalY = 0;
+addEventListener("mousemove", (e) => { sourisX = e.clientX / innerWidth - 0.5; sourisY = e.clientY / innerHeight - 0.5; });
 
 function creerParticules() {
   toile.width = innerWidth;
   toile.height = innerHeight;
-  points = Array.from({ length: 140 }, () => ({
-    x: Math.random() * toile.width, y: Math.random() * toile.height,
-    vx: (Math.random() - 0.5) * 0.3, vy: (Math.random() - 0.5) * 0.3,   // vitesse lente
-    r: Math.random() * 1.6 + 0.4,                                        // taille
-  }));
+  points = Array.from({ length: 150 }, (_, i) => {
+    const loin = i % 3 !== 0;                                            // 2 sur 3 au loin, 1 sur 3 tout près
+    return {
+      x: Math.random() * toile.width, y: Math.random() * toile.height,
+      vx: (Math.random() - 0.5) * (loin ? 0.15 : 0.35), vy: (Math.random() - 0.5) * (loin ? 0.15 : 0.35),
+      r: loin ? Math.random() * 0.9 + 0.3 : Math.random() * 1.6 + 0.8,
+      prof: loin ? 0.3 : 1,
+    };
+  });
 }
 
 function dessinerParticules() {
   ctx.clearRect(0, 0, toile.width, toile.height);
+  decalX += (sourisX * 28 - decalX) * 0.05;                              // la parallaxe suit la souris en douceur
+  decalY += (sourisY * 20 - decalY) * 0.05;
   for (const p of points) {
     // Le point avance ; s'il sort d'un côté, il revient de l'autre
     p.x = (p.x + p.vx + toile.width) % toile.width;
     p.y = (p.y + p.vy + toile.height) % toile.height;
+    p.sx = p.x + decalX * p.prof;
+    p.sy = p.y + decalY * p.prof;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(255, 198, 92, 0.5)";                          // points dorés
+    ctx.arc(p.sx, p.sy, p.r, 0, Math.PI * 2);
+    ctx.fillStyle = p.prof < 1 ? "rgba(140, 220, 255, 0.35)" : "rgba(255, 198, 92, 0.55)";   // lointains bleutés, proches dorés
     ctx.fill();
   }
-  // Un trait entre deux points proches (plus ils sont près, plus il est visible)
+  // Un trait entre deux points proches du premier plan (plus ils sont près, plus il est visible)
   for (let i = 0; i < points.length; i++) {
+    if (points[i].prof < 1) continue;
     for (let j = i + 1; j < points.length; j++) {
+      if (points[j].prof < 1) continue;
       const d = Math.hypot(points[i].x - points[j].x, points[i].y - points[j].y);
-      if (d < 110) {
-        ctx.strokeStyle = `rgba(255, 198, 92, ${0.15 * (1 - d / 110)})`;  // traits dorés
+      if (d < 150) {
+        ctx.strokeStyle = `rgba(255, 198, 92, ${0.16 * (1 - d / 150)})`;  // traits dorés
         ctx.beginPath();
-        ctx.moveTo(points[i].x, points[i].y);
-        ctx.lineTo(points[j].x, points[j].y);
+        ctx.moveTo(points[i].sx, points[i].sy);
+        ctx.lineTo(points[j].sx, points[j].sy);
         ctx.stroke();
       }
     }
@@ -182,7 +199,7 @@ function dessinerReseau(t) {
   }
 
   for (const ctx of [reseauArriere, reseauAvant]) ctx.clearRect(0, 0, s, s);
-  const toile = (z) => (z > 0.05 ? reseauAvant : reseauArriere);   // devant ou derrière la tête ?
+  const toile = () => reseauArriere;   // tout derrière la tête : rien ne passe plus devant le visage
   const visibilite = (z) => 0.3 + 0.7 * ((z + 1.1) / 2.2);         // le lointain est plus pâle
   // Devant le visage, le réseau devient transparent pour laisser voir les yeux et la bouche
   const devantVisage = (x, y, z) => {
@@ -507,6 +524,26 @@ function majOnglets() {
 const majFlou = () => zone.classList.toggle("focus", Boolean(document.querySelector(".fenetre.active")));
 
 // Clic sur un onglet : sa fenêtre s'ouvre au milieu, en plus des autres (re-clic = la fermer)
+// L'ouverture holographique : une ligne de lumière balaie la fenêtre et la dévoile
+function balayerFenetre(f) {
+  if (calme) return;
+  f.classList.remove("deploiement");
+  void f.offsetWidth;                      // relance l'animation
+  f.classList.add("deploiement");
+  const ligne = document.createElement("span");
+  ligne.className = "balayage-fenetre";
+  f.append(ligne);
+  setTimeout(() => { ligne.remove(); f.classList.remove("deploiement"); }, 600);
+}
+// Le reflet du bord, ajouté au premier survol (les fiches refont le contenu de leur fenêtre : on le remet si besoin)
+document.addEventListener("mouseover", (e) => {
+  const f = e.target.closest?.(".fenetre");
+  if (f && !f.querySelector(":scope > .reflet")) f.append(Object.assign(document.createElement("span"), { className: "reflet" }));
+});
+// Au démarrage, les fenêtres déjà là s'allument l'une après l'autre
+setTimeout(() => document.querySelectorAll(".fenetre:not(.tiroir)").forEach((f, i) => setTimeout(() => balayerFenetre(f), 160 * i)),
+           350 * LIGNES.length + 700);
+
 function basculerOnglet(f) {
   if (f.classList.contains("ouverte")) {
     f.classList.remove("ouverte", "active");
@@ -517,6 +554,7 @@ function basculerOnglet(f) {
     f.style.left = Math.max(0, (zone.clientWidth - f.offsetWidth) / 2 + decalage) + "px";
     f.style.top = Math.max(0, (zone.clientHeight - f.offsetHeight) / 2 + decalage) + "px";
     f.style.zIndex = ++premierPlan;
+    balayerFenetre(f);
   }
   majFlou();
   majOnglets();
