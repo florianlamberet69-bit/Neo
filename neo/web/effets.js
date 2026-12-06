@@ -565,7 +565,7 @@ for (const f of document.querySelectorAll(".fenetre")) {
     Object.assign(f.style, { width: memo.width, height: memo.height });
     if (!ongletFixe) {
       Object.assign(f.style, { left: memo.left, top: memo.top });
-      f.classList.toggle("replie", memo.replie);
+      f.classList.toggle("replie", Boolean(memo.replie) && Boolean(f.querySelector("h2")));   // (sans titre : jamais repliée)
       if (memo.ancreX) Object.assign(f.dataset, { ancreX: memo.ancreX, ancreY: memo.ancreY, droite: memo.droite, bas: memo.bas });
       else retenirAncrage(f);       // ancienne sauvegarde : on calcule son côté maintenant
       ajusterFenetre(f);            // et on la ramène dans l'écran si besoin
@@ -577,7 +577,10 @@ for (const f of document.querySelectorAll(".fenetre")) {
     choisirFenetre(f, e.ctrlKey);
   });
 
-  const titre = f.querySelector("h2");
+  // Fenêtre sans titre (la Météo) : on la tire par n'importe quel endroit qui n'est pas un bouton, un champ, un jour...
+  const sansTitre = !f.querySelector("h2");
+  const titre = sansTitre ? f : f.querySelector("h2");
+  const INTERACTIF = "input, textarea, select, button, a, li, label, table, .meteo-jour, .meteo-actuel, .opacite-fenetre, .fermer-fenetre";
   // Le bouton ✕ : ferme cette fenêtre seulement (visible sur les fenêtres d'onglet)
   const fermer = document.createElement("button");
   fermer.type = "button";
@@ -589,6 +592,9 @@ for (const f of document.querySelectorAll(".fenetre")) {
   titre.append(fermer);
   ajouterReglageOpacite(f, titre);
   titre.addEventListener("pointerdown", (e) => {
+    if (sansTitre && (e.target.closest(INTERACTIF) || e.button !== 0)) return;
+    // (sans titre : pas sur le coin qui sert à agrandir)
+    if (sansTitre && e.clientX > f.getBoundingClientRect().right - 18 && e.clientY > f.getBoundingClientRect().bottom - 18) return;
     const depart = { x: e.clientX, y: e.clientY, left: f.offsetLeft, top: f.offsetTop };
     let bouge = false;
     titre.setPointerCapture(e.pointerId);         // on suit la souris même si elle sort du titre
@@ -604,7 +610,7 @@ for (const f of document.querySelectorAll(".fenetre")) {
       titre.removeEventListener("pointermove", deplacer);
       titre.removeEventListener("pointerup", lacher);
       const tiroir = f.classList.contains("tiroir");
-      if (!bouge && !e.ctrlKey && !tiroir) f.classList.toggle("replie");   // clic sans bouger = replier
+      if (!bouge && !e.ctrlKey && !tiroir && !sansTitre) f.classList.toggle("replie");   // clic sans bouger = replier
       if (bouge) retenirAncrage(f);                                        // rangée à gauche ou à droite ?
       sauverFenetre(f);
     };

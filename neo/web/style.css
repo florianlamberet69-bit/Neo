@@ -640,11 +640,35 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 #meteo-suggestions li { padding: 4px 6px; font-size: 13px; cursor: pointer; }
 #meteo-suggestions li:hover { background: var(--cyan-faible); color: var(--or); }
 #meteo { flex: 1; min-height: 0; overflow-y: auto; font-family: "Segoe UI", sans-serif; font-size: 14px; }
-.meteo-lieu { color: var(--or); letter-spacing: 2px; margin-bottom: 6px; }
-.meteo-actuel { display: flex; align-items: center; gap: 12px;
+/* La Météo, sans barre de titre : on la tire par un endroit vide ; ◐ (opacité) en bas à droite, au survol */
+#p-meteo { user-select: none; cursor: grab; }
+#p-meteo :is(button, a, .meteo-jour, .meteo-actuel, li, table) { cursor: pointer; }
+#p-meteo input { cursor: text; user-select: text; }
+.sans-titre > .opacite-fenetre { position: absolute; right: 22px; bottom: 6px; float: none; margin: 0; z-index: 3;
+                                 opacity: 0; transition: opacity 0.2s; }
+.sans-titre:hover > .opacite-fenetre, .sans-titre > .opacite-fenetre:has(.opacite-pop:not([hidden])) { opacity: 1; }
+.sans-titre > .opacite-fenetre .opacite-pop { top: auto; bottom: calc(100% + 6px); }
+.sans-titre > .fermer-fenetre { position: absolute; top: 10px; right: 12px; z-index: 3; }
+.meteo-lieu { color: var(--or); letter-spacing: 2px; text-shadow: 0 0 8px var(--or-doux); margin-bottom: 2px; }
+.meteo-resume { display: flex; flex-direction: column; gap: 2px; margin-left: 4px; }
+.meteo-ciel { color: var(--texte); font-size: 15px; }
+.meteo-extremes { font-size: 13px; color: var(--cyan); white-space: pre; font-variant-numeric: tabular-nums; }
+.meteo-ressenti { font-size: 12px; opacity: 0.65; }
+.meteo-nom-jour { font-size: 11px; letter-spacing: 1px; opacity: 0.8; }
+.meteo-barre { position: relative; width: 4px; height: 26px; margin: 1px 0; border-radius: 2px;
+               background: color-mix(in srgb, var(--cyan) 12%, transparent); }
+.meteo-barre-plein { position: absolute; left: 0; right: 0; top: 0; bottom: 0; border-radius: 2px;
+                     background: linear-gradient(to top, var(--cyan), var(--or)); box-shadow: 0 0 6px var(--cyan-doux); }
+.meteo-pluie-jour { font-size: 10px; color: #7fb8ff; opacity: 0.75; min-height: 12px; }
+.meteo-pluie-jour.forte { opacity: 1; text-shadow: 0 0 6px rgba(120, 180, 255, 0.6); }
+.meteo-actuel { margin-bottom: 8px; display: flex; align-items: center; gap: 12px;
                 cursor: pointer; padding: 4px; border: 1px solid transparent; }
 .meteo-temp { font-size: 40px; color: var(--cyan); text-shadow: 0 0 12px var(--cyan); }
-.meteo-details { margin: 6px 0 10px; opacity: 0.85; line-height: 1.4; }
+.meteo-details { margin-left: auto; padding-left: 12px; font-size: 13px; line-height: 1.45;
+                 border-left: 1px solid color-mix(in srgb, var(--accent, var(--cyan)) 25%, transparent); }
+.meteo-info { display: flex; justify-content: space-between; gap: 10px; }
+.meteo-libelle { opacity: 0.55; font-size: 12px; }
+.meteo-valeur { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
 .meteo-jours { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px;
                padding-top: 8px; border-top: 1px solid var(--cyan-doux); }
 .meteo-jour { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px;
@@ -665,7 +689,8 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .fleche-vent { width: 10px; height: 10px; vertical-align: middle; fill: none;
                stroke: var(--cyan); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .meteo-source { margin-top: 6px; font-size: 11px; opacity: 0.75; }
-.meteo-lien { display: block; margin-top: 10px; font-size: 12px; letter-spacing: 2px; }
+.meteo-lien { display: block; margin-top: 8px; text-align: right; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; opacity: 0.75; }
+.meteo-lien:hover { opacity: 1; }
 .icone-meteo .brume { animation: brume 4s ease-in-out infinite; }
 .icone-meteo .brume.decale { animation-delay: -2s; }
 @keyframes brume { 50% { transform: translateX(2px); } }

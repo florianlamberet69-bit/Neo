@@ -107,10 +107,10 @@ async function chargerMeteo(lat, lon, nom) {
   const [m, lieu] = await Promise.all([
     fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
         + "&models=meteofrance_seamless,best_match"
-        + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day"
+        + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,weather_code,is_day"
         + "&hourly=temperature_2m,weather_code,precipitation_probability,precipitation,dew_point_2m,"
         + "wind_speed_10m,wind_gusts_10m,wind_direction_10m,soil_temperature_0cm,is_day"
-        + "&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=8&timezone=auto")
+        + "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=8&timezone=auto")
       .then((r) => r.json()),
     nom ? Promise.resolve({ city: nom })          // on connaît déjà le nom
         : fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=fr`)
@@ -137,37 +137,72 @@ function choisirJour(j) {
 function afficherMeteo(m, ville) {
   derniereMeteo = m;
   derniereVille = ville;
-  const c = m.current;
+  const c = m.current, d = m.daily;
+  const arrondi = (v) => (v == null ? "–" : Math.round(v) + "°");
 
-  // La météo du moment (clic = aujourd'hui heure par heure)
+  // En haut : le lieu
+  const entete = creerElement("div", "meteo-lieu", "◎ " + ville);
+
+  // La météo du moment : l'icône, la température, et à côté le temps qu'il fait (clic = aujourd'hui heure par heure)
   const actuel = creerElement("div", "meteo-actuel" + (jourChoisi === 0 ? " choisi" : ""));
   actuel.title = "Clic : aujourd'hui heure par heure";
+  const resume = creerElement("div", "meteo-resume");
+  resume.append(creerElement("div", "meteo-ciel", decrire(valeur(c, "weather_code"))),
+                creerElement("div", "meteo-extremes",
+                             `↑ ${arrondi(valeur(d, "temperature_2m_max", 0))}   ↓ ${arrondi(valeur(d, "temperature_2m_min", 0))}`),
+                creerElement("div", "meteo-ressenti", "ressenti " + arrondi(valeur(c, "apparent_temperature"))));
   actuel.append(icone(valeur(c, "weather_code"), false, valeur(c, "is_day") === 0),
-                creerElement("span", "meteo-temp", Math.round(valeur(c, "temperature_2m")) + "°"));
+                creerElement("span", "meteo-temp", arrondi(valeur(c, "temperature_2m"))), resume);
   actuel.addEventListener("click", () => choisirJour(0));
-  const details = creerElement("div", "meteo-details",
-    `${decrire(valeur(c, "weather_code"))} · ressenti ${Math.round(valeur(c, "apparent_temperature"))}° · `
-    + `vent ${Math.round(valeur(c, "wind_speed_10m"))} km/h · humidité ${valeur(c, "relative_humidity_2m")} %`);
 
-  // Les 7 prochains jours (le jour 0 est aujourd'hui)
+  // Le vent, l'humidité, la pluie : en colonne, à droite du temps qu'il fait
+  const pluie = valeur(d, "precipitation_probability_max", 0);
+  const details = creerElement("div", "meteo-details");
+  const info = (titre, ...valeurs) => {
+    const ligne = creerElement("div", "meteo-info");
+    const v = creerElement("span", "meteo-valeur");
+    v.append(...valeurs);
+    ligne.append(creerElement("span", "meteo-libelle", titre), v);
+    return ligne;
+  };
+  details.append(info("Vent", Math.round(valeur(c, "wind_speed_10m")) + " km/h ", fleche(valeur(c, "wind_direction_10m"))),
+                 info("Humidité", valeur(c, "relative_humidity_2m") + " %"),
+                 info("Pluie", (pluie ?? "–") + " %"));
+  actuel.append(details);
+
+  // Les 7 prochains jours : une barre montre les températures du jour sur l'échelle de la semaine
   const jours = creerElement("div", "meteo-jours");
-  for (let j = 1; j < m.daily.time.length; j++) {
+  const mins = [], maxs = [];
+  for (let j = 1; j < d.time.length; j++) { mins.push(valeur(d, "temperature_2m_min", j)); maxs.push(valeur(d, "temperature_2m_max", j)); }
+  const bas = Math.min(...mins.filter((v) => v != null)), haut = Math.max(...maxs.filter((v) => v != null));
+  const echelle = (v) => (haut > bas ? (v - bas) / (haut - bas) : 0.5);
+  for (let j = 1; j < d.time.length; j++) {
     const jour = creerElement("div", "meteo-jour" + (jourChoisi === j ? " choisi" : ""));
     jour.title = "Clic : heure par heure";
-    jour.append(creerElement("span", "", nomDuJour(m.daily.time[j], { weekday: "short" }).toUpperCase()),
-                icone(valeur(m.daily, "weather_code", j), true),
-                creerElement("span", "meteo-max", Math.round(valeur(m.daily, "temperature_2m_max", j)) + "°"),
-                creerElement("span", "meteo-min", Math.round(valeur(m.daily, "temperature_2m_min", j)) + "°"));
+    const mini = valeur(d, "temperature_2m_min", j), maxi = valeur(d, "temperature_2m_max", j);
+    const barre = creerElement("span", "meteo-barre");
+    const plein = creerElement("span", "meteo-barre-plein");
+    if (mini != null && maxi != null) {
+      plein.style.bottom = (echelle(mini) * 100).toFixed(0) + "%";
+      plein.style.top = ((1 - echelle(maxi)) * 100).toFixed(0) + "%";
+    }
+    barre.append(plein);
+    const p = valeur(d, "precipitation_probability_max", j);
+    jour.append(creerElement("span", "meteo-nom-jour", nomDuJour(d.time[j], { weekday: "short" }).replace(".", "").toUpperCase()),
+                icone(valeur(d, "weather_code", j), true),
+                creerElement("span", "meteo-max", arrondi(maxi)), barre,
+                creerElement("span", "meteo-min", arrondi(mini)),
+                creerElement("span", "meteo-pluie-jour" + (p >= 50 ? " forte" : ""), p == null ? "" : p + " %"));
     jour.addEventListener("click", () => choisirJour(j));
     jours.append(jour);
   }
 
-  const lien = creerElement("a", "meteo-lien", "VOIR SUR LA MÉTÉO AGRICOLE ›");
+  const lien = creerElement("a", "meteo-lien", "Météo agricole ›");
   lien.href = "https://www.lameteoagricole.net/";
   lien.target = "_blank";
   lien.rel = "noopener";
 
-  const morceaux = [creerElement("div", "meteo-lieu", "📍 " + ville), actuel, details, jours];
+  const morceaux = [entete, actuel, jours];
   if (jourChoisi !== null) morceaux.push(heureParHeure(m, jourChoisi));
   morceaux.push(lien);
   zoneMeteo.replaceChildren(...morceaux);
