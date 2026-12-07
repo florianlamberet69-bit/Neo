@@ -158,6 +158,6 @@ VOIX_RATIO_MIN = 0.3
 BOUCHE_TROU = True
 DELAI_BOUCHE_TROU = 2.5
 # Durée maximale d'une demande vocale, en secondes
-DUREE_MAX_PHRASE = 60
+DUREE_MAX_PHRASE = 120
 # Voix de secours, intégrée à Windows, utilisée si Edge ne répond pas (pas d'internet...)
 VOIX_SECOURS = "Microsoft Hortense Desktop"

@@ -176,6 +176,8 @@
     }
     ligne.append(petitBouton("fiches-ajouter", "+ AJOUTER", () => { s.edition = "nouvelle"; afficher(fenetre); }));
     morceaux.push(ligne);
+    // Des outils en plus pour certaines sous-catégories (ex. le Conteur dans « Histoires pour Ange »)
+    if (window.extrasFiches?.[categorie]) morceaux.push(window.extrasFiches[categorie](fenetre));
 
     // Les échéances proches de cette sous-catégorie
     const proches = s.donnees.echeances.filter((e) => e.categorie === categorie).slice(0, 4);

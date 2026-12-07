@@ -144,6 +144,15 @@ SECTIONS = {
                 ("note", "Note (sur 5)", "choix", False, ["1", "2", "3", "4", "5"]),
                 ("avis", "Mon avis", "long", False, None),
             ]},
+            "histoires": {"nom": "Histoires pour Ange", "titre": "titre", "champs": [
+                ("titre", "Titre", "texte", True, None),
+                ("date", "Date", "date", False, None),
+                ("longueur", "Longueur", "choix", False, ["courte", "moyenne", "longue"]),
+                ("personnages", "Personnages", "texte", False, None),
+                ("resume", "Résumé", "long", False, None),
+                ("contenu", "L'histoire", "long", True, None),
+                ("racontee", "Déjà racontée", "case", False, None),
+            ]},
             "recettes": {"nom": "Fiches & recettes", "titre": "titre", "champs": [
                 ("titre", "Titre", "texte", True, None),
                 ("type", "Type", "choix", False, ["recette", "fiche pratique", "mémo", "autre"]),

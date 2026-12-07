@@ -307,7 +307,7 @@ def prechauffer():
         _fermer()
 
 
-def transcrire(donnees, taux, largeur=2):
+def transcrire(donnees, taux, largeur=2, insister=False):
     """Envoie un morceau de son à Deepgram.
     Renvoie (texte, confiance, autres versions), None si rien n'a été dit, ou lève RuntimeError en cas de panne."""
     parametres = [("model", config.DEEPGRAM_MODELE), ("language", "fr"), ("smart_format", "true"),
@@ -320,6 +320,8 @@ def transcrire(donnees, taux, largeur=2):
     chemin = f"/v1/listen?{urllib.parse.urlencode(parametres)}"
     entetes = {"Authorization": f"Token {cle()}", "Content-Type": "application/octet-stream"}
     delai = max(8.0, len(corps) / 12000)              # une longue phrase a le temps de partir (≈ 12 ko/s au pire)
+    if insister:
+        delai += 10                                   # une longue phrase : on attend plus longtemps la réponse
     for essai in (1, 2):                              # un réseau qui hoquette : on réessaie tout de suite, une fois
         try:
             debut = time.monotonic()
@@ -328,7 +330,7 @@ def transcrire(donnees, taux, largeur=2):
             break
         except (http.client.HTTPException, TimeoutError, OSError) as e:
             _fermer()
-            if essai == 2 or isinstance(e, TimeoutError):   # un vrai délai dépassé : inutile d'attendre encore
+            if essai == 2 or (isinstance(e, TimeoutError) and not insister):   # délai dépassé : inutile d'insister
                 _signaler_panne(str(e)[:80])
                 raise RuntimeError(str(e)) from e
     if statut != 200:

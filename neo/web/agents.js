@@ -97,7 +97,8 @@
       corps.append(creerElement("div", "fiche-titre", a.nom + (actif ? "  · ACTIF" : "")),
                    creerElement("div", "fiche-details", a.description || ""));
       carte.append(corps, boutonLiseuse(a.nom,
-        [a.description, a.consignes ? "Consignes :\n" + a.consignes : ""].filter(Boolean).join("\n\n")), ...boutonsCarte(
+        [a.description, a.consignes ? "Consignes :\n" + a.consignes : "",
+         a.infos ? "Ce qu'il doit savoir :\n" + a.infos : ""].filter(Boolean).join("\n\n")), ...boutonsCarte(
         () => { editionAssistant = a; afficherAssistants(); },
         () => confirm(`Supprimer l'assistant « ${a.nom} » ?`) && envoyer(`/agents/assistants/${a.id}/supprimer`)));
       carte.title = actif ? "Assistant actif" : "Clic : parler à " + a.nom;
@@ -116,16 +117,22 @@
     const consignes = creerElement("textarea"); consignes.value = a?.consignes || "";
     consignes.placeholder = "Ex. : Tu es mon coach sportif. Tu me proposes des séances adaptées...";
     consignes.style.minHeight = "140px";
+    const infos = creerElement("textarea"); infos.value = a?.infos || "";
+    infos.placeholder = "Ex. : Ange a 4 ans, adore les renards et les étoiles, a un peu peur du noir. "
+                      + "Son doudou s'appelle Lapinou. Pas d'histoires de loups.";
+    infos.style.minHeight = "90px";
     const grille = creerElement("div", "fiches-grille");
     grille.append(champ("Nom *", nom), champ("Couleur", teinte), champ("Spécialité (courte)", description, true),
-                  champ("Consignes : son rôle, son ton, ce qu'il doit faire *", consignes, true));
+                  champ("Consignes : son rôle, son ton, ce qu'il doit faire *", consignes, true),
+                  champ("Ce qu'il doit savoir : des informations que tu lui transmets (il les lit à chaque fois)", infos, true));
     const boutons = creerElement("div", "fiches-form-boutons");
     const ok = creerElement("button", "fiches-bouton fiches-valider", "ENREGISTRER"); ok.type = "submit";
     boutons.append(bouton("", "ANNULER", () => { editionAssistant = null; afficherAssistants(); }), ok);
     form.append(creerElement("div", "fiches-form-titre", a ? "Modifier l'assistant" : "Nouvel assistant"), grille, boutons);
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const corps = { nom: nom.value, description: description.value, couleur: teinte.value, consignes: consignes.value };
+      const corps = { nom: nom.value, description: description.value, couleur: teinte.value, consignes: consignes.value,
+                      infos: infos.value };
       if (await envoyer(a ? `/agents/assistants/${a.id}` : "/agents/assistants", corps)) {
         editionAssistant = null;
         charger();

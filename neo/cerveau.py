@@ -1,4 +1,5 @@
 """Le cerveau de Néo : discute avec Claude et lui donne des outils (mémoire, recherche web)."""
+import re
 import threading
 from datetime import datetime, timedelta
 
@@ -963,6 +964,17 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
     if assistant:
         systeme += (f"\n\nRÔLE ACTUEL : tu es l'assistant spécialisé « {assistant['nom']} » de Florian "
                     f"(tu restes Néo, avec tous tes outils, mais tu suis ce rôle).\n{assistant['consignes']}")
+        if (assistant.get("infos") or "").strip() and assistant.get("nom") != "Conteur":
+            systeme += ("\n\nCe que Florian veut que tu saches (à respecter et à utiliser) :\n"
+                        + assistant["infos"].strip())
+    derniere = conversation[-1].get("content") if conversation and isinstance(conversation[-1].get("content"), str) else ""
+    if (assistant and assistant.get("nom") == "Conteur") or re.search(r"\b(histoire|conte|racont)", derniere, re.I):
+        from neo import conteur
+        systeme += ("\n\nPARAMÈTRES DU CONTEUR (réglés par Florian dans Bibliothèque › Histoires pour Ange ; à suivre "
+                    "pour toute histoire que tu racontes ou écris, sauf si sa demande dit autre chose) :\n"
+                    + conteur.reglages_texte()
+                    + ("\nÉcrivain : choisis toi-même un écrivain réel dont tu imites le style, et nomme-le à la fin."
+                       if conteur.charger()["auteur"] == "varier" else ""))
     if vocal and vocabulaire.charger():
         systeme += "\n\n" + vocabulaire.decrire() + " (pense aussi aux déformations proches)."
     if vocal and automatique is None:

@@ -15,7 +15,7 @@ from pathlib import Path
 import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
-from neo import apprentissage_voix, mode_vocal, sortie_audio
+from neo import apprentissage_voix, conteur, mode_vocal, sortie_audio
 from neo import (agenda, agents, assistant, cerveau, chrono, config, orchestrateur, consommation, deepgram, discussions, elevenlabs, evenements, fiches,
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
@@ -1106,9 +1106,14 @@ def _guetter():
         journal_vocal.noter("COUPÉ : stop")
         interrompre()
         return None
-    for v in versions:
-        reste = " ".join(m for m in v.split() if m.lower().strip(".,!?") not in dit.lower())
-        if reste and est_fin_conversation(reste, question_en_attente=False):
+    # « C'est bon merci » pendant qu'il réfléchit : fin de la conversation. Pas pendant qu'il parle : le micro
+    # entend sa propre voix (un « Salut, bonjour » dans une histoire mettait fin à la conversation sans prévenir).
+    # Pour l'arrêter pendant qu'il parle : « stop », puis « c'est bon merci ».
+    for v in ([] if parle or en_pause else versions):
+        reste = mode_vocal.suite_valable(v, dit)
+        if (reste and est_fin_conversation(reste, question_en_attente=False)
+                and not apprentissage_voix.autre_voix(oreille.derniere_hauteur)):
+            journal_vocal.noter(f"FIN DE CONVERSATION demandée : « {v} »")
             interrompre(annonce=False)
             return ("fin", "")
     autre = apprentissage_voix.autre_voix(oreille.derniere_hauteur)   # un enfant, la télé : il ne se coupe pas
@@ -1604,6 +1609,41 @@ def trading_reglages():
         return jsonify(erreur=str(e)), 400
 
 
+# --- Le Conteur : paramètres des histoires, création, mode auto ---
+
+@app.get("/conteur")
+def conteur_etat():
+    return jsonify(conteur.etat())
+
+
+@app.post("/conteur/reglages")
+def conteur_reglages():
+    return jsonify(reglages=conteur.modifier(request.get_json(silent=True) or {}))
+
+
+@app.post("/conteur/creer")
+def conteur_creer():
+    demande = (request.get_json(silent=True) or {}).get("demande") or ""
+    if not conteur.creer_en_fond(str(demande)[:1500]):
+        return jsonify(erreur="Le Conteur écrit déjà une histoire, patiente un instant."), 409
+    return jsonify(ok=True)
+
+
+def _annoncer_histoire(titre, texte=None):
+    """Mode auto : Néo annonce la nouvelle histoire (ou la raconte, si tu l'as demandé)."""
+    if _discret.is_set() or not _occupe.acquire(timeout=120):
+        return
+    try:
+        voix.dire(f"J'ai écrit une nouvelle histoire pour Ange : {titre}." + ("" if texte else
+                  " Elle t'attend dans la bibliothèque."), sous_titre=False)
+        if texte:
+            voix.dire(texte, sous_titre=False)
+        voix.attendre_fin()
+    finally:
+        evenements.emettre("etat", etat="ecoute" if _micro_actif.is_set() else "veille")
+        _occupe.release()
+
+
 @app.post("/trading/agents/nom")
 def trading_renommer_agent():
     d = request.get_json(silent=True) or {}
@@ -1669,6 +1709,8 @@ def lancer():
     sortie_audio.demarrer_surveillance()  # l'enceinte se connecte / se déconnecte : la voix suit
     threading.Thread(target=deepgram.prechauffer, daemon=True).start()   # connexion à Deepgram ouverte à l'avance
     apprentissage_voix.demarrer()         # une fois par jour : Néo relit ce qu'il a entendu et apprend tout seul
+    conteur.annonceur = _annoncer_histoire
+    conteur.demarrer()                    # mode auto du Conteur : une histoire par jour à l'heure choisie
     threading.Thread(target=agents.boucle, daemon=True, args=(
         lambda t: threading.Thread(target=_executer_tache, args=(t,), daemon=True).start(),)).start()
     trading.annonceur = _annoncer_alerte_trading

@@ -183,13 +183,25 @@ def _reconnaitre(reconnaisseur, donnees, principal=False):
     Renvoie (texte, confiance, autres versions), ou None si rien compris.
     principal : ta phrase (pas une ébauche) — si elle est perdue, c'est noté et tu es prévenu."""
     panne = False
-    if deepgram.actif():
-        try:
-            return deepgram.transcrire(donnees, TAUX)
-        except RuntimeError:
-            panne = True               # Deepgram en panne : Google prend le relais (noté dans le journal)
+    secondes = len(donnees) / (TAUX * 2)
+    longue = principal and secondes > 12
+    # Une longue phrase mérite Deepgram, même juste après une panne (Google ne sait pas la transcrire d'un bloc)
+    if deepgram.actif() or (longue and deepgram.cle() and config.TRANSCRIPTION == "deepgram"):
+        for essai in range(2 if longue else 1):
+            try:
+                return deepgram.transcrire(donnees, TAUX, insister=longue)
+            except RuntimeError:
+                panne = True           # Deepgram en panne : Google prend le relais (noté dans le journal)
     try:
-        resultat = _reconnaitre_google(reconnaisseur, donnees)
+        if secondes > 12:              # Google n'accepte que de courts morceaux : on découpe aux silences
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(4) as groupe:              # les morceaux partent en même temps
+                morceaux = list(groupe.map(lambda m: _reconnaitre_google(reconnaisseur, m), _decouper(donnees)))
+            textes = [m[0] for m in morceaux if m]
+            resultat = (" ".join(textes), min((m[1] for m in morceaux if m and m[1] is not None), default=None), []) \
+                if textes else None
+        else:
+            resultat = _reconnaitre_google(reconnaisseur, donnees)
     except sr.RequestError:
         resultat, panne = None, True
     if resultat is None and principal and len(donnees) / (TAUX * 2) >= 1.2 and (panne or not deepgram.actif()):
@@ -199,6 +211,18 @@ def _reconnaitre(reconnaisseur, donnees, principal=False):
         evenements.emettre("avertissement", message="Je n'ai pas réussi à t'entendre (connexion internet lente) : "
                                                     "tu peux répéter ?")
     return resultat
+
+
+def _decouper(donnees, max_s=11, min_s=6):
+    """Coupe un long son en morceaux de 6 à 11 s, chacun à l'endroit le plus calme (entre deux mots)."""
+    octets_s, pas = TAUX * 2, PAQUET * 2
+    morceaux = []
+    while len(donnees) > max_s * octets_s:
+        debut, fin = min_s * octets_s, max_s * octets_s
+        coupe = min(range(debut, fin - pas, pas), key=lambda i: audioop.rms(donnees[i:i + pas], 2))
+        morceaux.append(donnees[:coupe + pas // 2])
+        donnees = donnees[coupe + pas // 2:]
+    return morceaux + [donnees]
 
 
 def _reconnaitre_google(reconnaisseur, donnees):
@@ -261,7 +285,7 @@ class _Direct:
 
     def proposer(self, paquets, duree):
         if (not config.TRANSCRIPTION_DIRECTE or self.en_cours or not deepgram.actif()
-                or duree - self.dernier < (config.TRANSCRIPTION_DIRECTE_PAS if duree < 20 else 3) or duree > 60):
+                or duree - self.dernier < (config.TRANSCRIPTION_DIRECTE_PAS if duree < 20 else 3) or duree > 120):
             return
         if deepgram.debit is not None and deepgram.debit < 40 and duree - self.dernier < self.attente:
             return                             # connexion lente : on espace (la phrase finale passe avant)
