@@ -327,7 +327,7 @@
   const YEUX = [[-0.234, -0.07], [0.234, -0.07]];          // centres des yeux (x, y)
   function feminiser([x, y, z]) {
     const bas = lisse(-0.25, -0.78, y);
-    x *= 1 - 0.13 * bas;                                                       // mâchoire et menton plus fins
+    x *= 1 - 0.06 * bas;                                                       // mâchoire et menton un peu plus fins (0,13 : trop affiné)
     const epaules = lisse(-1.15, -1.5, y);                                    // (plus bas, les épaules reprennent leur largeur)
     const cou = 1 - (0.22 * lisse(-0.82, -1.12, y) + 0.1 * lisse(-0.62, -0.92, y) * (1 - lisse(0.12, 0.34, z))) * (1 - 0.55 * epaules);   // cou plus fin, jusque sous la mâchoire
     x *= cou; z = -0.2 + (z + 0.2) * cou;
@@ -345,7 +345,7 @@
       if (w > 0) { x = cx + (x - cx) * (1 + 0.15 * w); y = cy + (y - cy) * (1 + 0.3 * w); }
     }
     const ax = Math.abs(x);
-    x *= 1 - 0.045 * lisse(-0.38, -0.62, y) * (1 - lisse(-0.85, -1.0, y)) * lisse(0.22, 0.48, ax);   // mâchoire en V
+    x *= 1 - 0.012 * lisse(-0.38, -0.62, y) * (1 - lisse(-0.85, -1.0, y)) * lisse(0.22, 0.48, ax);   // mâchoire en V
     const pommette = Math.exp(-(((y + 0.16) / 0.09) ** 2) - (((ax - 0.44) / 0.13) ** 2));
     const devant = lisse(0.0, 0.25, z);
     z += 0.022 * pommette * devant; x *= 1 + 0.025 * pommette * devant;            // pommettes hautes
@@ -358,9 +358,9 @@
     z -= 0.012 * creuxArete;                                                       // l'arête très légèrement creusée
     // angles de la mâchoire plus fins, joues un peu creusées sous les pommettes, menton mieux dessiné
     const angleMachoire = Math.exp(-(((y + 0.68) / 0.16) ** 2) - (((ax - 0.42) / 0.14) ** 2)) * lisse(-0.45, 0.1, z);
-    x *= 1 - 0.07 * angleMachoire;
+    x *= 1 - 0.015 * angleMachoire;                                              // (0,07 : angles trop rabotés)
     const creux = Math.exp(-(((y + 0.42) / 0.1) ** 2) - (((ax - 0.4) / 0.1) ** 2)) * lisse(0.1, 0.4, z);
-    z -= 0.018 * creux; x *= 1 - 0.015 * creux;
+    z -= 0.01 * creux; x *= 1 - 0.004 * creux;
     const menton = Math.exp(-(((y + 0.86) / 0.09) ** 2) - ((x / 0.14) ** 2)) * lisse(0.3, 0.55, z);
     z += 0.022 * menton;
     // oreilles moins décollées ; tempes et haut du crâne un peu moins larges (proportions moins enfantines)
