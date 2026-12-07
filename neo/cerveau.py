@@ -1029,7 +1029,8 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
     # Le conseiller (outil advisor) : l'IA économique fait le travail et consulte l'IA forte pour le plan
     # (tâches automatiques, questions courantes à l'écrit). Pas en lot : on reste sur ce qui est documenté.
     conseiller = None
-    if not en_lot and (automatique is not None or niveau != "rapide"):
+    if (not en_lot and (automatique is not None or niveau != "rapide")
+            and not (vocal and automatique is None and not orchestrateur.reglages()["vocal_haiku"])):
         conseiller = orchestrateur.conseiller(modele, consommation.modele_actuel())
     effort = config.EFFORT
     outils_serveur = [recherche_web]

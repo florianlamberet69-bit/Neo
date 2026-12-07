@@ -40,10 +40,23 @@ def quota_epuise():
     return bool(a and a.get("quota")) and a["quota"] - a.get("utilises", 0) < RESERVE_QUOTA
 
 
+_echecs = 0                      # échecs d'affilée : un seul hoquet du réseau ne fait pas changer de voix
+
+
 def _en_panne(message):
-    global _panne_jusqua
-    _panne_jusqua = time.monotonic() + 60
-    journal_vocal.noter(f"ELEVENLABS indisponible ({message}) : voix Microsoft pendant 1 minute")
+    global _panne_jusqua, _echecs
+    grave = any(code in message for code in ("401", "402"))      # clé refusée, crédit épuisé
+    _echecs += 1
+    if not grave and _echecs < 2:
+        journal_vocal.noter(f"ELEVENLABS hoquet ({message}) : on réessaie avec la même voix")
+        return
+    _panne_jusqua = time.monotonic() + (60 if grave else 20)
+    journal_vocal.noter(f"ELEVENLABS indisponible ({message}) : voix Microsoft pendant {60 if grave else 20} s")
+
+
+def _reussi():
+    global _echecs
+    _echecs = 0
 
 
 def _permission_manquante(erreur):
@@ -225,6 +238,7 @@ def parler(texte, identifiant, destination, vitesse=1.0):
         raise RuntimeError(f"voix ElevenLabs : {e}") from e
     if not audio:
         raise RuntimeError("voix ElevenLabs : audio vide")
+    _reussi()
     with _verrou:
         _precedent = (time.monotonic(), texte)
     with open(destination, "wb") as f:
@@ -263,6 +277,7 @@ def flux(texte, identifiant, vitesse=1.0):
         raise RuntimeError(f"voix ElevenLabs en flux : {message}") from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise RuntimeError(f"voix ElevenLabs en flux : {e}") from e
+    _reussi()
     with _verrou:
         _precedent = (time.monotonic(), texte)
 

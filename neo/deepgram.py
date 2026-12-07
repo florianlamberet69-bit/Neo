@@ -5,11 +5,13 @@ Ton vocabulaire (Néo, Ange, Earine...) lui est donné à chaque phrase : il les
 Si Deepgram ne répond pas (pas de clé, pas de réseau, crédit épuisé), Néo repasse tout seul sur Google.
 """
 import audioop
+import collections
 import http.client
 import io
 import json
 import os
 import queue
+import re
 import threading
 import time
 import urllib.error
@@ -313,6 +315,12 @@ def transcrire(donnees, taux, largeur=2, insister=False):
     parametres = [("model", config.DEEPGRAM_MODELE), ("language", "fr"), ("smart_format", "true"),
                   ("punctuate", "true")]
     parametres += [("keyterm", m) for m in _mots_cles()]
+    parametres += [("diarize", "true")]               # qui parle ? (pour retirer les autres voix de la maison)
+    # Connexion lente (ou 2e tentative d'une longue phrase) : le son part en qualité téléphone (8 kHz),
+    # deux fois plus léger encore — Deepgram le transcrit très bien, et la phrase arrive au lieu de se perdre.
+    if taux > 8000 and ((debit is not None and debit < 12) or insister):
+        donnees, _ = audioop.ratecv(donnees, largeur, 1, taux, 8000, None)
+        taux = 8000
     # Le son part compressé en µ-law (8 bits) : 2 fois plus léger pour une transcription identique (vérifié) —
     # l'envoi vers internet est lent ici (2 à 4 s pour 4 s de son en WAV), c'est lui qui faisait tout échouer.
     corps = audioop.lin2ulaw(donnees, largeur)
@@ -353,4 +361,26 @@ def transcrire(donnees, taux, largeur=2, insister=False):
         return None                                   # silence ou bruit : rien de dit
     meilleure = versions[0]
     autres = [v["transcript"].strip() for v in versions[1:6]]
-    return meilleure["transcript"].strip(), meilleure.get("confidence"), autres
+    texte = _sans_autres_voix(meilleure) or meilleure["transcript"].strip()
+    return texte, meilleure.get("confidence"), autres
+
+
+_APPEL = re.compile(r"^[nl][ée]o\W*$", re.I)
+
+
+def _sans_autres_voix(version):
+    """Quelqu'un d'autre parle juste avant ou juste après toi (« Je lève la table. Néo, … ») : on ne garde que
+    ta partie. Prudent : seulement le début et la fin de la phrase, jamais le milieu ; sinon None (rien à retirer)."""
+    mots = version.get("words") or []
+    if len(mots) < 4 or len({m.get("speaker") for m in mots}) < 2:
+        return None
+    appelant = next((m.get("speaker") for m in mots
+                     if _APPEL.match(m.get("word") or "") or _APPEL.match(m.get("punctuated_word") or "")), None)
+    principal = appelant if appelant is not None else collections.Counter(m.get("speaker") for m in mots).most_common(1)[0][0]
+    indices = [i for i, m in enumerate(mots) if m.get("speaker") == principal]
+    debut, fin = indices[0], indices[-1]
+    if (debut == 0 and fin == len(mots) - 1) or fin - debut + 1 < 3:
+        return None
+    retires = [m.get("punctuated_word") or m.get("word") or "" for i, m in enumerate(mots) if i < debut or i > fin]
+    journal_vocal.noter(f"AUTRE VOIX retirée ({len(retires)} mots) : « {' '.join(retires)[:120]} »")
+    return " ".join(m.get("punctuated_word") or m.get("word") or "" for m in mots[debut:fin + 1]).strip()

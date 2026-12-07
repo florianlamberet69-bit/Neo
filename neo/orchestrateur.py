@@ -44,6 +44,22 @@ def _normaliser(texte):
     return "".join(c for c in texte if unicodedata.category(c) != "Mn")
 
 
+# À l'oral, une phrase de conversation (sans vraie tâche) va directement à l'IA la plus rapide : la réponse
+# commence en 1 à 2 s au lieu de 5. Une vraie tâche (recherche, création, calcul, agenda...) va à une IA plus forte.
+TACHE_LOURDE = re.compile(
+    r"\b(cherch|recherch|internet|web|actualit|nouvelles|informations|infos?\b|meteo|temps qu|bourse|trading|"
+    r"action|cours|calcul|analys|expliqu|resum|histoire|conte\b|racont|invent|ecri|redige|code|programm|compar|"
+    r"pourquoi|comment (faire|fonctionne|marche)|plan\b|strateg|conseil|agenda|rendez|rappel|note|fiche|"
+    r"souvenir|enregistr|cree|ajoute|modifie|supprime|envoie|traduis|prix|combien)")
+
+
+def conversation_orale(question):
+    """True si c'est une phrase de conversation (pas une tâche) : l'IA la plus rapide suffit."""
+    from neo import developpeur
+    texte = _normaliser(question)
+    return 0 < len(texte.split()) <= developpeur.valeur("mots_oral_max") and not TACHE_LOURDE.search(texte)
+
+
 def niveau(question):
     """« rapide », « courant » ou « expert »."""
     if routage.est_simple(question):
@@ -206,12 +222,15 @@ def choisir(question, modele_choisi, vocal=False):
     raison = {"rapide": "petite demande", "courant": "question courante", "expert": "demande exigeante"}[n]
     if cible == config.MODELE_RAPIDE and n == "courant":
         raison += f", conseillée au besoin par {config.MODELES[modele_choisi]['nom']}"
+    if vocal and n == "courant" and conversation_orale(question) and not _plus_cher(config.MODELE_RAPIDE, modele_choisi):
+        cible, raison = config.MODELE_RAPIDE, "conversation à l'oral : l'IA la plus rapide"
     maintenant = time.monotonic()
     with _verrou:
         # Le cache de l'IA du tour précédent est encore chaud : on n'en change que si ça coûte moins cher
         recent = max(_derniere_utilisation, key=_derniere_utilisation.get, default=None)
         # (seulement pour éviter de descendre : jamais on ne garde une IA moins forte que celle visée)
-        if (recent and recent != cible and recent in config.MODELES and _cache_chaud(recent, maintenant)
+        # (jamais à l'oral : là, chaque seconde compte plus que quelques centimes)
+        if (not vocal and recent and recent != cible and recent in config.MODELES and _cache_chaud(recent, maintenant)
                 and _plus_cher(recent, cible) and not _plus_cher(recent, modele_choisi)
                 and not _vaut_le_coup(cible, recent, maintenant)):
             cible, raison = recent, raison + " — on garde l'IA dont le cache est chaud (moins cher)"

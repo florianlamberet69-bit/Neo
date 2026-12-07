@@ -15,7 +15,7 @@ from pathlib import Path
 import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
-from neo import apprentissage_voix, conteur, mode_vocal, sortie_audio
+from neo import apprentissage_voix, conteur, developpeur, mode_vocal, sortie_audio
 from neo import (agenda, agents, assistant, cerveau, chrono, config, orchestrateur, consommation, deepgram, discussions, elevenlabs, evenements, fiches,
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
@@ -737,10 +737,28 @@ def message():
 _reveil_a = 0.0                     # quand Néo a été réveillé (ta réponse n'a pas besoin de « Néo » juste après)
 
 
+_SALUTATIONS = {
+    "matin": ["Bonjour Florian ! Bien dormi ?", "Salut Florian, bonne matinée ! Comment ça va ce matin ?",
+              "Bonjour ! Prêt pour la journée ? Comment tu te sens ?"],
+    "jour": ["Rebonjour Florian ! Comment se passe ta journée ?", "Coucou Florian ! Ça va comment ?",
+             "Salut ! Comment tu vas cet après-midi ?"],
+    "soir": ["Bonsoir Florian ! Ta journée s'est bien passée ?", "Bonsoir ! Comment tu vas ce soir ?",
+             "Coucou Florian, bonne soirée ! Tout va bien ?"],
+    "nuit": ["Encore debout, Florian ? Comment ça va ?", "Bonsoir Florian, il est tard ! Tout va bien ?"],
+}
+_INFOS = ["Tu veux que je te donne les dernières informations ?", "Je te fais un petit point sur les nouvelles ?",
+          "Tu veux les nouvelles du jour ?", "Je te résume ce qui s'est passé ?"]
+_dernieres_salutations = collections.deque(maxlen=4)
+
+
 def _salutation():
+    """Une salutation qui change à chaque fois (selon l'heure), suivie de la proposition des nouvelles."""
     heure = time.localtime().tm_hour
-    debut = "Bonjour Florian !" if 5 <= heure < 18 else "Bonsoir Florian !"
-    return f"{debut} Comment tu vas ? Tu veux que je te donne les dernières informations ?"
+    moment = "matin" if 5 <= heure < 11 else "jour" if heure < 18 else "soir" if heure < 23 else "nuit"
+    choix = [s for s in _SALUTATIONS[moment] if s not in _dernieres_salutations] or _SALUTATIONS[moment]
+    salut = random.choice(choix)
+    _dernieres_salutations.append(salut)
+    return f"{salut} {random.choice(_INFOS)}"
 
 
 def reveiller():
@@ -872,6 +890,9 @@ def _mots_d_attente(question):
     return [m for m in voix.BOUCHE_TROUS_QUESTION if m != "Bonne question."]   # (pas une question : pas de « bonne question »)
 
 
+_mots_attente_recents = collections.deque(maxlen=5)
+
+
 def _boucher_les_trous(fini, question=""):
     """Pendant une réponse vocale : si Néo reste silencieux trop longtemps, il dit un petit mot d'attente
     (adapté à la demande ; jamais pour du simple bavardage comme « ça va ? »)."""
@@ -887,10 +908,13 @@ def _boucher_les_trous(fini, question=""):
         debut_reponse = dits == 0 and not _a_commence.is_set()
         if debut_reponse and premiers is None and silence < 6:
             continue                            # bavardage : on attend simplement (sauf si ça dure vraiment)
-        attente = config.DELAI_BOUCHE_TROU if debut_reponse else 4.0
+        attente = developpeur.valeur("delai_bouche_trou") if debut_reponse else 4.0
         if silence >= attente and dits < 2:     # deux au plus : au-delà, ça devient pesant
             liste = (premiers or ["Une seconde."]) if debut_reponse else voix.BOUCHE_TROUS_SUITE
-            mot = random.choice([m for m in liste if m != precedent])
+            # jamais deux fois de suite le même : on évite les derniers mots d'attente employés
+            frais = [m for m in liste if m != precedent and m not in _mots_attente_recents]
+            mot = random.choice(frais or [m for m in liste if m != precedent] or liste)
+            _mots_attente_recents.append(mot)
             voix.dire(mot, sous_titre=False)
             journal_vocal.noter(f"BOUCHE-TROU après {silence:.1f} s : {mot}")
             dits, precedent, dernier_bruit = dits + 1, mot, time.monotonic()
@@ -1081,7 +1105,8 @@ def _guetter():
             if phrase.strip():
                 journal_vocal.noter(f"IGNORÉ (écho ou acquiescement, pas une suite) : « {phrase} »")
             return None
-        if oreille.fin_voix and time.monotonic() - oreille.fin_voix > SUITE_MAX_SECONDES:
+        reference = max(oreille.fin_voix or 0, oreille.transcrit_a or 0)
+        if reference and time.monotonic() - reference > developpeur.valeur("suite_max"):
             journal_vocal.noter(f"IGNORÉ (trop tard pour être la suite de ta phrase) : « {suite} »")
             return None
         if apprentissage_voix.autre_voix(oreille.derniere_hauteur):
@@ -1089,6 +1114,7 @@ def _guetter():
             journal_vocal.noter(f"IGNORÉ (une autre voix que la tienne, {oreille.derniere_hauteur} Hz) : « {suite} »")
             return None
         journal_vocal.noter(f"SUITE DE TA PHRASE : « {suite} »")
+        apprentissage_voix.noter_coupe()          # il t'a coupé trop tôt : la prochaine fois, il attendra un peu plus
         interrompre(annonce=False)
         evenements.emettre("suite_phrase")
         return ("suite", suite)
@@ -1291,7 +1317,8 @@ def _boucle_ecoute():
     Le micro reste ouvert en continu (rien n'est perdu entre deux phrases) ; on oublie seulement le son
     capté pendant que Néo parlait.
     """
-    fin_conversation = 0      # heure jusqu'à laquelle le nom de Néo est facultatif
+    # heure jusqu'à laquelle le nom de Néo est facultatif (dès le clic sur le micro si CONVERSATION_AU_MICRO)
+    fin_conversation = prochaine_fin_conversation() if getattr(config, "CONVERSATION_AU_MICRO", False) else 0
     reponse_lancee = False    # une réponse vocale lancée par cette boucle est en cours
     suivante = None           # une demande faite en interrompant Néo ("" = il a juste dit « Néo »)
     est_une_suite = False     # « suivante » = ta phrase précédente + sa suite
@@ -1324,7 +1351,9 @@ def _boucle_ecoute():
                                     "ta réponse interrompue : réponds directement à ce qu'il vient de dire")
                 elif guette and guette[0] == "fin":
                     _fin_demandee.set()     # appliqué dès qu'il a fini de se taire
-                    evenements.emettre("info", message="Conversation terminée : redis « Néo » pour me parler.")
+                    evenements.emettre("info", message="Conversation terminée : " + (
+                        "clique sur le micro pour me reparler." if getattr(config, "CONVERSATION_AU_MICRO", False)
+                        else "redis « Néo » pour me parler."))
                 elif guette:
                     suivante, est_une_suite = guette[1], False
                 continue
@@ -1337,6 +1366,8 @@ def _boucle_ecoute():
                 if _fin_demandee.is_set():  # « bon, je te laisse » : Néo repasse en veille
                     _fin_demandee.clear()
                     fin_conversation = 0
+                    if getattr(config, "CONVERSATION_AU_MICRO", False):
+                        break                   # (conversation au micro : on coupe simplement le micro)
             if _appel_clavier.is_set() and suivante is None:
                 _appel_clavier.clear()      # Ctrl+Alt+N : comme si tu avais dit « Néo »
                 suivante, est_une_suite = "", False
@@ -1452,6 +1483,9 @@ def _boucle_ecoute():
                 continue
             if est_fin_conversation(demande, _question_en_attente()):
                 fin_conversation = 0
+                if getattr(config, "CONVERSATION_AU_MICRO", False):
+                    dire("D'accord, je coupe le micro. Clique dessus quand tu veux me reparler.")
+                    break
                 dire("D'accord.")
                 continue
             if commande in PAUSE | QUITTER:
@@ -1621,6 +1655,25 @@ def conteur_reglages():
     return jsonify(reglages=conteur.modifier(request.get_json(silent=True) or {}))
 
 
+@app.get("/developpeur")
+def developpeur_etat():
+    return jsonify(developpeur.etat())
+
+
+@app.post("/developpeur/analyser")
+def developpeur_analyser():
+    if not developpeur.analyser_en_fond():
+        return jsonify(erreur="Une analyse est déjà en cours."), 409
+    return jsonify(ok=True)
+
+
+@app.post("/developpeur/remettre")
+def developpeur_remettre():
+    cle = (request.get_json(silent=True) or {}).get("cle")
+    developpeur.remettre(cle if cle in developpeur.PARAMETRES else None)
+    return jsonify(developpeur.etat())
+
+
 @app.post("/conteur/dossier")
 def conteur_dossier():
     d = request.get_json(silent=True) or {}
@@ -1748,6 +1801,7 @@ def lancer():
     sortie_audio.demarrer_surveillance()  # l'enceinte se connecte / se déconnecte : la voix suit
     threading.Thread(target=deepgram.prechauffer, daemon=True).start()   # connexion à Deepgram ouverte à l'avance
     apprentissage_voix.demarrer()         # une fois par jour : Néo relit ce qu'il a entendu et apprend tout seul
+    developpeur.demarrer()                # l'agent développeur : il relit vos échanges vocaux et améliore Néo
     conteur.annonceur = _annoncer_histoire
     conteur.demarrer()                    # mode auto du Conteur : une histoire par jour à l'heure choisie
     threading.Thread(target=agents.boucle, daemon=True, args=(

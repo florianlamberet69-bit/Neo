@@ -138,6 +138,9 @@ DELAI_SUITE_PHRASE = 4
 # Mode conversation : après une réponse, Néo continue d'écouter sans qu'on redise son nom,
 # jusqu'à ce que tu dises « c'est bon merci » (None = illimité, 30 = 30 s de silence max, 0 = désactivé)
 DUREE_CONVERSATION = None
+# Un clic sur le micro ouvre directement la conversation : pas besoin de dire « Néo » pour commencer.
+# « C'est bon merci » coupe alors le micro (re-clique dessus pour reparler).
+CONVERSATION_AU_MICRO = True
 
 # Quand tu lui écris (sans le micro), Néo répond aussi à voix haute (sauf en mode discret)
 REPONDRE_A_VOIX_ECRIT = True

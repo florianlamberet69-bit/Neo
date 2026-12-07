@@ -25,7 +25,7 @@ _verrou = threading.Lock()
 
 def _neuf():
     return {"hauteurs": [], "pauses": [], "reprises": [], "lexique": [], "derniere_analyse": 0,
-            "analyses": [], "ignorees_autre_voix": 0}
+            "analyses": [], "ignorees_autre_voix": 0, "coupes": []}
 
 
 def _charger():
@@ -132,16 +132,31 @@ def noter_pause(secondes, apres_fin_apparente=False):
             _sauver()
 
 
+def noter_coupe():
+    """Néo t'a coupé : tu continuais ta phrase alors qu'il commençait à répondre. Chaque coupe de la semaine
+    allonge un peu le silence qu'il attend (+0,1 s, jusqu'à +0,6 s) ; elles s'oublient au bout de 7 jours."""
+    with _verrou:
+        _etat["coupes"] = (_etat.get("coupes", []) + [time.time()])[-50:]
+        _sauver()
+
+
+def _bonus_coupes():
+    return min(0.6, 0.1 * sum(1 for t in _etat.get("coupes", []) if time.time() - t < 7 * 86400))
+
+
 def silence_fin_rapide():
-    """Le silence qui termine une phrase qui a l'air finie, adapté à ton rythme (entre 0,9 s et la valeur de config)."""
+    """Le silence qui termine une phrase qui a l'air finie, adapté à ton rythme (entre 0,9 et 2 s) : tes pauses
+    habituelles, les fois où il t'a coupé, et l'ajustement de l'agent développeur."""
+    from neo import developpeur
     defaut = config.SILENCE_FIN_RAPIDE
     p = sorted(_etat["pauses"])
-    if not getattr(config, "RYTHME_ADAPTATIF", True) or len(p) < 60:
-        return defaut
-    p95 = p[int(len(p) * 0.95) - 1]
-    reprises = _etat["reprises"][-20:]
-    voulu = max(p95 + 0.3, (max(reprises) + 0.25) if reprises else 0)
-    return round(min(defaut, max(0.9, voulu)), 2)
+    base = defaut
+    if getattr(config, "RYTHME_ADAPTATIF", True) and len(p) >= 60:
+        p95 = p[int(len(p) * 0.95) - 1]
+        reprises = _etat["reprises"][-20:]
+        voulu = max(p95 + 0.3, (max(reprises) + 0.25) if reprises else 0)
+        base = min(defaut, max(0.9, voulu))
+    return round(min(2.0, max(0.9, base + _bonus_coupes() + developpeur.valeur("silence_bonus"))), 2)
 
 
 # ---------------------------------------------------------------- 3. vocabulaire et accent --------------

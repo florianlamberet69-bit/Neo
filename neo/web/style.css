@@ -1080,3 +1080,15 @@ body[data-etat="parole"] #onde { opacity: 1; }
 .conteur-histoire .actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
 .conteur-histoire .actions select { max-width: 170px; padding: 2px 6px; font-size: 11px; }
 .conteur-histoire .actions .bouton-liseuse { position: static; opacity: 0.8; border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); padding: 3px 8px; }
+
+/* Agents › Développeur vocal */
+#p-developpeur, [data-fenetre="p-developpeur"] { --accent: var(--vert, #3dffa8); }
+#p-developpeur { width: 760px; height: 620px; }
+#p-developpeur .outil-contenu { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+#p-developpeur .fiches-bouton.petit { padding: 0 6px; font-size: 10px; margin-left: 6px; }
+.dev-reglage { font-size: 12px; margin: 4px 0; line-height: 1.4; }
+.dev-reglage b { display: inline-block; min-width: 38px; color: var(--accent); }
+.dev-reglage b.dev-change { text-shadow: 0 0 6px var(--accent); }
+.dev-rapport { cursor: default; }
+.dev-rapport ul { margin: 2px 0 6px 18px; padding: 0; font-size: 12px; line-height: 1.45; }
+.dev-rapport li { margin: 2px 0; }
