@@ -247,8 +247,19 @@ def reglages_texte(d=None, auteur=None):
     infos = _infos_assistant()
     if infos:
         lignes.append(f"Ce qu'il faut savoir (donné par Florian) : {infos}")
+    lignes.append(FIN_HISTOIRE)
     return "\n".join(lignes)
 
+
+FIN_HISTOIRE = (
+    "LA FIN (très important, elle ne doit jamais être brusque) : garde environ le dernier quart de l'histoire "
+    "pour la conclure en douceur. Après le moment fort, ralentis : le problème se résout sans précipitation, on "
+    "prend le temps de montrer ce que ressentent les personnages (soulagement, fierté, joie), puis le retour au calme "
+    "(on rentre à la maison, on retrouve ceux qu'on aime, un câlin, un repas, le lit douillet). Termine par deux ou "
+    "trois phrases lentes et chaleureuses, avec une image apaisante (la lune, un sourire, une lumière qui s'éteint) "
+    "et une vraie formule de clôture (par ex. « Et c'est ainsi que… », « Depuis ce jour… », « Fin. »). Si c'est une "
+    "histoire du soir, le rythme ralentit progressivement jusqu'au sommeil. Interdit : finir sur l'action, sur un "
+    "résumé sec, ou sur une morale plaquée en une ligne ; la leçon se comprend à travers ce que vivent les personnages.")
 
 CONSIGNE = (
     "Tu es un grand auteur d'histoires pour enfants, francophone. Tu écris pour Ange, l'enfant de Florian, une "
@@ -256,7 +267,7 @@ CONSIGNE = (
     "des images concrètes, des sons, des dialogues, un rythme agréable à lire à voix haute, un peu de suspense, "
     "et une fin rassurante. Jamais de violence, ni de peur qui dure, ni de contenu inadapté. Quand on te demande "
     "le style d'un écrivain réel, tu reprends ses procédés et son ton de façon reconnaissable, sans jamais "
-    "recopier ses phrases. Réponds EXACTEMENT dans ce format :\n"
+    "recopier ses phrases. " + FIN_HISTOIRE + " Réponds EXACTEMENT dans ce format :\n"
     "TITRE: <titre>\nPERSONNAGES: <les personnages, séparés par des virgules>\nRÉSUMÉ: <deux phrases>\n"
     "---\n<l'histoire complète, en paragraphes (titres de chapitres si demandé)>")
 
