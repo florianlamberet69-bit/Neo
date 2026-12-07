@@ -6,3 +6,7 @@ edge-tts
 flask
 pypdf
 websockets
+# Modules retirés de Python 3.13+ mais utilisés par la voix (audioop) et SpeechRecognition (aifc, chunk)
+audioop-lts; python_version >= "3.13"
+standard-aifc; python_version >= "3.13"
+standard-chunk; python_version >= "3.13"

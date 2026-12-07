@@ -1,4 +1,4 @@
-# Installe et démarre les moteurs de Néo Trading (à lancer après le redémarrage qui suit l'installation de Docker).
+﻿# Installe et démarre les moteurs de Néo Trading (à lancer après le redémarrage qui suit l'installation de Docker).
 # Usage, depuis le dossier Jarvis :  powershell -ExecutionPolicy Bypass -File trading-moteurs\installer.ps1
 $ErrorActionPreference = "Stop"
 $ici = Split-Path -Parent $MyInvocation.MyCommand.Path
