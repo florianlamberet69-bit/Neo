@@ -147,23 +147,24 @@
   }
   // Sa joue gauche (à ta droite quand elle te regarde) part elle aussi en morceaux : de petits éclats,
   // plus détachés au centre de la joue, et des fissures tout autour. Même rendu que les éclats du crâne.
-  const JOUE = [0.4, -0.32, 0.36], RAYONS_JOUE = [0.16, 0.19, 0.26];
+  const JOUE = [0.42, -0.3, 0.33], RAYONS_JOUE = [0.27, 0.3, 0.36];
   const distanceJoue = (q) => Math.hypot((q[0] - JOUE[0]) / RAYONS_JOUE[0], (q[1] - JOUE[1]) / RAYONS_JOUE[1], (q[2] - JOUE[2]) / RAYONS_JOUE[2]);
   function eclatJoue(p) {
-    if (p[0] < 0.18 || p[2] < 0.05) return null;
+    if (p[0] < 0.16 || p[2] < -0.05) return null;
     const d = distanceJoue(p);
     if (d > 1.4) return null;
     // le contour suit de grosses cassures (pas un rond) ; autour, des fissures qui partent dans la peau
     const gros = voronoi(p, 0.11);
     if (distanceJoue(gros.centre) > 0.95) return d < 1.35 ? { intact: true, fissure: gros.bord < 0.005 && hachage(...gros.cellule, 3) < 0.6 } : null;
-    const v = voronoi(p, 0.06), [ci, cj, ck] = v.cellule;
+    const v = voronoi(p, 0.08), [ci, cj, ck] = v.cellule;                      // (des éclats bien visibles)
     const t = Math.max(0, Math.min(1, (1.05 - distanceJoue(v.centre)) / 0.7));    // 1 au centre de la joue
-    if (t <= 0.08) return { intact: true, fissure: v.bord < 0.006 };
-    if (hachage(ci, cj, ck, 7) < 0.32 * t * t) return { interieur: true, phase: hachage(ci, cj, ck, 9) };   // éclat parti : on voit dedans
+    if (t <= 0.08) return { intact: true, fissure: v.bord < 0.007, joueDedans: true };
+    if (hachage(ci, cj, ck, 7) < 0.72 * t) return { interieur: true, phase: hachage(ci, cj, ck, 9) };   // éclat parti : on voit dedans
     const dir = [p[0] - 0.05, p[1] + 0.3, p[2] + 0.1], l = Math.hypot(...dir);
-    const ecart = 0.008 + 0.07 * t ** 1.4;
-    const deplacement = dir.map((c, i) => (c / l) * ecart + [0.01, -0.012, 0.01][i] * t);
-    return { deplacement, phase: hachage(ci, cj, ck, 9), bord: v.bord < 0.008, t, joue: true };
+    const ecart = 0.015 + 0.15 * t ** 1.2;                                        // ils se soulèvent nettement
+    const tourne = (hachage(ci, cj, ck, 4) - 0.5) * 0.03 * t;                     // (chacun un peu de travers)
+    const deplacement = dir.map((c, i) => (c / l) * ecart + [0.012 + tourne, -0.015, 0.012 - tourne][i] * t);
+    return { deplacement, phase: hachage(ci, cj, ck, 9), bord: v.bord < 0.011, t, joue: true };
   }
   // Le cerveau : deux hémisphères dont les plis (les circonvolutions) sont dessinés en lignes de lumière
   const CERVEAU = [0, 0.64, -0.31], RAYONS_CERVEAU = [0.58, 0.48, 0.65];   // il remplit le crâne et dépasse un peu du trou
@@ -310,14 +311,22 @@
       const [x, y, z] = s.p;
       const morceau = eclatJoue(s.p) || eclat(s.p);                   // le crâne (et la joue) qui partent en morceaux
       if (morceau === "trou") continue;
-      if (morceau && morceau.interieur) {                             // le fond lumineux d'un éclat parti (joue)
-        if (Math.random() < 0.55) ajouter(s.p.map((c, k) => c - s.n[k] * 0.03), s.n, 15.6, morceau.phase);
+      if (morceau && (morceau.interieur || morceau.joue || morceau.joueDedans)) {   // sous la joue cassée : l'intérieur
+        const [x, y] = s.p;
+        const f = Math.sin(x * 70 + 2.2 * Math.sin(y * 31)) * Math.sin(y * 64 + 1.8 * Math.sin(x * 27)) + 0.4 * Math.sin((x + y) * 95);
+        const fond = s.p.map((c, k) => c - s.n[k] * 0.055);
+        if (Math.abs(f) < 0.16) ajouter(fond, s.n, 12, Math.random());                 // des circuits, comme le cerveau
+        else if (Math.random() < 0.15) ajouter(fond, s.n, 15.6, Math.random());        // une lueur de fond
+        if (Math.random() < 0.006) ajouter(fond.map((c, k) => c + s.n[k] * 0.01), [Math.random(), 0.8, 1], 13, 1);   // quelques neurones
+      }
+      if (morceau && morceau.interieur) {                             // le bord lumineux d'un éclat parti (joue)
+        if (Math.random() < 0.3) ajouter(s.p.map((c, k) => c - s.n[k] * 0.03), s.n, 15.6, morceau.phase);
         continue;
       }
       if (morceau && !morceau.intact) {
         const q = s.p.map((c, k) => c + morceau.deplacement[k]);
         ajouter(q, s.n, morceau.bord ? 15.3 : 15, morceau.phase);
-        if (morceau.bord) for (const e of (morceau.joue ? [0.012, 0.024] : [0.025, 0.05])) ajouter(q.map((c, k) => c - s.n[k] * e), s.n, 15.6, morceau.phase);   // l'épaisseur de l'os
+        if (morceau.bord) for (const e of (morceau.joue ? [0.012, 0.024, 0.036] : [0.025, 0.05])) ajouter(q.map((c, k) => c - s.n[k] * e), s.n, 15.6, morceau.phase);   // l'épaisseur de l'os
         if (Math.random() < 0.012 * morceau.t) ajouter(q, s.n, 3, Math.random());                   // des débris
         if (++i % 6000 === 0) yield;
         continue;
