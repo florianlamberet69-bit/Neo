@@ -234,7 +234,7 @@
       if (!(await envoyer(`/conteur/lire/${h.id}`, {}))) return;
       enLecture = h.id;
       // (environ 14 caractères par seconde à voix haute : le bouton redevient « LIRE » à la fin)
-      finLecture = setTimeout(() => { enLecture = null; dessiner(); }, 4000 + (h.contenu || "").length * 75);
+      finLecture = setTimeout(() => { enLecture = null; dessiner(); }, 30000 + (h.contenu || "").length * 120);   // (filet de sécurité)
       dessiner();
     }, "conteur-lire" + (lit ? " actif" : ""));
     actions.append(
@@ -258,16 +258,10 @@
     if (ouverte && !etaitOuverte) charger();
     etaitOuverte = ouverte;
   }).observe(fenetre, { attributes: true, attributeFilter: ["class"] });
-  // Dans la Bibliothèque › Histoires pour Ange : un rappel de l'endroit où il travaille
-  (window.extrasFiches ||= {}).histoires = () => {
-    const n = creerElement("div", "conteur-note", "✨ Pour en inventer de nouvelles, les ranger dans des dossiers et régler le style : Agents › Inventeur d'histoires.");
-    n.style.cursor = "pointer";
-    n.addEventListener("click", () => document.querySelector('[data-fenetre="p-inventeur"]')?.click());
-    return n;
-  };
   window.addEventListener("neo-evenement", (e) => {
     const a = e.detail || {};
     if (a.type === "fiches_modifiees" && a.categorie === "histoires") charger();
+    if (a.type === "lecture_histoire_fin" && a.id === enLecture) { enLecture = null; clearTimeout(finLecture); dessiner(); }
     if (a.type === "interruption" && enLecture) { enLecture = null; clearTimeout(finLecture); dessiner(); }
   });
   charger();

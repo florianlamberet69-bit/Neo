@@ -1648,7 +1648,12 @@ def conteur_lire(identifiant):
         return jsonify(erreur="Histoire introuvable."), 404
     if voix.parle():
         voix.interrompre()
-    voix.dire(f"{h.get('titre') or ''}.\n\n{h.get('contenu') or ''}", sous_titre=False)
+    voix.dire_long(f"{h.get('titre') or ''}.\n\n{h.get('contenu') or ''}")
+
+    def _fin():
+        voix.attendre_fin()
+        evenements.emettre("lecture_histoire_fin", id=identifiant)
+    threading.Thread(target=_fin, daemon=True).start()
     if not h.get("racontee"):
         fiches.modifier("biblio", "histoires", identifiant, {"racontee": True})
         evenements.emettre("fiches_modifiees", section="biblio", categorie="histoires")
@@ -1671,7 +1676,7 @@ def _annoncer_histoire(titre, texte=None):
         voix.dire(f"J'ai écrit une nouvelle histoire pour Ange : {titre}." + ("" if texte else
                   " Elle t'attend dans la bibliothèque."), sous_titre=False)
         if texte:
-            voix.dire(texte, sous_titre=False)
+            voix.dire_long(texte)
         voix.attendre_fin()
     finally:
         evenements.emettre("etat", etat="ecoute" if _micro_actif.is_set() else "veille")

@@ -747,6 +747,30 @@ def dire(phrase, sous_titre=True):
     _a_fabriquer.put((phrase, affiche, sous_titre, _generation))
 
 
+_FIN_PHRASE = re.compile(r"(?<=[.!?…»])\s+|\n+")
+
+
+def dire_long(texte, sous_titre=False, taille=220):
+    """Un long texte (une histoire…) : envoyé par groupes de quelques phrases, comme une réponse normale.
+    D'un seul bloc, ElevenLabs échouait (trop long) et Néo passait sur la voix Microsoft de secours, ou se taisait."""
+    morceau = ""
+    for phrase in _FIN_PHRASE.split(texte or ""):
+        phrase = phrase.strip()
+        if not phrase:
+            continue
+        if morceau and len(morceau) + len(phrase) > taille:
+            dire(morceau, sous_titre)
+            morceau = ""
+        morceau = f"{morceau} {phrase}".strip()
+        while len(morceau) > taille * 2:          # une phrase interminable : coupée à une virgule ou un espace
+            coupe = max(morceau.rfind(", ", 0, taille * 2), morceau.rfind(" ", 0, taille * 2))
+            coupe = coupe if coupe > taille // 2 else taille * 2
+            dire(morceau[:coupe + 1].strip(), sous_titre)
+            morceau = morceau[coupe + 1:].strip()
+    if morceau:
+        dire(morceau, sous_titre)
+
+
 def attendre_fin():
     """Attend que toutes les phrases aient été fabriquées ET jouées (ou jetées après une interruption)."""
     _a_fabriquer.join()
