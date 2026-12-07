@@ -47,13 +47,24 @@
     .badge.simu.en-cours { color: #8dffb0; border-color: rgba(120, 255, 160, 0.55); background: rgba(120, 255, 160, 0.1); }
     .badge.simu.en-cours::before { content: "● "; animation: clignote-simu 1.4s infinite; }
     @keyframes clignote-simu { 50% { opacity: 0.25; } }
-    #zone-simu { position: relative; }
-    #panneau-simu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 50; width: 290px; padding: 12px;
+    #zone-simu, #zone-auto { position: relative; }
+    #panneau-auto { right: 0; left: auto !important; width: 380px !important; max-height: 75vh; overflow-y: auto; }
+    #panneau-auto[hidden] { display: none; }
+    #auto-choix, #auto-rapport { white-space: pre-wrap; line-height: 1.45; padding: 8px; border-radius: 8px;
+      background: rgba(124, 92, 255, 0.08); border: 1px solid rgba(124, 92, 255, 0.25); }
+    #auto-choix:empty, #auto-rapport:empty { display: none; }
+    .grille-bornes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .grille-bornes label { display: flex; flex-direction: column; gap: 3px; }
+    .grille-bornes label.case { flex-direction: row; align-items: center; grid-column: 1 / -1; }
+    .grille-bornes input[type=number] { width: 100%; }
+    #bouton-auto.actif { border-color: #2fd18b; background: rgba(47, 209, 139, 0.16); box-shadow: 0 0 14px rgba(47, 209, 139, 0.35); }
+    #bouton-auto.actif i { background: #2fd18b; }
+    #panneau-simu, #panneau-auto { position: absolute; top: calc(100% + 8px); left: 0; z-index: 50; width: 290px; padding: 12px;
       display: flex; flex-direction: column; gap: 9px; border-radius: 10px; border: 1px solid rgba(95, 216, 255, 0.35);
       background: rgba(12, 14, 34, 0.97); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6); font-size: 12px; }
     #panneau-simu[hidden] { display: none; }
-    #panneau-simu .titre-simu { font-weight: 600; letter-spacing: 1px; }
-    #panneau-simu .ligne-simu { display: flex; align-items: flex-end; gap: 8px; }
+    #panneau-simu .titre-simu, #panneau-auto .titre-simu { font-weight: 600; letter-spacing: 1px; }
+    #panneau-simu .ligne-simu, #panneau-auto .ligne-simu { display: flex; align-items: flex-end; gap: 8px; }
     #panneau-simu label { display: flex; flex-direction: column; gap: 3px; flex: 1; }
     #panneau-simu input { width: 100%; }
     .badge.alerte { color: var(--baisse); border-color: rgba(255, 92, 122, 0.5); background: rgba(255, 92, 122, 0.1); }
@@ -244,7 +255,31 @@
     <span class="badge alerte" id="t-coupe" hidden title="Le portefeuille a perdu plus que la limite : tout a été vendu">COUPE-CIRCUIT</span>
     <div id="moteurs"></div>
     <button class="interrupteur" id="bouton-salle" title="Les agents discutent entre eux, et avec toi">Salle des agents</button>
-    <button class="interrupteur" id="pilote" title="Néo Trader IA décide et le gestionnaire du capital passe les ordres tout seul"><i></i>Pilote auto</button>
+    <div id="zone-auto">
+      <button class="interrupteur" id="bouton-auto" type="button" title="Les agents choisissent les actifs, règlent leur stratégie, achètent et vendent seuls"><i></i>🤖 Autonome</button>
+      <div id="panneau-auto" hidden>
+        <div class="titre-simu">Mode autonome <span class="discret">les agents font tout eux-mêmes</span></div>
+        <div class="discret">Toutes les 6 h, le Stratège choisit les actifs et règle la stratégie. Le pilote achète et vend seul, sans validation.
+          Chaque jour : réunion dans la salle, réentraînement, débats, rapport. Argent fictif.</div>
+        <button class="bouton principal" id="auto-activer" type="button">▶ Activer le mode autonome</button>
+        <div id="auto-statut" class="discret"></div>
+        <div id="auto-choix"></div>
+        <div id="auto-rapport"></div>
+        <div class="ligne-simu">
+          <button class="bouton" id="auto-choisir" type="button">🧭 Choisir maintenant</button>
+          <button class="bouton" id="auto-reunion" type="button">📋 Réunion maintenant</button>
+        </div>
+        <div class="titre-simu" style="margin-top:4px">Tes limites <span class="discret">ils ne les dépassent jamais</span></div>
+        <div class="grille-bornes">
+          <label>Actifs au maximum <input id="borne-max_actifs" type="number" min="1" max="20" step="1"></label>
+          <label>Part max par actif (%) <input id="borne-part_max" type="number" min="5" max="100" step="1"></label>
+          <label>Réserve minimale (%) <input id="borne-reserve_mini" type="number" min="0" max="90" step="1"></label>
+          <label class="case"><input id="borne-debat_continu" type="checkbox"> Débat IA à chaque tour (plus cher)</label>
+        </div>
+        <div class="discret" id="auto-verrou"></div>
+      </div>
+    </div>
+    <button class="interrupteur" id="pilote"title="Néo Trader IA décide et le gestionnaire du capital passe les ordres tout seul"><i></i>Pilote auto</button>
     <span id="horloge"></span>
   </header>
 

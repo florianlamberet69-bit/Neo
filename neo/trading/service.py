@@ -9,6 +9,7 @@ Organisation :
 """
 import copy
 import json
+import sys
 import threading
 import time
 import traceback
@@ -16,6 +17,7 @@ import uuid
 
 from neo import config, memoire
 from neo.trading import agents as ag
+from neo.trading import autonome as autonome_mod
 from neo.trading import capital, marche, moteurs, neo_trader, quant, salle
 
 FICHIER = config.DOSSIER_DATA / "trading.json"
@@ -298,12 +300,12 @@ def valider(ident, accepter):
         return ordre
 
 
-def ordre_manuel(symbole, sens, montant):
+def ordre_manuel(symbole, sens, montant, raison="Ordre manuel"):
     a = analyser(symbole, avec_graphique=False)
     with _verrou:
         etat = charger()
         ordre = {"id": uuid.uuid4().hex[:10], "date": time.time(), "symbole": symbole, "sens": sens,
-                 "montant": round(float(montant), 2), "prix": a["prix"], "raison": "Ordre manuel", "moteur": "simulation",
+                 "montant": round(float(montant), 2), "prix": a["prix"], "raison": raison, "moteur": "simulation",
                  "statut": "propose", "mode": etat["reglages"]["mode"]}
         if sens == "vente" and montant <= 0:
             pos = etat["portefeuille"]["positions"].get(symbole)
@@ -380,7 +382,18 @@ def vue():
         "agents": [{"id": k, "nom": a["nom"], "icone": a["icone"], "source": a["source"], "role": a["role"]}
                    for k, a in ag.AGENTS.items()],
         "suggestions": marche.SUGGESTIONS, "intervalles": marche.INTERVALLES,
+        "autonome": autonome_mod.vue(etat),
     }
+
+
+# ---------------------------------------------------------------- le mode autonome -------------------------
+
+def autonome_activer(actif=None, bornes=None):
+    return autonome_mod.activer(sys.modules[__name__], actif, bornes)
+
+
+def autonome_maintenant(quoi):
+    return autonome_mod.maintenant(sys.modules[__name__], "choix" if quoi == "choix" else "reunion")
 
 
 # ---------------------------------------------------------------- la salle des agents ----------------------
@@ -418,10 +431,13 @@ def _salle_ajouter(auteur, texte, **extra):
         return m
 
 
-def _salle_tour(intervenants, etape, consigne_tour=""):
+def _salle_tour(intervenants, etape, consigne_tour="", symbole=None):
     etat = charger()
-    p = etat["salle"]["parametres"]
+    p = dict(etat["salle"]["parametres"])
+    if symbole:
+        p["symbole"] = symbole
     r = etat["reglages"]
+    autonome = autonome_mod.etat_autonome(etat)["actif"]
     a = analyser(p["symbole"], r["intervalle"], avec_graphique=False)
     rapport = quant.rapport_technique(a)
     for k, agent in enumerate(intervenants):
@@ -450,9 +466,15 @@ def _salle_tour(intervenants, etape, consigne_tour=""):
                     ordre["montant"] = min(ordre["montant"], r["max_par_actif"] * total)
                     with _verrou:
                         e2 = charger()
+                        if autonome and not e2["portefeuille"].get("coupe_circuit"):
+                            ordre["statut"] = "propose"           # mode autonome : il agit sans attendre
+                            ordre["raison"] = "Décidé par Néo Trader IA dans la salle des agents (mode autonome)"
+                            _executer(e2, ordre)
+                            _point_courbe(e2)
+                        else:
+                            _journal(e2, f"Salle des agents : Néo Trader IA propose {ordre['sens']} {ordre['symbole']} "
+                                         f"{ordre['montant']:,.2f} — en attente de ta validation.")
                         e2["ordres"].append(ordre)
-                        _journal(e2, f"Salle des agents : Néo Trader IA propose {ordre['sens']} {ordre['symbole']} "
-                                     f"{ordre['montant']:,.2f} — en attente de ta validation.")
                         _ecrire(e2)
         _salle_ajouter(agent, texte, ordre=ordre["id"] if ordre else None,
                        ordre_resume=f"{ordre['sens']} {ordre['symbole']} {ordre['montant']:,.2f}" if ordre else None)
@@ -524,6 +546,9 @@ def boucle():
     derniere_reflexion = 0
     while True:
         try:
+            etat = charger()
+            r = etat["reglages"]
+            autonome_mod.cycle(sys.modules[__name__])
             etat = charger()
             r = etat["reglages"]
             if r["pilote"] and time.time() - etat.get("dernier_tour", 0) >= r["periode_min"] * 60:

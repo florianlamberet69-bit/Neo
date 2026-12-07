@@ -1411,6 +1411,21 @@ def trading_valider(ident):
     return jsonify(o) if o else (jsonify(erreur="Ordre introuvable ou déjà traité."), 404)
 
 
+@app.post("/trading/autonome")
+def trading_autonome():
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify(trading.autonome_activer(d.get("actif"), d.get("bornes")))
+    except ValueError as e:
+        return jsonify(erreur=str(e)), 400
+
+
+@app.post("/trading/autonome/maintenant")
+def trading_autonome_maintenant():
+    d = request.get_json(silent=True) or {}
+    return jsonify(tache=trading.autonome_maintenant(d.get("quoi")))
+
+
 @app.post("/trading/reglages")
 def trading_reglages():
     try:

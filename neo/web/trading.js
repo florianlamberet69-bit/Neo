@@ -131,6 +131,68 @@ $("simu-zero").addEventListener("click", async () => {
   } catch (err) { toast(err.message); }
 });
 
+// Mode autonome : les agents choisissent, règlent, achètent et vendent seuls
+function rendreAutonome() {
+  const a = etat.autonome;
+  if (!a) return;
+  $("bouton-auto").classList.toggle("actif", a.actif);
+  $("auto-activer").textContent = a.actif ? "⏸ Arrêter le mode autonome" : "▶ Activer le mode autonome";
+  const occupe = (etat.taches || []).find((t) => t.type.startsWith("autonome-"));
+  $("auto-statut").textContent = occupe
+    ? `En cours : ${occupe.etape}…`
+    : a.actif
+      ? `Actif. Prochain choix du Stratège : ${a.prochain_choix * 1000 <= Date.now() ? "imminent" : date(a.prochain_choix)} · prochaine réunion : ${a.prochaine_reunion * 1000 <= Date.now() ? "après le choix" : date(a.prochaine_reunion)}.`
+      : "À l'arrêt.";
+  const c = a.choix;
+  $("auto-choix").textContent = c
+    ? `🧭 Dernier choix du Stratège (${date(c.date)}) :\n${c.liste.join(", ")} · bougies ${c.reglages.intervalle} · tour toutes les ${Math.round(c.reglages.periode_min)} min · ${Math.round(c.reglages.max_par_actif * 100)} % max par actif · stop ${Math.round(c.reglages.stop_suiveur * 100)} %` +
+      (c.retires.length ? `\nRetirés (vendus) : ${c.retires.join(", ")}` : "") + (c.explication ? `\n\n${c.explication}` : "")
+    : "";
+  $("auto-rapport").textContent = a.rapport ? `📰 Rapport du ${date(a.rapport.date)}\n\n${a.rapport.texte}` : "";
+  for (const cle of ["max_actifs", "part_max", "reserve_mini"]) {
+    const champ = $("borne-" + cle);
+    if (document.activeElement !== champ) champ.value = cle === "max_actifs" ? a.bornes[cle] : Math.round(a.bornes[cle] * 100);
+  }
+  $("borne-debat_continu").checked = a.bornes.debat_continu;
+  $("auto-verrou").textContent = `🔒 Restent à toi : la perte maximale (${Math.round(etat.reglages.drawdown_max * 100)} %, coupe-circuit qui arrête tout) et le mode simulation.`;
+  $("auto-choisir").disabled = $("auto-reunion").disabled = !!occupe;
+}
+$("bouton-auto").addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("panneau-auto").hidden = !$("panneau-auto").hidden;
+});
+document.addEventListener("click", (e) => {
+  if (!$("zone-auto").contains(e.target)) $("panneau-auto").hidden = true;
+});
+$("auto-activer").addEventListener("click", async () => {
+  const activer = !etat.autonome.actif;
+  if (activer && !confirm("Activer le mode autonome ?\n\nLes agents vont choisir eux-mêmes les actifs, régler leur stratégie, acheter et vendre SANS te demander (argent fictif), et se réunir chaque jour. Ils resteront dans tes limites.")) return;
+  try {
+    await api("/trading/autonome", { actif: activer });
+    toast(activer ? "Mode autonome activé : le Stratège fait son premier choix dans moins d'une minute" : "Mode autonome arrêté");
+    rafraichir();
+  } catch (err) { toast(err.message); }
+});
+for (const [id, quoi] of [["auto-choisir", "choix"], ["auto-reunion", "reunion"]]) {
+  $(id).addEventListener("click", async () => {
+    try {
+      await api("/trading/autonome/maintenant", { quoi });
+      toast(quoi === "choix" ? "Le Stratège parcourt le marché…" : "Réunion lancée : suis-la dans la salle des agents");
+      rafraichir();
+    } catch (err) { toast(err.message); }
+  });
+}
+for (const cle of ["max_actifs", "part_max", "reserve_mini", "debat_continu"]) {
+  $("borne-" + cle).addEventListener("change", async (e) => {
+    const v = cle === "debat_continu" ? e.target.checked : cle === "max_actifs" ? Number(e.target.value) : Number(e.target.value) / 100;
+    try {
+      await api("/trading/autonome", { bornes: { [cle]: v } });
+      toast("Limite enregistrée");
+      rafraichir();
+    } catch (err) { toast(err.message); }
+  });
+}
+
 // ---------------------------------------------------------------- liste de surveillance -------------------
 function analyseDe(symbole) {
   return etat?.analyses.find((a) => a.symbole === symbole && a.intervalle === etat.reglages.intervalle);
@@ -875,6 +937,7 @@ async function rafraichir() {
     $("suggestions").innerHTML = etat.suggestions.map((s) => `<option value="${s.symbole}">${s.nom}</option>`).join("");
   }
   rendreTete();
+  rendreAutonome();
   rendreListe();
   rendreIntervalles();
   $("nb-attente").hidden = !etat.en_attente.length;

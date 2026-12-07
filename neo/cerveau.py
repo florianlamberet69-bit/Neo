@@ -924,6 +924,16 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
                     "moment (pas au milieu d'une tâche ni d'une question pressée), comme un ami qui se souvient : "
                     + " ; ".join(f"[{f['id']}] {f.get('sujet', '?')}" for f in a_reprendre[:5])
                     + ". Après en avoir parlé, mets à jour sa fiche (dernier point, prochaine date ou état).")
+    try:
+        from neo.trading import autonome as trading_autonome, service as trading_service
+        rapport = trading_autonome.pour_neo(trading_service.charger())
+    except Exception:
+        rapport = None
+    if rapport:
+        systeme += ("\n\nRAPPORT DU JOUR DE NÉO TRADING (équipe d'agents en mode "
+                    + ("autonome" if rapport[1] else "manuel") + ", argent fictif) : " + rapport[0]
+                    + "\nSi Florian ne l'a pas encore entendu dans cette conversation, résume-le-lui en 2 ou 3 phrases "
+                      "au bon moment (début de conversation, ou s'il parle de trading) ; ne le répète pas.")
     bientot = fiches.echeances(30)
     if bientot:
         systeme += "\n\nÉchéances dans les 30 jours (signale-les à Florian au début d'une conversation, " \
