@@ -34,7 +34,7 @@
     .titre-bloc .droite { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: normal; }
 
     /* En-tête */
-    #tete { grid-area: tete; flex-direction: row; align-items: center; gap: 18px; padding: 0 16px; }
+    #tete { grid-area: tete; flex-direction: row; align-items: center; gap: 18px; padding: 0 16px; position: relative; z-index: 20; }
     .logo { font-weight: 700; letter-spacing: 0.22em; font-size: 15px; }
     .logo span { color: var(--violet); }
     .chiffre { display: flex; flex-direction: column; line-height: 1.15; }
@@ -42,6 +42,20 @@
     .chiffre b { font-size: 16px; font-family: var(--mono); font-weight: 600; }
     .badge { padding: 3px 9px; border-radius: 20px; font-size: 11px; border: 1px solid var(--bord-fort); white-space: nowrap; }
     .badge.simu { color: var(--cyan); border-color: rgba(95, 216, 255, 0.4); background: rgba(95, 216, 255, 0.07); }
+    button.badge { cursor: pointer; font: inherit; font-size: 11px; }
+    button.badge.simu:hover { background: rgba(95, 216, 255, 0.16); box-shadow: 0 0 12px rgba(95, 216, 255, 0.3); }
+    .badge.simu.en-cours { color: #8dffb0; border-color: rgba(120, 255, 160, 0.55); background: rgba(120, 255, 160, 0.1); }
+    .badge.simu.en-cours::before { content: "● "; animation: clignote-simu 1.4s infinite; }
+    @keyframes clignote-simu { 50% { opacity: 0.25; } }
+    #zone-simu { position: relative; }
+    #panneau-simu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 50; width: 290px; padding: 12px;
+      display: flex; flex-direction: column; gap: 9px; border-radius: 10px; border: 1px solid rgba(95, 216, 255, 0.35);
+      background: rgba(12, 14, 34, 0.97); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6); font-size: 12px; }
+    #panneau-simu[hidden] { display: none; }
+    #panneau-simu .titre-simu { font-weight: 600; letter-spacing: 1px; }
+    #panneau-simu .ligne-simu { display: flex; align-items: flex-end; gap: 8px; }
+    #panneau-simu label { display: flex; flex-direction: column; gap: 3px; flex: 1; }
+    #panneau-simu input { width: 100%; }
     .badge.alerte { color: var(--baisse); border-color: rgba(255, 92, 122, 0.5); background: rgba(255, 92, 122, 0.1); }
     #moteurs { display: flex; gap: 6px; margin-left: auto; }
     .moteur { display: flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 7px; background: #0b0b1c;
@@ -215,7 +229,18 @@
     <div class="chiffre"><small>Capital</small><b id="t-total">—</b></div>
     <div class="chiffre"><small>Performance</small><b id="t-perf">—</b></div>
     <div class="chiffre"><small>Liquidités</small><b id="t-cash">—</b></div>
-    <span class="badge simu" id="t-mode" title="Argent fictif, prix réels du marché">SIMULATION</span>
+    <div id="zone-simu">
+      <button class="badge simu" id="t-mode" type="button" title="Argent fictif, prix réels du marché : clique pour lancer ou arrêter">SIMULATION</button>
+      <div id="panneau-simu" hidden>
+        <div class="titre-simu">Simulation <span class="discret">argent fictif, prix réels</span></div>
+        <div id="simu-statut" class="discret"></div>
+        <button class="bouton principal" id="simu-lancer" type="button">▶ Lancer la simulation</button>
+        <div class="ligne-simu">
+          <label>Capital de départ <input id="simu-capital" type="number" min="100" step="100"></label>
+          <button class="bouton" id="simu-zero" type="button">Remettre à zéro</button>
+        </div>
+      </div>
+    </div>
     <span class="badge alerte" id="t-coupe" hidden title="Le portefeuille a perdu plus que la limite : tout a été vendu">COUPE-CIRCUIT</span>
     <div id="moteurs"></div>
     <button class="interrupteur" id="bouton-salle" title="Les agents discutent entre eux, et avec toi">Salle des agents</button>

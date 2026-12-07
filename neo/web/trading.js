@@ -70,7 +70,14 @@ function rendreTete() {
   $("t-perf").innerHTML = `<span class="${classe(pf.rendement)}">${pct(pf.rendement)}</span>`;
   $("t-cash").textContent = argent(pf.cash);
   $("t-coupe").hidden = !pf.coupe_circuit;
-  $("t-mode").textContent = etat.reglages.mode === "simulation" ? "SIMULATION" : "RÉEL";
+  const pilote = etat.reglages.pilote;
+  $("t-mode").textContent = (etat.reglages.mode === "simulation" ? "SIMULATION" : "RÉEL") + (pilote ? " EN COURS" : "");
+  $("t-mode").classList.toggle("en-cours", pilote);
+  $("simu-lancer").textContent = pilote ? "⏸ Arrêter la simulation" : "▶ Lancer la simulation";
+  $("simu-statut").textContent = pilote
+    ? `En cours : Néo analyse ta liste toutes les ${etat.reglages.periode_min} min` + (etat.dernier_tour ? ` (dernier tour : ${date(etat.dernier_tour)})` : " (premier tour dans moins d'une minute)")
+    : `À l'arrêt. Capital de départ : ${argent(etat.reglages.capital_initial)}.`;
+  if (document.activeElement !== $("simu-capital")) $("simu-capital").value = etat.reglages.capital_initial;
   $("pilote").classList.toggle("actif", etat.reglages.pilote);
   $("pilote").title = etat.reglages.pilote
     ? `Pilote actif : un tour toutes les ${etat.reglages.periode_min} min` + (etat.dernier_tour ? ` (dernier : ${date(etat.dernier_tour)})` : "")
@@ -94,6 +101,34 @@ $("pilote").addEventListener("click", async () => {
   await api("/trading/reglages", { pilote: actifMaintenant });
   toast(actifMaintenant ? "Pilote automatique activé" : "Pilote automatique arrêté");
   rafraichir();
+});
+
+// Étiquette SIMULATION : petit panneau pour lancer / arrêter / remettre à zéro
+$("t-mode").addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("panneau-simu").hidden = !$("panneau-simu").hidden;
+});
+document.addEventListener("click", (e) => {
+  if (!$("zone-simu").contains(e.target)) $("panneau-simu").hidden = true;
+});
+$("simu-lancer").addEventListener("click", async () => {
+  const lancer = !etat.reglages.pilote;
+  try {
+    await api("/trading/reglages", { pilote: lancer });
+    toast(lancer ? "Simulation lancée : premier tour dans moins d'une minute" : "Simulation arrêtée");
+    $("panneau-simu").hidden = true;
+    rafraichir();
+  } catch (err) { toast(err.message); }
+});
+$("simu-zero").addEventListener("click", async () => {
+  const capital = Number($("simu-capital").value);
+  if (!(capital >= 100)) return toast("Indique un capital d'au moins 100.");
+  if (!confirm(`Remettre la simulation à zéro avec ${argent(capital)} ?\n\nLes positions, ordres et la courbe simulés seront effacés.`)) return;
+  try {
+    await api("/trading/reglages", { reinitialiser: true, capital_initial: capital });
+    toast("Simulation remise à zéro");
+    rafraichir();
+  } catch (err) { toast(err.message); }
 });
 
 // ---------------------------------------------------------------- liste de surveillance -------------------
