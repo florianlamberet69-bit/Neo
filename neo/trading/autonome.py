@@ -18,7 +18,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 from neo.trading import indicateurs as ind
-from neo.trading import marche, neo_trader, salle
+from neo.trading import extras, marche, neo_trader, salle
 
 FREQUENCE_STRATEGIE = 6 * 3600
 FREQUENCE_REUNION = 24 * 3600
@@ -185,6 +185,14 @@ def choisir(service, etape=lambda texte, part: None):
                       f"volatilité {c['volatilite']:.0%}/an, tendance {c['tendance']}, RSI {c['rsi']}, score {c['score']:+.2f}"
                       for c in candidats[:40])
     lecons = "\n".join(f"- {l['symbole']} : {l['texte'][:300]}" for l in etat["lecons"][-6:]) or "- aucune encore"
+    etape("Le Stratège lit les actualités", 0.4)
+    a_lire = [c["symbole"] for c in candidats[:14]] + [x for x in pf["positions"] if x not in [c["symbole"] for c in candidats[:14]]]
+    with ThreadPoolExecutor(max_workers=6) as groupe:
+        titres = dict(zip(a_lire, groupe.map(lambda x: extras.actualites(x, 3), a_lire)))
+    actus = "\n".join(f"- {x} : " + " | ".join(t["titre"] for t in titres[x]) for x in a_lire if titres.get(x)) or "- indisponibles"
+    memoires = "\n".join(f"- {x} : {extras.memoire_texte(etat, x)}" for x in a_lire if extras.memoire_texte(etat, x)) or "- rien encore"
+    fiab = extras.fiabilite_texte(etat) or "pas encore assez d'avis jugés"
+    horaires = ", ".join(f"{x} {'ouvert' if extras.ouvert(x)[0] else 'fermé'}" for x in a_lire)
     a = etat_autonome(etat)
     bornes = a["bornes"]
     precedent = a["choix"]["explication"] if a.get("choix") else "aucun (premier passage)"
@@ -199,6 +207,14 @@ def choisir(service, etape=lambda texte, part: None):
                f"portefeuille {r['drawdown_max']:.0%} (coupe-circuit, tu ne la changes pas).\n\n"
                f"{salle.contexte_parametres(etat['salle']['parametres'])}\n\n"
                f"Ton dernier choix : {precedent}\n\nLeçons récentes :\n{lecons}\n\n"
+               f"Mémoire de Néo par actif (opérations passées) :\n{memoires}\n\n"
+               f"Fiabilité réelle des agents (avis jugés 24 h plus tard, tous actifs) : {fiab}\n\n"
+               f"Marchés en ce moment : {horaires}. Une action ne s'échange que Bourse ouverte ; le pilote attend "
+               f"l'ouverture pour passer ses ordres.\n\n"
+               f"Titres d'actualité récents (en anglais, Yahoo Finance) — repère les annonces importantes "
+               f"(résultats d'entreprise, procès, rachats…) :\n{actus}\n\n"
+               f"Évite d'empiler des actifs qui évoluent ensemble : le gestionnaire du capital réduira de toute façon "
+               f"les achats trop corrélés à ce qui est déjà détenu.\n\n"
                f"Classement du marché (score = rendement corrigé du risque et de la tendance) :\n{table}")
     texte = neo_trader._appeler(r["modele_fort"], CONSIGNE_STRATEGE, message, jetons=1500, effort="medium")
     choix = _json(texte)

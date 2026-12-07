@@ -209,7 +209,7 @@ function rendreListe() {
     return `<div class="symbole ${s === actif ? "actif" : ""}" data-symbole="${s}">
       <span class="nom">${titre}<button class="retirer" data-retirer="${s}" title="Ne plus suivre">✕</button></span>
       <span class="prix">${a ? prix(a.prix) : "…"}</span>
-      <span class="sous">${sous} ${a ? puce(a.decision_finale || a.decision) : ""}</span>
+      <span class="sous">${sous} ${a ? puce(a.decision_finale || a.decision) : ""}${etat.horaires?.[s] && !etat.horaires[s][0] ? `<span class="ferme-badge" title="${etat.horaires[s][1]}">🌙 fermé</span>` : ""}</span>
       <span class="var ${classe(a?.variation_24h)}">${a ? pct(a.variation_24h) : ""}</span></div>`;
   }).join("") || `<div class="vide">Ajoute un actif ci-dessus.</div>`;
   for (const s of liste) if (!analyseDe(s)) analyseEnFond(s);
@@ -299,11 +299,16 @@ function rendreAnalyse() {
     const v = x.signal, larg = Math.abs(v) * 50;
     const c = v >= 0 ? COULEURS.hausse : COULEURS.baisse;
     const avis = v > 0.1 ? "voit une hausse" : v < -0.1 ? "voit une baisse" : "sans avis";
+    const f = etat.fiabilite?.[a.symbole]?.[x.id];
+    const fg = etat.fiabilite?.["*"]?.[x.id];
+    const fiab = f && f[1] >= 5 ? `a eu raison ${Math.round(f[0] / f[1] * 100)} % du temps ici (${f[1]} avis)`
+      : fg && fg[1] >= 5 ? `a eu raison ${Math.round(fg[0] / fg[1] * 100)} % du temps (${fg[1]} avis, tous actifs)` : "";
     return `<div class="agent" data-aide="agent_${x.id}">
       <div class="haut"><span class="icone">${x.icone}</span><div><div class="nom">${x.nom}</div>
         <div class="source">${estSimple() ? `<span class="phrase-agent">${AGENTS_SIMPLES[x.id] || ""}</span>` : echapper(x.source)}</div></div>
       <span class="valeur ${classe(v)}">${estSimple() ? avis : (v > 0 ? "+" : "") + v.toFixed(2)}</span></div>
       <div class="signal"><i style="left:${v >= 0 ? 50 : 50 - larg}%;width:${larg}%;background:${c}"></i></div>
+      ${fiab ? `<div class="fiab" data-aide="fiabilite">${fiab}</div>` : ""}
       <div class="stats expert"><span>poids <b>${(x.poids * 100).toFixed(0)} %</b></span><span>réussite <b>${(x.validation.reussite * 100).toFixed(0)} %</b></span>
       <span>Sharpe <b>${x.validation.sharpe}</b></span><span>validation <b class="${classe(x.validation.rendement)}">${pct(x.validation.rendement, 1)}</b></span></div></div>`;
   }).join("");
@@ -312,7 +317,31 @@ function rendreAnalyse() {
   const agit = a.risque.turbulence / (a.risque.seuil_turbulence || 1);
   $("r-turb").textContent = estSimple() ? (agit < 0.5 ? "calme" : agit < 1 ? "modérée" : "forte") : `${a.risque.turbulence} / ${Math.round(a.risque.seuil_turbulence)}`;
   $("r-atr").textContent = a.risque.atr_pct ? (a.risque.atr_pct * 100).toFixed(2).replace(".", ",") + " %" : "—";
+  rendreMemoire();
+  chargerActus();
   dessinerGraphe();
+}
+function rendreMemoire() {
+  const s = actif, m = etat?.memoire_actifs?.[s];
+  $("memoire-nom").textContent = nomActif(s);
+  const lecons = (etat?.lecons || []).filter((l) => l.symbole === s).slice(0, 2);
+  const ops = (etat?.ordres || []).filter((o) => o.symbole === s && o.statut === "execute").slice(0, 2);
+  const lignes = [];
+  if (m) lignes.push(`${m.achats} achat(s), ${m.ventes} vente(s)` + (m.ventes ? `, ${m.gagnantes} vente(s) gagnante(s) sur ${m.ventes}, résultat <b class="${classe(m.gain)}">${argent(m.gain, 2)}</b>` : "") + ".");
+  for (const o of ops) lignes.push(`${date(o.date)} : <b class="${o.sens === "achat" ? "hausse" : "baisse"}">${o.sens}</b> — ${echapper(raisonSimple(o))}`);
+  for (const l of lecons) lignes.push(`📖 ${echapper(l.texte.slice(0, 260))}${l.texte.length > 260 ? "…" : ""}`);
+  $("memoire-actif").innerHTML = lignes.map((x) => `<div style="margin-bottom:5px">${x}</div>`).join("")
+    || `<span class="discret">Rien encore : la mémoire se remplit à chaque opération et à chaque leçon sur ${echapper(nomActif(s))}.</span>`;
+}
+async function chargerActus() {
+  const s = actif;
+  if (chargerActus.pour === s && Date.now() - chargerActus.quand < 10 * 60000) return;
+  chargerActus.pour = s; chargerActus.quand = Date.now();
+  $("actus").innerHTML = `<span class="discret">Lecture des actualités…</span>`;
+  const liste = await api(`/trading/actualites/${encodeURIComponent(s)}`).catch(() => []);
+  if (s !== actif) return;
+  $("actus").innerHTML = liste.map((t) => `<a href="${echapper(t.lien)}" target="_blank" rel="noopener noreferrer">${echapper(t.titre)}${t.date ? `<span class="quand">${date(t.date)}</span>` : ""}</a>`).join("")
+    || `<span class="discret">Pas d'actualités trouvées pour ${echapper(nomActif(s))}.</span>`;
 }
 
 // ---------------------------------------------------------------- le graphique en chandeliers ----------
@@ -642,16 +671,33 @@ $("onglets").addEventListener("click", (e) => { const b = e.target.closest("[dat
 function rendreVue() {
   if (!etat) return;
   ({ "v-portefeuille": rendrePortefeuille, "v-ordres": rendreOrdres, "v-debat": rendreDebat, "v-entrainement": rendreEntrainement,
-     "v-lecons": rendreLecons, "v-capital": rendreCapital, "v-moteurs": rendreVueMoteurs, "v-journal": rendreJournal })[vueActive]?.();
+     "v-lecons": rendreLecons, "v-bilan": rendreBilan, "v-capital": rendreCapital, "v-moteurs": rendreVueMoteurs, "v-journal": rendreJournal })[vueActive]?.();
 }
 
+async function chargerComparaison() {
+  if (Date.now() - (chargerComparaison.quand || 0) < 5 * 60000) return;
+  chargerComparaison.quand = Date.now();
+  try { chargerComparaison.donnees = await api("/trading/comparaison"); if (vueActive === "v-portefeuille") rendrePortefeuille(); } catch { /* plus tard */ }
+}
 function ecartCourbe() {
   const v = etat.courbe.map((p) => p[1]).concat(etat.reglages.capital_initial);
   return Math.max(...v) - Math.min(...v);
 }
 function rendrePortefeuille() {
   const pf = etat.portefeuille;
-  dessinerCourbes($("g-capital"), [{ nom: "Capital", couleur: COULEURS.violet, valeurs: etat.courbe.map((p) => p[1]), aire: true }],
+  chargerComparaison();
+  const series = [{ nom: "Tes agents", couleur: COULEURS.violet, valeurs: etat.courbe.map((p) => p[1]), aire: true }];
+  const comp = chargerComparaison.donnees;
+  if (comp && etat.courbe.length > 1) {
+    const cap = etat.reglages.capital_initial, debut = comp.debut;
+    if (comp.spy.length) {
+      const ref = (comp.spy.find((p) => p[0] >= debut) || comp.spy[0])[1];
+      const prixA = (t) => { let v = comp.spy[0][1]; for (const p of comp.spy) { if (p[0] > t) break; v = p[1]; } return v; };
+      series.push({ nom: "Tout sur le S&P 500", couleur: COULEURS.cyan, valeurs: etat.courbe.map((p) => cap * prixA(p[0]) / ref) });
+    }
+    series.push({ nom: "Livret à 3 %", couleur: COULEURS.or, valeurs: etat.courbe.map((p) => cap * Math.pow(1 + comp.livret, Math.max(0, p[0] - debut) / 31557600)) });
+  }
+  dessinerCourbes($("g-capital"), series,
     { base: etat.reglages.capital_initial, format: (v) => argent(v, ecartCourbe() < 50 ? 2 : 0), titre: "Valeur du portefeuille", temps: etat.courbe.map((p) => p[0]),
       vide: "La courbe du capital apparaîtra après les premières décisions." });
   const lignes = pf.positions.map((p) => `<tr><td data-aide="position"><b>${estSimple() ? infoActif(p.symbole).icone + " " + echapper(nomActif(p.symbole)) : p.symbole}</b></td><td class="n">${argent(p.valeur)}</td>
@@ -761,7 +807,10 @@ async function rendreEntrainement() {
 
 function rendreLecons() {
   const l = etat.lecons;
-  $("v-lecons").innerHTML = `<div class="discret" style="margin-bottom:8px">Comme le « Reflector » de TradingAgents : un jour (crypto) ou trois (bourse) après chaque
+  const jour = (etat.apprendre || []).map((x, i) => `<div class="carte-lecon"><div class="titre-lecon">📖 ${i ? "" : "Leçon du jour — "}${echapper(x.titre)}</div>
+    <div class="discret" style="font-size:11px;margin-bottom:4px">${date(x.date)}</div>${echapper(x.texte)}</div>`).slice(0, 3).join("")
+    || `<div class="carte-lecon"><div class="titre-lecon">📖 La leçon du jour</div>Chaque soir, Néo écrit une petite leçon de trading à partir de ce que tes agents ont vraiment fait dans la journée. La première arrivera ce soir si les agents travaillent.</div>`;
+  $("v-lecons").innerHTML = jour + `<div class="discret" style="margin-bottom:8px">Comme le « Reflector » de TradingAgents : un jour (crypto) ou trois (bourse) après chaque
     analyse profonde, Néo Trader IA compare sa décision au résultat réel et en tire une leçon, relue lors des décisions suivantes.</div>` +
     (l.length ? l.map((x) => `<div class="message"><div class="qui">${x.symbole} · ${date(x.date)} · <span class="${classe(x.rendement)}">${pct(x.rendement, 1)}</span></div>${echapper(x.texte)}</div>`).join("")
       : `<div class="vide">Aucune leçon pour l'instant : elles viennent après les premières analyses profondes.</div>`);
@@ -789,6 +838,13 @@ function rendreCapital() {
       <label>IA forte (décisions)<select data-reglage="modele_fort">${options}</select><span class="aide">Le responsable de la recherche et Néo Trader IA (« deep thinking »).</span></label>
       <label class="case-a-cocher" style="flex-direction:row"><input type="checkbox" data-reglage="validation" ${r.validation ? "checked" : ""}> Chaque ordre attend ma validation</label>
     </div>
+    <div class="titre-bloc" style="padding-left:0;margin-top:14px">🔔 Alertes de Néo</div>
+    <div class="reglages">
+      <label class="case-a-cocher" style="flex-direction:row"><input type="checkbox" data-alerte="actif" ${r.alertes?.actif !== false ? "checked" : ""}> Me prévenir quand ça bouge fort</label>
+      <label class="case-a-cocher" style="flex-direction:row"><input type="checkbox" data-alerte="voix" ${r.alertes?.voix !== false ? "checked" : ""}> Néo le dit à voix haute</label>
+      <label>Portefeuille : variation sur 24 h (%)<input type="number" data-alerte="portefeuille" min="0.5" max="50" step="0.5" value="${+((r.alertes?.portefeuille ?? 0.03) * 100).toFixed(1)}"><span class="aide">Au-delà, Néo te prévient (au plus une fois toutes les 6 h).</span></label>
+      <label>Un actif suivi : variation sur 24 h (%)<input type="number" data-alerte="marche" min="1" max="90" step="1" value="${+((r.alertes?.marche ?? 0.08) * 100).toFixed(0)}"><span class="aide">Si un actif s'envole ou chute d'autant (une fois toutes les 12 h par actif).</span></label>
+    </div>
     <div class="titre-bloc" style="padding-left:0;margin-top:14px">Portefeuille simulé</div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <input id="c-initial" type="number" min="100" step="100" value="${r.capital_initial}" style="width:140px">
@@ -798,6 +854,12 @@ function rendreCapital() {
     </div>`;
   for (const s of $("v-capital").querySelectorAll("select[data-reglage]")) s.value = r[s.dataset.reglage];
   $("v-capital").onchange = async (e) => {
+    const al = e.target.closest("[data-alerte]");
+    if (al) {
+      const v = al.type === "checkbox" ? al.checked : Number(al.value) / 100;
+      try { await api("/trading/reglages", { alertes: { [al.dataset.alerte]: v } }); toast("Alerte enregistrée"); } catch (err) { toast(err.message); }
+      return rafraichir();
+    }
     const el = e.target.closest("[data-reglage]");
     if (!el) return;
     const v = el.type === "checkbox" ? el.checked : el.tagName === "SELECT" ? el.value : Number(el.value) / (el.dataset.pct === "true" ? 100 : 1);
@@ -1019,3 +1081,32 @@ $("bouton-mode").addEventListener("click", () => {
 $("bouton-aide").addEventListener("click", ouvrirAide);
 appliquerMode(estSimple());
 if (!localStorage.getItem("trading-visite")) setTimeout(() => visite(0), 2500);
+
+// ---------------------------------------------------------------- le bilan de la semaine ---------------------
+async function rendreBilan() {
+  const zone = $("v-bilan");
+  if (!rendreBilan.jours) rendreBilan.jours = 7;
+  zone.innerHTML = `<div class="discret">Calcul du bilan…</div>`;
+  const b = await api(`/trading/bilan?jours=${rendreBilan.jours}`).catch((e) => ({ erreur: e.message }));
+  if (vueActive !== "v-bilan") return;
+  if (b.erreur) { zone.innerHTML = `<div class="vide">Bilan impossible : ${echapper(b.erreur)}</div>`; return; }
+  const periode = { 1: "aujourd'hui", 7: "cette semaine", 30: "ce mois-ci" }[b.jours] || `sur ${b.jours} jours`;
+  const max = Math.max(1, ...b.actifs.map((a) => Math.abs(a.total)));
+  const comparaison = b.spy === null ? "" : ` Pendant ce temps, le S&P 500 (les 500 plus grandes entreprises américaines) a fait <b class="${classe(b.spy)}">${pct(b.spy)}</b> :
+    tes agents ont fait <b>${b.variation >= b.spy ? "mieux" : "moins bien"}</b> que si tout avait été placé dessus.`;
+  zone.innerHTML = `
+    <div style="display:flex;gap:6px;margin-bottom:10px">${[1, 7, 30].map((j) => `<button class="bouton ${j === b.jours ? "principal" : ""}" data-jours="${j}" style="grid-column:auto">${{ 1: "Jour", 7: "Semaine", 30: "Mois" }[j]}</button>`).join("")}</div>
+    <div class="bilan-resume">${periode[0].toUpperCase() + periode.slice(1)}, ton portefeuille fictif est passé de <b>${argent(b.debut_valeur)}</b> à <b>${argent(b.fin_valeur)}</b>
+      (<b class="${classe(b.variation)}">${pct(b.variation)}</b>), avec ${b.operations} opération(s).${comparaison}
+      ${b.meilleur ? `<br>👍 Meilleur placement : <b>${echapper(nomActif(b.meilleur.symbole))}</b> (${argent(b.meilleur.total, 2)}).` : ""}
+      ${b.pire ? ` 👎 Moins bon : <b>${echapper(nomActif(b.pire.symbole))}</b> (${argent(b.pire.total, 2)}).` : ""}</div>
+    ${b.actifs.map((a) => {
+      const larg = Math.abs(a.total) / max * 50;
+      return `<div class="bilan-ligne"><span>${infoActif(a.symbole).icone} ${echapper(nomActif(a.symbole))}</span>
+        <div class="bilan-barre"><i style="left:${a.total >= 0 ? 50 : 50 - larg}%;width:${larg}%;background:${a.total >= 0 ? COULEURS.hausse : COULEURS.baisse}"></i></div>
+        <b class="n ${classe(a.total)}" style="text-align:right">${argent(a.total, 2)}</b>
+        <div class="bilan-raison">${a.operations} opération(s)${a.latent ? ` · en cours : ${argent(a.latent, 2)} (pas encore vendu)` : ""}${a.raisons.length ? " · " + echapper(a.raisons[0]) : ""}</div></div>`;
+    }).join("") || `<div class="vide">Aucune opération sur la période.</div>`}
+    <div class="discret" style="font-size:11px;margin-top:10px">« En cours » = gain ou perte sur ce qui est encore détenu : il peut encore changer tant que ce n'est pas vendu.</div>`;
+  zone.onclick = (e) => { const j = e.target.closest("[data-jours]"); if (j) { rendreBilan.jours = Number(j.dataset.jours); rendreBilan(); } };
+}

@@ -437,6 +437,9 @@ OUTILS = [
         },
     },
 ]
+from neo.trading import vocal as trading_vocal
+OUTILS.append(trading_vocal.OUTIL)                # Néo Trading : portefeuille, pourquoi, avis, bilan, leçon…
+
 # Une tâche automatique ne contrôle jamais le PC, ses fichiers ni les agents
 OUTILS_INTERDITS_AUTO = {"pc", "fichiers", "agents", "voix", "fin_conversation", "pas_pour_moi", "orchestrateur"}
 _question_en_cours = None                    # la dernière question de Florian (pour sauvegarder la discussion)
@@ -649,6 +652,10 @@ def _executer_outil(bloc, automatique=False):
     resultat = {"type": "tool_result", "tool_use_id": bloc.id}
     if automatique and bloc.name in OUTILS_INTERDITS_AUTO:     # double sécurité
         return {**resultat, "is_error": True, "content": "Outil interdit pendant une tâche automatique."}
+
+    if bloc.name == "trading":
+        texte, erreur = trading_vocal.executer(bloc.input if isinstance(bloc.input, dict) else {}, automatique)
+        return {**resultat, "content": texte, **({"is_error": True} if erreur else {})}
 
     if bloc.name == "orchestrateur":
         entree = bloc.input if isinstance(bloc.input, dict) else {}

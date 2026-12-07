@@ -235,6 +235,23 @@
     /* ---- débutants : mode Simple, aide, En bref, visite ---- */
     body.simple .expert { display: none !important; }
     #positions td.n { white-space: nowrap; }
+    #memoire-actif, #actus { padding: 0 14px 10px; font-size: 12px; line-height: 1.5; color: #c9c6ef; }
+    #actus a { display: block; color: #d9d6ff; text-decoration: none; padding: 4px 0; border-bottom: 1px solid rgba(169, 139, 255, 0.1); }
+    #actus a:hover { color: #fff; }
+    #actus .quand { color: #6e6b95; font-size: 10.5px; margin-left: 4px; }
+    .ferme-badge { font-size: 9.5px; padding: 1px 5px; border-radius: 6px; margin-left: 4px; color: #a3a0c8; border: 1px solid rgba(163, 160, 200, 0.35); }
+    .fiab { font-size: 10.5px; color: #8b88ad; margin-top: 3px; }
+    .bilan-resume { font-size: 14px; line-height: 1.6; margin-bottom: 12px; }
+    .bilan-ligne { display: grid; grid-template-columns: 170px 1fr 90px; gap: 10px; align-items: center; padding: 6px 0;
+      border-bottom: 1px solid rgba(169, 139, 255, 0.08); font-size: 12.5px; }
+    .bilan-barre { position: relative; height: 12px; background: rgba(255, 255, 255, 0.03); border-radius: 6px; }
+    .bilan-barre i { position: absolute; top: 0; bottom: 0; border-radius: 6px; }
+    .bilan-barre::after { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: rgba(163, 160, 200, 0.4); }
+    .bilan-raison { grid-column: 1 / -1; font-size: 11.5px; color: #8b88ad; margin-top: -2px; }
+    .carte-lecon { padding: 12px 14px; border-radius: 10px; margin-bottom: 12px; line-height: 1.55;
+      background: linear-gradient(135deg, rgba(255, 198, 92, 0.1), rgba(124, 92, 255, 0.08)); border: 1px solid rgba(255, 198, 92, 0.3); }
+    .carte-lecon .titre-lecon { font-weight: 600; color: #ffd98a; margin-bottom: 4px; }
+    #en-bref .lien-lecon { color: #ffd98a; cursor: pointer; text-decoration: underline dotted; }
     .symbole .nom { overflow: hidden; text-overflow: ellipsis; }
     #bouton-mode, #bouton-aide { white-space: nowrap; }
     [data-aide] { cursor: help; }
@@ -377,6 +394,10 @@
       <div class="case" data-aide="turbulence"><small>Agitation</small><b id="r-turb">—</b></div>
       <div class="case" data-aide="atr"><small>Volatilité</small><b id="r-atr">—</b></div>
     </div>
+    <div class="titre-bloc" data-aide="memoire">Ce que Néo a retenu <span class="droite discret" id="memoire-nom"></span></div>
+    <div id="memoire-actif"></div>
+    <div class="titre-bloc">Dernières nouvelles <span class="droite discret">Yahoo Finance · en anglais</span></div>
+    <div id="actus"></div>
   </aside>
 
   <section id="salle" class="bloc">
@@ -425,7 +446,8 @@
       <button data-vue="v-ordres">Opérations <span class="compte" id="nb-attente" hidden></span></button>
       <button data-vue="v-debat" data-aide="debat">Débat IA</button>
       <button data-vue="v-entrainement" class="expert">Entraînement</button>
-      <button data-vue="v-lecons" data-aide="lecon">Leçons</button>
+      <button data-vue="v-bilan">📅 Bilan</button>
+      <button data-vue="v-lecons" data-aide="lecon">📖 Leçons</button>
       <button data-vue="v-capital">🛡 Limites & sécurité</button>
       <button data-vue="v-moteurs" class="expert">Moteurs</button>
       <button data-vue="v-journal" class="expert">Journal</button>
@@ -440,6 +462,7 @@
       <div class="mini-graphe"><canvas id="g-validation"></canvas></div>
       <div class="colonne" id="entrainement" style="width: 470px"></div>
     </div>
+    <div class="vue" id="v-bilan"></div>
     <div class="vue" id="v-lecons"></div>
     <div class="vue" id="v-capital"></div>
     <div class="vue" id="v-moteurs"></div>

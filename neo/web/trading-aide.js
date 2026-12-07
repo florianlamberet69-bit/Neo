@@ -71,6 +71,10 @@ const GLOSSAIRE = {
   entrainement: ["Entraînement", "Les agents testent leurs règles sur l'historique des prix, puis on vérifie sur une période qu'ils n'ont jamais vue, pour éviter qu'ils se trompent en « apprenant par cœur »."],
   sharpe: ["Ratio de Sharpe", "Le gain obtenu par rapport au risque pris. Au-dessus de 1 : bien. Négatif : la stratégie a perdu de l'argent."],
   debat: ["Débat IA", "Plusieurs IA jouent des rôles (optimiste, pessimiste, prudent…), cherchent les actualités, débattent puis Néo Trader IA tranche. Plus lent et payant, mais plus réfléchi."],
+  memoire: ["Mémoire de Néo", "Ce que Néo a retenu sur cet actif : ses opérations passées, ce qu'elles ont rapporté, et les leçons tirées. Le Stratège et les agents qui débattent la relisent avant de décider."],
+  correlation: ["Corrélation", "Deux actifs « corrélés » montent et baissent en même temps. En avoir plusieurs, c'est comme n'en avoir qu'un : le gestionnaire du capital réduit donc ces achats."],
+  horaires: ["Horaires des Bourses", "Les actions ne s'échangent que Bourse ouverte (Paris 9 h – 17 h 30, New York 15 h 30 – 22 h heure française, en semaine). Les cryptos, elles, s'échangent jour et nuit."],
+  fiabilite: ["Fiabilité d'un agent", "24 h après chaque avis, Néo regarde si le prix est allé dans le sens annoncé. Le pourcentage = combien de fois l'agent a eu raison."],
   lecon: ["Leçons", "Quelques jours après une décision, Néo compare ce qu'il avait prévu à ce qui s'est vraiment passé, et en retient une leçon."],
   salle: ["Salle des agents", "Un salon de discussion où les agents parlent entre eux et avec toi. Tu peux leur poser des questions, comme dans un groupe."],
   agent_tendance: ["Agent Tendance", "Il suit le mouvement : si le prix monte depuis un moment, il pense que ça va continuer."],
@@ -117,6 +121,8 @@ function raisonSimple(o) {
   if (/^Stop suiveur/.test(r)) return "Filet de sécurité : le prix avait trop reculé depuis son plus haut, vendu pour limiter la perte.";
   if (/^Coupe-circuit/.test(r)) return "Coupe-circuit : le portefeuille avait trop perdu, tout a été vendu par sécurité.";
   if (/retiré de la liste/.test(r)) return "Le Stratège ne voulait plus suivre cet actif : revendu.";
+  const frein = r.match(/; ((?:évolue|ressemble)[^;]*)$/);
+  if (frein && o.sens === "achat") return raisonSimple({ ...o, raison: r.replace(frein[0], "") }) + " Achat réduit : il " + frein[1].replace(/^évolue/, "évolue").replace(/ : achat (très )?réduit$/, "") + ".";
   if (/salle des agents/.test(r)) return "Décidé par Néo Trader IA pendant une discussion dans la salle des agents.";
   if (/^Ordre manuel/.test(r)) return "Ordre passé par toi.";
   const m = r.match(/score ([+-]?\d+[.,]\d+)/);
@@ -154,6 +160,8 @@ function rendreEnBref() {
   }
   const dernier = etat.ordres.find((o) => o.statut === "execute");
   if (dernier) phrases.push(`Dernière opération (${date(dernier.execute_le || dernier.date)}) : <b class="${dernier.sens === "achat" ? "hausse" : "baisse"}">${dernier.sens === "achat" ? "achat" : "vente"}</b> de ${argent(dernier.montant)} de ${nomActif(dernier.symbole)}.`);
+  const lecon = etat.apprendre?.[0];
+  if (lecon && Date.now() / 1000 - lecon.date < 36 * 3600) phrases.push(`<span class="lien-lecon" onclick="ouvrirVue('v-lecons')">📖 Leçon du jour : ${echapper(lecon.titre)}</span>`);
   zone.innerHTML = `<span class="titre-bref">En bref</span> ${phrases.join(" ")}`;
 }
 
@@ -167,8 +175,10 @@ function expliquerDecision(a) {
     : `n'ont <b>pas d'avis net</b> sur ${info.nom}`;
   const risque = a.risque.facteur >= 0.8 ? "calme" : a.risque.facteur >= 0.5 ? "un peu agité" : "très agité : ils restent prudents";
   const part = a.conviction_finale * etat.reglages.max_par_actif * 100;
+  const h = etat.horaires?.[a.symbole];
   return `Les agents ${avis}. ${pour} sur ${a.agents.length} voient une hausse, ${contre} une baisse. Le marché est ${risque}.` +
-    (part >= 0.5 ? ` Ils y mettraient environ <b>${part.toFixed(0)} %</b> de ton capital.` : " Ils n'y mettraient rien pour l'instant.");
+    (part >= 0.5 ? ` Ils y mettraient environ <b>${part.toFixed(0)} %</b> de ton capital.` : " Ils n'y mettraient rien pour l'instant.") +
+    (h && !h[0] ? ` <span data-aide="horaires">🌙 ${h[1]} : ils attendront l'ouverture pour agir.</span>` : "");
 }
 const AGENTS_SIMPLES = {
   tendance: "suit la tendance", momentum: "repère l'accélération", contrarien: "va à contre-courant",

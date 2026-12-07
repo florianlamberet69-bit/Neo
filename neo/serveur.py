@@ -671,6 +671,18 @@ def _annoncer_rappel(rdv):
         _occupe.release()
 
 
+def _annoncer_alerte_trading(texte):
+    """Néo dit une alerte de Néo Trading (seulement s'il ne parle pas déjà ; 1 minute d'attente au plus)."""
+    if not _occupe.acquire(timeout=60):
+        return
+    try:
+        voix.dire("Alerte trading : " + texte, sous_titre=False)
+        voix.attendre_fin()
+    finally:
+        evenements.emettre("etat", etat="ecoute" if _micro_actif.is_set() else "veille")
+        _occupe.release()
+
+
 @app.get("/historique")
 def historique():
     return jsonify(memoire.messages_recents(_historique))
@@ -1411,6 +1423,25 @@ def trading_valider(ident):
     return jsonify(o) if o else (jsonify(erreur="Ordre introuvable ou déjà traité."), 404)
 
 
+@app.get("/trading/actualites/<symbole>")
+def trading_actualites(symbole):
+    return jsonify(trading.actualites(_symbole(symbole)))
+
+
+@app.get("/trading/comparaison")
+def trading_comparaison():
+    return jsonify(trading.comparaison())
+
+
+@app.get("/trading/bilan")
+def trading_bilan():
+    try:
+        jours = min(90, max(1, int(request.args.get("jours", 7))))
+    except ValueError:
+        jours = 7
+    return jsonify(trading.bilan(jours))
+
+
 @app.post("/trading/autonome")
 def trading_autonome():
     d = request.get_json(silent=True) or {}
@@ -1489,5 +1520,6 @@ def lancer():
     voix.prechauffer()                    # la sortie audio de la voix en flux, ouverte à l'avance
     threading.Thread(target=agents.boucle, daemon=True, args=(
         lambda t: threading.Thread(target=_executer_tache, args=(t,), daemon=True).start(),)).start()
+    trading.annonceur = _annoncer_alerte_trading
     threading.Thread(target=trading.boucle, daemon=True).start()   # Néo Trading : pilote automatique, leçons
     app.run(host=HOTE, port=PORT, threaded=True)

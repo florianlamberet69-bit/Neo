@@ -18,7 +18,7 @@ import uuid
 from neo import config, memoire
 from neo.trading import agents as ag
 from neo.trading import autonome as autonome_mod
-from neo.trading import capital, marche, moteurs, neo_trader, quant, salle
+from neo.trading import capital, extras, marche, moteurs, neo_trader, quant, salle
 
 FICHIER = config.DOSSIER_DATA / "trading.json"
 _verrou = threading.RLock()
@@ -35,7 +35,9 @@ REGLAGES = {
     "modele_rapide": "claude-haiku-5-5", "modele_fort": "claude-sonnet-5-5",
     "moteurs": {"freqtrade": True, "hummingbot": False, "lean": False},
     "poches": {"neo": 0.8, "hummingbot": 0.0, "reserve": 0.2},
+    "alertes": dict(extras.SEUILS_ALERTES),
 }
+annonceur = None                           # fonction(texte) branchée par le serveur : Néo dit les alertes
 
 
 def _neuf():
@@ -165,6 +167,7 @@ def analyser(symbole, intervalle=None, avec_graphique=True):
         for x in etat["analyses"][_cle(symbole, intervalle)]["agents"]:
             x.pop("historique", None)
         etat["analyses"][_cle(symbole, intervalle)]["risque"] = {k: v for k, v in a["risque"].items() if k != "historique"}
+        extras.noter_avis(etat, a)
         _ecrire(etat)
     if not avec_graphique:
         a.pop("graphique", None)
@@ -177,8 +180,18 @@ def _portefeuille_texte(etat, symbole):
     pos = pf["positions"].get(symbole)
     detail = (f"position {pos['qte']:.6g} unités à {pos['prix_moyen']:.6g} de prix moyen "
               f"({pos['qte'] * pos['prix'] / total:.0%} du capital)") if pos else "aucune position"
-    return (f"Portefeuille simulé : {total:,.0f} {etat['reglages']['devise']} au total, {pf['cash']:,.0f} en liquidités ; "
-            f"sur {symbole} : {detail}. Part maximale par actif : {etat['reglages']['max_par_actif']:.0%}.")
+    texte = (f"Portefeuille simulé : {total:,.0f} {etat['reglages']['devise']} au total, {pf['cash']:,.0f} en liquidités ; "
+             f"sur {symbole} : {detail}. Part maximale par actif : {etat['reglages']['max_par_actif']:.0%}.")
+    memoire = extras.memoire_texte(etat, symbole)
+    if memoire:
+        texte += f"\nMémoire de Néo sur {symbole} : {memoire}"
+    fiab = extras.fiabilite_texte(etat, symbole)
+    if fiab:
+        texte += f"\nFiabilité réelle des agents sur {symbole} (avis jugés 24 h plus tard) : {fiab}"
+    ouvert, pourquoi = extras.ouvert(symbole)
+    if not ouvert:
+        texte += f"\nAttention : {pourquoi} pour {symbole} en ce moment."
+    return texte
 
 
 def _debattre(symbole, intervalle, etape):
@@ -253,6 +266,7 @@ def _executer(etat, ordre):
             ordre["moteur"] = "simulation"
             ordre["remarque"] = f"Freqtrade indisponible, exécuté en simulation : {e}"
     capital.executer_simulation(etat, ordre)          # le registre du gestionnaire du capital suit toujours
+    extras.memoriser_ordre(etat, ordre)
     if ordre["statut"] == "execute":
         _journal(etat, f"{ordre['sens'].capitalize()} {ordre['symbole']} : {ordre['montant']:,.2f} à {ordre['prix_execute']:.6g} "
                        f"({ordre['moteur']}). {ordre['raison']}")
@@ -263,12 +277,27 @@ def _executer(etat, ordre):
 def decider(symbole, intervalle=None, forcer_validation=False):
     """Néo Trader IA décide, le gestionnaire du capital dimensionne, l'ordre part (ou attend ta validation)."""
     a = analyser(symbole, intervalle, avec_graphique=False)
+    ouvert, pourquoi = extras.ouvert(symbole)
+    if not ouvert:                                     # pas d'ordre quand la Bourse est fermée : le prix n'est pas réel
+        a["ferme"] = pourquoi
+        return {"analyse": a, "ordre": None}
+    frein, explication = (1.0, None)
+    if a["score_final"] > 0:
+        try:
+            frein, explication = extras.frein_correlation(symbole, charger()["portefeuille"])
+        except Exception:
+            pass
+    if frein < 1:
+        a["risque"]["facteur"] = round(a["risque"]["facteur"] * frein, 3)
+        a["frein"] = explication
     with _verrou:
         etat = charger()
         actifs = moteurs.actifs() if etat["reglages"]["moteurs"].get("freqtrade") else set()
         if capital.verifier_drawdown(etat):
             _journal(etat, "COUPE-CIRCUIT : le portefeuille a perdu plus que la limite. Tout est vendu, pilote arrêté.", "alerte")
         ordre = capital.proposer(etat, a, a["score_final"], a["origine"], actifs)
+        if ordre and explication and ordre["sens"] == "achat":
+            ordre["raison"] += f" ; {explication}"
         if ordre:
             if etat["reglages"]["validation"] or etat["reglages"]["mode"] != "simulation" or forcer_validation:
                 ordre["statut"] = "en_attente"
@@ -343,6 +372,14 @@ def modifier_reglages(champs):
             for k in r["moteurs"]:
                 if k in champs["moteurs"]:
                     r["moteurs"][k] = bool(champs["moteurs"][k])
+        if isinstance(champs.get("alertes"), dict):
+            al = r.setdefault("alertes", dict(extras.SEUILS_ALERTES))
+            for k in ("actif", "voix"):
+                if k in champs["alertes"]:
+                    al[k] = bool(champs["alertes"][k])
+            for k, (mini, maxi) in {"portefeuille": (0.005, 0.5), "marche": (0.01, 0.9)}.items():
+                if k in champs["alertes"]:
+                    al[k] = min(maxi, max(mini, float(champs["alertes"][k])))
         if champs.get("mode") == "reel":
             raise ValueError("Le mode réel n'est pas encore branché : il faudra connecter un exchange (clés API) "
                              "et chaque ordre demandera ta validation.")
@@ -383,7 +420,95 @@ def vue():
                    for k, a in ag.AGENTS.items()],
         "suggestions": marche.SUGGESTIONS, "intervalles": marche.INTERVALLES,
         "autonome": autonome_mod.vue(etat),
+        "fiabilite": etat.get("fiabilite", {}), "memoire_actifs": etat.get("memoire_actifs", {}),
+        "horaires": {s: extras.ouvert(s) for s in set(etat["reglages"]["liste"]) | set(pf["positions"])},
+        "apprendre": etat.get("apprendre", [])[-10:][::-1],
     }
+
+
+def actualites(symbole):
+    return extras.actualites(symbole, 6)
+
+
+def comparaison():
+    return extras.comparaison(charger())
+
+
+def bilan(jours=7):
+    return extras.bilan(charger(), jours)
+
+
+def _lecon_cloture(c, modele):
+    o = c.get("ouverture") or {}
+    duree = (c["date"] - o["date"]) / 86400 if o.get("date") else None
+    return neo_trader._appeler(
+        modele, "Tu tires une leçon courte (2 à 3 phrases, en français simple) d'une position qui vient d'être fermée "
+                "par les agents de trading (argent fictif) : ce qui a marché ou non, et ce qu'il faudra refaire ou "
+                "éviter la prochaine fois sur cet actif." + neo_trader.SANS_OUTILS,
+        f"Actif : {extras.nom(c['symbole'])} ({c['symbole']}). Gain ou perte : {c['gain']:+,.2f}. "
+        + (f"Durée : {duree:.1f} jours. " if duree is not None else "")
+        + f"Ouverte parce que : {o.get('raison', 'inconnu')}. Fermée parce que : {c['fermeture']}.",
+        jetons=500, effort="low")
+
+
+def taches_du_jour():
+    """Toutes les heures : juger les avis des agents, tirer les leçons des positions fermées, la leçon du jour."""
+    with _verrou:
+        etat = charger()
+        if "memoire_actifs" not in etat:                # première fois : reconstruite depuis l'historique
+            etat["memoire_actifs"] = {}
+            for o in etat["ordres"]:
+                extras.memoriser_ordre(etat, o, cloture=False)
+        extras.juger_avis(etat)
+        _ecrire(etat)
+    etat = charger()
+    for c in [c for c in etat.get("clotures", []) if not c["faite"]][:2]:
+        try:
+            texte = _lecon_cloture(c, etat["reglages"]["modele_rapide"])
+        except Exception as e:
+            print("Néo Trading — leçon de clôture impossible :", e)
+            continue
+        with _verrou:
+            e2 = charger()
+            for x in e2.get("clotures", []):
+                if x["symbole"] == c["symbole"] and x["date"] == c["date"]:
+                    x["faite"] = True
+            e2["lecons"].append({"date": time.time(), "symbole": c["symbole"], "texte": texte,
+                                 "rendement": None, "type": "cloture"})
+            del e2["lecons"][:-60]
+            _ecrire(e2)
+    etat = charger()
+    derniere = (etat.get("apprendre") or [{"date": 0}])[-1]["date"]
+    actif = etat["reglages"]["pilote"] or autonome_mod.etat_autonome(etat)["actif"]
+    if actif and time.time() - derniere > 20 * 3600 and time.localtime().tm_hour >= 17:
+        try:
+            l = extras.lecon_du_jour(etat, neo_trader._appeler, etat["reglages"]["modele_rapide"])
+        except Exception as e:
+            print("Néo Trading — leçon du jour impossible :", e)
+            return
+        with _verrou:
+            e2 = charger()
+            e2.setdefault("apprendre", []).append(l)
+            del e2["apprendre"][:-60]
+            _journal(e2, f"Leçon du jour : {l['titre']}")
+            _ecrire(e2)
+
+
+def verifier_alertes():
+    with _verrou:
+        etat = charger()
+        messages = extras.alertes_a_lancer(etat)
+        if messages:
+            for m in messages:
+                _journal(etat, "Alerte : " + m, "alerte")
+            _ecrire(etat)
+    if messages:
+        from neo import evenements
+        voix = etat["reglages"]["alertes"].get("voix")
+        for m in messages:
+            evenements.emettre("info", message="📈 Néo Trading : " + m)
+            if voix and annonceur:
+                threading.Thread(target=annonceur, args=(m,), daemon=True).start()
 
 
 # ---------------------------------------------------------------- le mode autonome -------------------------
@@ -543,9 +668,13 @@ def tour_complet():
 
 def boucle():
     """Tourne en fond pendant que Néo est lancé."""
-    derniere_reflexion = 0
+    derniere_reflexion = derniere_heure = 0
     while True:
         try:
+            verifier_alertes()
+            if time.time() - derniere_heure > 3600:
+                derniere_heure = time.time()
+                taches_du_jour()
             etat = charger()
             r = etat["reglages"]
             autonome_mod.cycle(sys.modules[__name__])
