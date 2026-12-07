@@ -216,12 +216,12 @@ function dessinerTrou(t) {
   }
   // d) des pulsations dorées qui partent du centre, seulement quand il parle
   if (etatActuel === "parole") {
-    impulsion -= dt * 0.8;
+    impulsion -= dt * 0.4;                                      // une pulsation toutes les 2,5 s
     if (impulsion <= 0) { pulsations.push({ k: 0.15, couleur: OR }); impulsion = 1; }
   } else impulsion = 0.3;                                       // (la 1re onde part peu après le début de la parole)
   for (let i = pulsations.length - 1; i >= 0; i--) {
     const pu = pulsations[i];
-    pu.k += dt * 0.32;
+    pu.k += dt * 0.2;
     if (pu.k > 1) { pulsations.splice(i, 1); continue; }
     const r = horizon * pu.k, force = Math.sin(Math.PI * pu.k);
     const anneauP = ctx.createRadialGradient(centreX, centreY, r * 0.82, centreX, centreY, r);
@@ -312,20 +312,22 @@ let ampleur = 3, t = 0;
 
 function dessinerOnde() {
   const etatActuel = noyauVisuel.className;
-  ampleur += ((AMPLEUR[etatActuel] ?? 3) - ampleur) * 0.08;   // change en douceur, pas d'un coup
-  t += etatActuel === "reflexion" ? 0.25 : 0.08;              // plus rapide quand il réfléchit
+  // quand il parle, la hauteur suit le volume réel de sa voix (syllabes, pauses) au lieu d'osciller toute seule
+  const cible = etatActuel === "parole" && window.niveauVoixNeo !== undefined ? 3 + 18 * window.niveauVoixNeo : (AMPLEUR[etatActuel] ?? 3);
+  ampleur += (cible - ampleur) * 0.12;                        // change en douceur, pas d'un coup
+  t += etatActuel === "reflexion" ? 0.12 : etatActuel === "parole" ? 0.035 : 0.04;
   const l = onde.width, h = onde.height;
   octx.clearRect(0, 0, l, h);
   octx.strokeStyle = etatActuel === "parole" ? "#ffc65c" : "#00e5ff";
   octx.shadowColor = octx.strokeStyle;
   octx.shadowBlur = 8;
-  for (let couche = 0; couche < 3; couche++) {                // 3 vagues superposées
-    octx.globalAlpha = 1 - couche * 0.3;
+  for (let couche = 0; couche < 2; couche++) {                // 2 vagues superposées
+    octx.globalAlpha = 1 - couche * 0.45;
     octx.beginPath();
     for (let x = 0; x <= l; x += 4) {
       const bord = Math.sin(Math.PI * x / l);                 // la vague s'aplatit sur les côtés
-      const variation = 0.6 + 0.4 * Math.sin(t * 3.1 + couche);
-      const y = h / 2 + Math.sin(x * 0.04 + t + couche * 2) * ampleur * bord * variation;
+      const variation = 0.75 + 0.25 * Math.sin(t * 1.3 + couche);
+      const y = h / 2 + Math.sin(x * 0.025 + t + couche * 2) * ampleur * bord * variation;
       if (x === 0) octx.moveTo(x, y); else octx.lineTo(x, y);
     }
     octx.stroke();

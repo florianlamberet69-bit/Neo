@@ -216,7 +216,7 @@ li { padding: 6px 0; border-bottom: 1px dashed rgba(0, 229, 255, 0.12); animatio
 #p-liens, [data-fenetre="p-liens"] { --accent: var(--cyan); }
 #p-livres, [data-fenetre="p-livres"] { --accent: var(--sable); }
 #p-recettes, [data-fenetre="p-recettes"] { --accent: var(--peche); }
-#p-histoires, [data-fenetre="p-histoires"] { --accent: var(--rose, #ff8fc7); }
+#p-histoires, [data-fenetre="p-histoires"], #p-inventeur, [data-fenetre="p-inventeur"] { --accent: var(--rose, #ff8fc7); }
 #p-discussions, [data-fenetre="p-discussions"] { --accent: var(--lavande); }
 #p-assistants, [data-fenetre="p-assistants"] { --accent: var(--magenta); }
 #p-automatiques, [data-fenetre="p-automatiques"] { --accent: var(--corail); }
@@ -1041,3 +1041,42 @@ body[data-etat="parole"] #onde { opacity: 1; }
 .conteur-case { justify-content: flex-start; text-align: left; }
 .conteur-case input[type=checkbox] { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
 .conteur-cases .conteur-champ input[type=time] { width: 120px; }
+
+/* Agents › Inventeur d'histoires : la fenêtre et son répertoire */
+#p-inventeur { width: 860px; height: 640px; }
+#p-inventeur .outil-contenu { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+#p-inventeur :is(input:not([type=checkbox]), select, textarea) { box-sizing: border-box; min-width: 0; padding: 5px 8px;
+  font-family: "Segoe UI", sans-serif; font-size: 13px; letter-spacing: 0; color: var(--texte); color-scheme: dark;
+  outline: none; background: rgba(0, 10, 16, 0.8); border: 1px solid var(--cyan-doux); }
+#p-inventeur :is(input, select, textarea):focus { border-color: var(--accent); }
+#p-inventeur select option { background: var(--fond); }
+#p-inventeur .conteur-champ :is(input, select, textarea) { width: 100%; }
+#p-inventeur .fiches-bouton.actif { border-color: var(--accent); color: var(--accent); }
+.conteur-cible { max-width: 170px; }
+.conteur-parametres { padding: 4px 10px 10px; border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: 8px; background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.conteur-repertoire { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 10px; flex: 1; min-height: 260px; }
+.conteur-dossiers { display: flex; flex-direction: column; gap: 3px; padding-right: 8px;
+  border-right: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); }
+.conteur-titre { font-size: 10px; letter-spacing: 2px; opacity: 0.6; margin-bottom: 4px; }
+.conteur-dossier { display: flex; align-items: center; gap: 4px; padding: 5px 7px; border-radius: 6px; cursor: pointer;
+  font-size: 12px; border: 1px solid transparent; }
+.conteur-dossier .nom { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conteur-dossier .compte { font-size: 10px; opacity: 0.6; }
+.conteur-dossier .petit { display: none; padding: 0 5px; font-size: 10px; }
+.conteur-dossier:hover .petit { display: inline-block; }
+.conteur-dossier:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.conteur-dossier.actif { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.conteur-dossier.survol { border-style: dashed; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.conteur-nouveau { margin-top: 6px; font-size: 10px; }
+.conteur-histoires { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+.conteur-histoire { padding: 8px 10px; border-radius: 8px; cursor: grab;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); background: rgba(0, 10, 16, 0.45); }
+.conteur-histoire.glisse { opacity: 0.4; }
+.conteur-histoire.racontee { opacity: 0.75; }
+.conteur-histoire .titre { font-weight: 600; color: var(--accent); }
+.conteur-histoire .meta { font-size: 10px; opacity: 0.65; margin: 2px 0 4px; }
+.conteur-histoire .resume { font-size: 12px; line-height: 1.4; opacity: 0.9; }
+.conteur-histoire .actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.conteur-histoire .actions select { max-width: 170px; padding: 2px 6px; font-size: 11px; }
+.conteur-histoire .actions .bouton-liseuse { position: static; opacity: 0.8; border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); padding: 3px 8px; }

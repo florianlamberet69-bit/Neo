@@ -109,6 +109,8 @@ DEFAUTS = {
     "longueur": "courte", "categorie": "histoire du soir pour s'endormir", "format": "conte avec « Il était une fois »",
     "ton": "doux et apaisant (pour dormir)", "auteur": "varier", "classique": "", "theme": "", "age": "",
     "personnages": "", "morale": "", "consignes": "", "serie": False,
+    "infos": "",                                  # ce qu'il doit savoir sur Ange (âge, goûts, peurs, doudou…)
+    "dossiers": ["Histoires du soir", "Aventures", "Favorites"], "dossier_cible": "",
     "auto": {"actif": False, "heure": "19:30", "lire": False, "varier": True},
     "dernier_auto": "", "historique_auteurs": [],
 }
@@ -139,7 +141,9 @@ def modifier(champs):
         for k in ("longueur", "categorie", "format", "ton", "auteur"):
             if isinstance(champs.get(k), str):
                 d[k] = champs[k].strip()[:120]
-        for k in ("classique", "theme", "age", "personnages", "morale", "consignes"):
+        if isinstance(champs.get("dossier_cible"), str):
+            d["dossier_cible"] = champs["dossier_cible"] if champs["dossier_cible"] in d["dossiers"] else ""
+        for k in ("classique", "theme", "age", "personnages", "morale", "consignes", "infos"):
             if isinstance(champs.get(k), str):
                 d[k] = champs[k].strip()[:1500]
         if "serie" in champs:
@@ -156,13 +160,62 @@ def modifier(champs):
 
 
 def _infos_assistant():
-    """« Ce qu'il doit savoir » du Conteur (rempli dans Agents › Assistants)."""
+    """« Ce qu'il doit savoir » sur Ange (rempli dans les paramètres de l'Inventeur d'histoires)."""
+    return (charger().get("infos") or "").strip()
+
+
+# ---------------------------------------------------------------- le répertoire : des dossiers pour classer -----
+
+def histoires():
     try:
-        from neo import agents
-        a = agents.trouver_assistant("Conteur")
-        return (a or {}).get("infos", "").strip()
+        return fiches.charger("biblio", "histoires")
     except Exception:
-        return ""
+        return []
+
+
+def _signaler():
+    evenements.emettre("fiches_modifiees", section="biblio", categorie="histoires")
+
+
+def dossier(action, nom="", nouveau=""):
+    """Créer, renommer ou supprimer un dossier (ses histoires reviennent dans « Non classées »)."""
+    nom, nouveau = " ".join(str(nom).split())[:60], " ".join(str(nouveau).split())[:60]
+    with _verrou:
+        d = charger()
+        if action == "creer":
+            if not nom or nom in d["dossiers"]:
+                raise ValueError("Ce dossier existe déjà." if nom else "Donne un nom au dossier.")
+            d["dossiers"].append(nom)
+        elif action == "renommer":
+            if nom not in d["dossiers"] or not nouveau or nouveau in d["dossiers"]:
+                raise ValueError("Renommage impossible (nom vide ou déjà pris).")
+            d["dossiers"][d["dossiers"].index(nom)] = nouveau
+            if d["dossier_cible"] == nom:
+                d["dossier_cible"] = nouveau
+        elif action == "supprimer":
+            if nom not in d["dossiers"]:
+                raise ValueError("Dossier introuvable.")
+            d["dossiers"].remove(nom)
+            if d["dossier_cible"] == nom:
+                d["dossier_cible"] = ""
+        else:
+            raise ValueError("Action inconnue.")
+        _ecrire(d)
+    if action in ("renommer", "supprimer"):
+        for h in histoires():
+            if h.get("dossier") == nom:
+                fiches.modifier("biblio", "histoires", h["id"], {"dossier": nouveau if action == "renommer" else ""})
+        _signaler()
+    return charger()["dossiers"]
+
+
+def classer(identifiant, nom_dossier):
+    if nom_dossier and nom_dossier not in charger()["dossiers"]:
+        raise ValueError("Dossier introuvable.")
+    _, erreur = fiches.modifier("biblio", "histoires", identifiant, {"dossier": nom_dossier or ""})
+    if erreur:
+        raise ValueError(erreur)
+    _signaler()
 
 
 def _histoires_passees(n=12):
@@ -239,7 +292,7 @@ def creer(demande="", d=None, auto=False):
     fiche = {"titre": titre[:300], "date": date.today().isoformat(), "longueur": "longue" if mots >= 1800 else
              "moyenne" if mots >= 1000 else "courte", "personnages": champ("PERSONNAGES")[:300],
              "resume": f"{champ('RÉSUMÉ') or champ('RESUME')}\n(À la manière de {auteur} · {d['categorie']})",
-             "contenu": (corps or texte).strip(), "racontee": False}
+             "contenu": (corps or texte).strip(), "racontee": False, "dossier": d.get("dossier_cible") or ""}
     _, erreur = fiches.ajouter("biblio", "histoires", fiche, auteur="neo")
     if erreur:
         raise ValueError(erreur)
@@ -278,7 +331,7 @@ def creer_en_fond(demande=""):
 
 
 def etat():
-    return {"reglages": charger(), "options": options(), "en_cours": _en_cours.is_set()}
+    return {"reglages": charger(), "options": options(), "en_cours": _en_cours.is_set(), "histoires": histoires()}
 
 
 def _boucle():

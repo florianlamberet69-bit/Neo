@@ -584,10 +584,10 @@
         p.x += sign(p.x) * min(uSourcil, 0.0) * 0.014 * interieur;
       }
       if (type > 4.5 && type < 5.5)                                     // le sol ondule avec la voix
-        p.y += uVoix * 0.035 * smoothstep(0.55, 1.0, sin(length(p.xz) * 8.0 - uTemps * 5.0)) * smoothstep(2.5, 0.3, length(p.xz));
+        p.y += uVoix * 0.03 * smoothstep(0.6, 1.0, sin(length(p.xz) * 4.0 - uTemps * 1.6)) * smoothstep(2.5, 0.3, length(p.xz));
       if (type > 15.5) {                                                // le halo derrière la tête : il vibre avec la voix
         float ang = atan(n.y, n.x);
-        float spectre = 0.5 + 0.5 * sin(ang * 5.0 + uTemps * 6.0) * sin(ang * 3.0 - uTemps * 4.3);
+        float spectre = 0.5 + 0.5 * sin(ang * 3.0 + uTemps * 2.0) * sin(ang * 2.0 - uTemps * 1.4);
         float k = 1.0 + 0.01 * sin(ang * 8.0 + uTemps) + uVoix * (fract(type) > 0.3 ? g * 0.16 * spectre : 0.02);
         p = vec3(p.x * k, 0.1 + (p.y - 0.1) * k, p.z);
       } else if (type > 14.5) {                                         // les éclats du crâne flottent doucement
@@ -802,7 +802,7 @@
         lum += 0.7 * scan;
         alpha *= lum * smoothstep(-1.78, -1.4, p.y - uFlotte);            // le buste s'efface vers le bas
       } else if (type > 4.5 && type < 5.5) {             // le sol
-        float onde = uVoix * smoothstep(0.55, 1.0, sin(length(p.xz) * 8.0 - uTemps * 5.0));
+        float onde = uVoix * smoothstep(0.6, 1.0, sin(length(p.xz) * 4.0 - uTemps * 1.6));   // peu d'ondes, lentes, au rythme de sa voix
         alpha = (0.2 + 0.9 * onde) * smoothstep(2.5, 0.5, length(p.xz));
         couleur = mix(vec3(0.38, 0.38, 0.9), vec3(0.85, 0.5, 1.0), onde);
       } else if (type > 6.32 && type < 6.4) {            // les poils des sourcils : fins, plus clairs vers la pointe
@@ -1509,6 +1509,7 @@
     gl.uniform1f(u.uSourcil, sourcil);
     gl.uniform1f(u.uSourire, sourire);
     gl.uniform1f(u.uVoix, voixFond);
+    window.niveauVoixNeo = voixFond;        // (l'onde sous le noyau suit aussi sa voix)
     gl.uniform1f(u.uLevres, levres);
     gl.uniform1f(u.uRespire, respire);
     gl.uniform1f(u.uMiClos, miClos);

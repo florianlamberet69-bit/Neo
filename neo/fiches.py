@@ -152,6 +152,7 @@ SECTIONS = {
                 ("resume", "Résumé", "long", False, None),
                 ("contenu", "L'histoire", "long", True, None),
                 ("racontee", "Déjà racontée", "case", False, None),
+                ("dossier", "Dossier", "texte", False, None),
             ]},
             "recettes": {"nom": "Fiches & recettes", "titre": "titre", "champs": [
                 ("titre", "Titre", "texte", True, None),

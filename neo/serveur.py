@@ -1621,6 +1621,40 @@ def conteur_reglages():
     return jsonify(reglages=conteur.modifier(request.get_json(silent=True) or {}))
 
 
+@app.post("/conteur/dossier")
+def conteur_dossier():
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify(dossiers=conteur.dossier(d.get("action"), d.get("nom", ""), d.get("nouveau", "")))
+    except ValueError as e:
+        return jsonify(erreur=str(e)), 400
+
+
+@app.post("/conteur/classer")
+def conteur_classer():
+    d = request.get_json(silent=True) or {}
+    try:
+        conteur.classer(str(d.get("id", "")), str(d.get("dossier") or ""))
+        return jsonify(ok=True)
+    except ValueError as e:
+        return jsonify(erreur=str(e)), 400
+
+
+@app.post("/conteur/lire/<identifiant>")
+def conteur_lire(identifiant):
+    """Néo lit l'histoire à voix haute (le bouton ■ STOP l'arrête via /interrompre)."""
+    h = next((x for x in conteur.histoires() if x.get("id") == identifiant), None)
+    if h is None:
+        return jsonify(erreur="Histoire introuvable."), 404
+    if voix.parle():
+        voix.interrompre()
+    voix.dire(f"{h.get('titre') or ''}.\n\n{h.get('contenu') or ''}", sous_titre=False)
+    if not h.get("racontee"):
+        fiches.modifier("biblio", "histoires", identifiant, {"racontee": True})
+        evenements.emettre("fiches_modifiees", section="biblio", categorie="histoires")
+    return jsonify(ok=True)
+
+
 @app.post("/conteur/creer")
 def conteur_creer():
     demande = (request.get_json(silent=True) or {}).get("demande") or ""
