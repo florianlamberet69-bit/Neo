@@ -503,6 +503,10 @@
           if (q) ajouter(q, q.map((v, i) => (v - c[i]) / RP), 9.7, e / 0.009);
         }
       }
+      for (let k = 0; k < 2; k++) {                                          // un 2e reflet, tout petit (l'œil humide)
+        const q = point(0.3 + Math.random() * 0.02, -0.8 + Math.random() * 0.2);
+        ajouter([q[0], q[1], q[2] + 0.003], [0, 0, 1], 9.6, 0.5);
+      }
       for (let k = 0; k < 4; k++) {                                          // le reflet (il ne tourne pas avec l'œil)
         const q = point(0.16 + Math.random() * 0.05, 2.3 + Math.random() * 0.3);
         ajouter([q[0], q[1], q[2] + 0.003], [0, 0, 1], 9.6, 1);
@@ -556,6 +560,8 @@
     uniform vec3 uTeinte, uOeil;
     uniform mat3 uRotCorps;                 // le buste tourne moins que la tête
     uniform float uRespire, uMiClos, uGlitch, uEcart, uLumiere, uPupille;
+    uniform float uCou;                     // la tête tournée par rapport au buste (les tendons du cou se dessinent)
+    uniform vec3 uAmbiance;                 // la lumière de l'heure (plus chaude le soir, plus froide la nuit)
     uniform vec4 uAmande;                   // l'ouverture de l'œil : demi-largeur, demi-hauteur, courbe de la paupière
     uniform vec4 uEclairs[4];               // souvenirs qui s'allument : position, âge en secondes (< 0 : rien)
     varying vec3 vCouleur;
@@ -583,9 +589,11 @@
       if (type < 2.5) {
         corps = smoothstep(-0.98, -1.3, aPos.y);
         // la respiration : les épaules montent un peu, la poitrine s'ouvre
-        p.y += uRespire * 0.014 * corps;
-        p.z += uRespire * 0.012 * corps * smoothstep(-0.6, 0.1, aPos.z);
-        p.x *= 1.0 + uRespire * 0.008 * corps;
+        p.y += uRespire * 0.022 * corps;
+        p.z += uRespire * 0.018 * corps * smoothstep(-0.6, 0.1, aPos.z);
+        p.x *= 1.0 + uRespire * 0.012 * corps;
+        float aileNez = exp(-pow((abs(aPos.x) - 0.075) / 0.04, 2.0) - pow((aPos.y + 0.3) / 0.035, 2.0)) * step(0.45, aPos.z);
+        p.x += sign(aPos.x) * aileNez * 0.006 * max(uRespire, 0.0);      // (les narines s'ouvrent à l'inspiration)
         // la bouche s'ouvre : seule la lèvre du bas descend (le menton suit à peine, le reste du visage ne bouge pas)
         float levreBas = smoothstep(-0.485, -0.515, aPos.y) * (1.0 - smoothstep(-0.6, -0.67, aPos.y)) * (1.0 - smoothstep(0.12, 0.2, abs(aPos.x)));
         p.y -= uBouche * g * 0.068 * (0.1 + 0.9 * levreBas);
@@ -603,8 +611,8 @@
           // la forme des lèvres selon le son : étirées (i, é) ou arrondies et avancées (o, u, ou)
           float zoneBouche = exp(-pow((ay + 0.56) / 0.1, 2.0)) * (1.0 - smoothstep(0.17, 0.29, ax));
           float etire = max(uLevres, 0.0), rond = max(-uLevres, 0.0);
-          p.x *= 1.0 + zoneBouche * (0.07 * etire - 0.17 * rond);
-          p.z += zoneBouche * 0.022 * rond * (1.0 - smoothstep(0.0, 0.22, ax));
+          p.x *= 1.0 + zoneBouche * (0.1 * etire - 0.22 * rond);
+          p.z += zoneBouche * 0.032 * rond * (1.0 - smoothstep(0.0, 0.22, ax));
         }
       }
       if (type > 6.2 && type < 6.4) {                                   // les sourcils : levés quand il t'écoute, froncés quand il réfléchit
@@ -646,6 +654,7 @@
           n = normalize(v);
         }
         float f9 = fract(type);
+        if (f9 > 0.5 && f9 < 0.65) p.xy += uRegard * 0.4;              // (le reflet glisse sur la cornée)
         // la paupière supérieure : au clignement, et mi-close (sommeil, rire, concentration ; < 0 : yeux écarquillés)
         float ferme = uPaupiere + (1.0 - uPaupiere) * uMiClos;
         if (f9 < 0.65 && uMiClos > 0.01) {                              // le globe disparaît sous la paupière qui descend
@@ -820,6 +829,14 @@
         lum += 0.07 * narines;                                            // (les narines : une ombre douce, pas deux trous)
         lum *= 1.0 + 0.3 * teinteLevres;
         lum *= (1.0 + 0.45 * pommette + 0.5 * arete + 0.25 * front + 0.35 * menton + 1.2 * gloss) * (1.0 - 0.45 * sillonNez) * (1.0 - 0.3 * orbite) * (1.0 - 0.25 * tempe);
+        // les tendons du cou (de derrière l'oreille jusqu'au creux du cou) : à peine visibles, nets quand la tête tourne
+        float zoneCou = smoothstep(-0.62, -0.72, aPos.y) * (1.0 - smoothstep(-1.12, -1.22, aPos.y)) * step(-0.15, aPos.z);
+        float tendon = exp(-pow((abs(aPos.x) - (0.05 + 0.5 * (aPos.y + 1.15))) / 0.028, 2.0)) * zoneCou;
+        float tire = clamp(abs(uCou) * 2.2, 0.0, 1.0) * (sign(aPos.x) * uCou < 0.0 ? 1.0 : 0.35);
+        lum *= 1.0 + 0.7 * tendon * (0.2 + tire);
+        // les oreilles : un modelé doux plutôt qu'un anneau lumineux
+        float oreille = smoothstep(0.55, 0.66, abs(aPos.x)) * exp(-pow((aPos.y + 0.15) / 0.22, 2.0) - pow((aPos.z + 0.2) / 0.24, 2.0)) * (1.0 - corps);
+        lum = mix(lum, 0.05 + 0.32 * cle + 0.4 * pow(bord, 2.4), 0.6 * oreille);
         if (aPos.z > 0.45) {                                              // le relief de la bouche (mesuré sur le scan)
           float ax = abs(aPos.x);
           float jonction = exp(-pow((aPos.y + 0.495 + 1.65 * aPos.x * aPos.x) / 0.013, 2.0)) * (1.0 - smoothstep(0.13, 0.19, ax));
@@ -865,7 +882,7 @@
       }
       if (parasite != 0.0) couleur = parasite > 0.0 ? vec3(1.0, 0.25, 0.7) : vec3(0.2, 0.7, 1.0);   // (bande parasitée)
       if (uGlitch > 0.001) alpha *= 1.0 - 0.5 * uGlitch * step(0.8, hasard(vec3(instant, bandeG, 3.0)));
-      vCouleur = mix(couleur, uTeinte, uMelange) * alpha * uLumiere;
+      vCouleur = mix(couleur, uTeinte, uMelange) * alpha * uLumiere * uAmbiance;
       gl_PointSize = uTaille * (type > 15.5 ? 1.0 : type > 14.5 ? 1.3 : type > 3.5 && type < 4.5 ? 1.8 : type > 5.5 && type < 7.5 ? 1.35 : type > 13.5 ? 1.15 : type > 12.5 ? (aNorm.z > 0.5 ? 3.2 : 2.0) * (1.0 + 1.6 * min(1.0, foyer)) : type > 11.5 ? 0.85 : type > 10.5 ? (aPos.z > 0.5 ? 1.6 : 1.0) : type > 8.5 ? 0.8 : 1.0) * (4.5 / clip.w);
       if (uPasse > 0.5) {                                 // passe de profondeur : seule la peau, en gros points, un peu reculée
         if (type > 2.5 || abs(type - 0.655) < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; }
@@ -906,7 +923,7 @@
   attribut("aNorm", 3, 12);
   attribut("aInfo", 2, 24);
   const u = {};
-  for (const nom of ["uAmande", "uPupille", "uRotCorps", "uRespire", "uMiClos", "uGlitch", "uEcart", "uLumiere", "uEclairs", "uPV", "uRot", "uTemps", "uBouche", "uScan", "uTaille", "uFlotte", "uMelange", "uTeinte", "uOeil", "uRegard", "uPaupiere", "uYeux", "uActivite", "uGlobe", "uPasse", "uSourcil", "uSourire", "uVoix", "uLevres"]) {
+  for (const nom of ["uAmande", "uPupille", "uRotCorps", "uRespire", "uMiClos", "uGlitch", "uEcart", "uLumiere", "uEclairs", "uPV", "uRot", "uTemps", "uBouche", "uScan", "uTaille", "uFlotte", "uMelange", "uTeinte", "uOeil", "uRegard", "uPaupiere", "uYeux", "uActivite", "uGlobe", "uPasse", "uSourcil", "uSourire", "uVoix", "uLevres", "uCou", "uAmbiance"]) {
     u[nom] = gl.getUniformLocation(programme, nom);
   }
   gl.enable(gl.DEPTH_TEST);              // la peau cache ce qui est derrière elle (passe de profondeur)
@@ -1066,6 +1083,10 @@
 
   // ---------- Les gestes : rire, hochement de tête ----------
   let rireDepuis = -1e9, hocheDepuis = -1e9, dernierHochement = 0, longueurDirect = 0;
+  // micro-expressions : sourcils sur les mots appuyés, petit « oui » de la tête en fin de phrase ;
+  // quand tu parles : il se penche un peu vers toi, ses sourcils réagissent au fil de tes mots
+  let accentDepuis = -1e9, niveauLisse = 0, petitHocheDepuis = -1e9, dernierPetitHoche = 0;
+  let ecouteDepuis = -1e9, motDepuis = -1e9, longueurMots = 0, penche = 0;
   if (parametres.has("avatar_rire")) rireDepuis = 1e15;                // (tests : rire figé à son milieu)
   function geste(maintenant) {                // → { baisse, saut, rire } : décalages de la tête
     let baisse = 0, saut = 0, rire = 0;
@@ -1078,6 +1099,8 @@
     }
     const th = (maintenant - hocheDepuis) / 1000;
     if (th >= 0 && th < 0.9) baisse += 0.075 * Math.sin((th / 0.45) * Math.PI) * (1 - th / 0.9);   // deux petits « oui »
+    const tp = (maintenant - petitHocheDepuis) / 1000;
+    if (tp >= 0 && tp < 0.6) baisse += 0.03 * Math.sin((tp / 0.6) * Math.PI);                     // un « oui » discret
     return { baisse, saut, rire };
   }
 
@@ -1140,7 +1163,7 @@
     if (a.type !== "voix_enveloppe" && a.type !== "latence") derniereActivite = performance.now();
     switch (a.type) {
       case "message_utilisateur":
-        vocalEnCours = Boolean(a.vocal); phraseEcrite = ""; longueurDirect = 0;
+        vocalEnCours = Boolean(a.vocal); phraseEcrite = ""; longueurDirect = 0; longueurMots = 0;
         ressentir(a.texte, 3500, 0.6);       // il compatit déjà pendant qu'il réfléchit
         souvenirsEvoques(a.texte, 1);
         break;
@@ -1156,7 +1179,9 @@
       case "hochement":
         hocheDepuis = performance.now();
         break;
-      case "transcription_direct":           // tu parles : de temps en temps, il acquiesce
+      case "transcription_direct":           // tu parles : il se penche vers toi, réagit à tes mots, acquiesce parfois
+        ecouteDepuis = performance.now();
+        if ((a.texte || "").length > longueurMots + 12) { motDepuis = ecouteDepuis; longueurMots = (a.texte || "").length; }
         if ((a.texte || "").length > longueurDirect + 30 && performance.now() - dernierHochement > 6000 && Math.random() < 0.5) {
           hocheDepuis = dernierHochement = performance.now();
         }
@@ -1268,6 +1293,7 @@
       voixEnCours.pauseDepuis = null;
     } else if (type === "voix_fin") {
       voixEnCours = null;
+      if (maintenant - dernierPetitHoche > 4000 && Math.random() < 0.6) petitHocheDepuis = dernierPetitHoche = maintenant;
     }
   });
   // ---------- Les lèvres selon le texte prononcé ----------
@@ -1357,6 +1383,19 @@
     return i < v.forme.length ? v.forme[Math.max(0, i)] : 0;
   }
 
+  // La lumière de l'heure : dorée le matin, neutre la journée, chaude le soir, bleutée la nuit (?avatar_heure=20 : tests)
+  const AMBIANCES = [[0, [0.88, 0.92, 1.08]], [5, [0.9, 0.93, 1.06]], [7.5, [1.06, 1.0, 0.93]], [11, [1, 1, 1]], [17, [1, 1, 1]],
+                     [20, [1.1, 0.95, 0.86]], [22.5, [0.92, 0.93, 1.06]], [24, [0.88, 0.92, 1.08]]];
+  const HEURE_TEST = parametres.has("avatar_heure") ? Number(parametres.get("avatar_heure")) : null;
+  function ambiance() {
+    const d = new Date(), h = HEURE_TEST !== null ? HEURE_TEST : d.getHours() + d.getMinutes() / 60;
+    for (let i = 0; i < AMBIANCES.length - 1; i++) {
+      const [h0, c0] = AMBIANCES[i], [h1, c1] = AMBIANCES[i + 1];
+      if (h >= h0 && h <= h1) return c0.map((v, j) => v + (c1[j] - v) * ((h - h0) / (h1 - h0)));
+    }
+    return [1, 1, 1];
+  }
+
   function couleurEtat() {
     const brut = getComputedStyle(noyauAvatar).getPropertyValue("--couleur").trim();
     const m = /^#?([0-9a-f]{6})$/i.exec(brut);
@@ -1439,16 +1478,24 @@
     const balance = calme * (0.01 * Math.sin(t * 0.21) + 0.006 * Math.sin(t * 0.37 + 1));
     teteRegard += (teteCible - teteRegard) * Math.min(1, dt * 3);
     const angleVu = angle + balance + (statique ? 0 : teteRegard);
-    const inclinaison = vivacite * (0.035 * Math.sin(t * 0.8) + (etat === "reflexion" ? 0.06 : 0)
+    penche += ((etat === "parole" ? 0 : lisse(2500, 0, maintenant - ecouteDepuis)) - penche) * Math.min(1, dt * 2);
+    const inclinaison = 0.03 * penche - 0.012 * Math.exp(-Math.max(0, maintenant - accentDepuis) / 350)
+                      + vivacite * (0.035 * Math.sin(t * 0.8) + (etat === "reflexion" ? 0.06 : 0)
                                     + (etat === "parole" ? 0.02 * Math.sin(t * 3.1) : 0))
                       + calme * (0.007 * Math.sin(t * 0.29) + 0.004 * respire)
                       + gestes.baisse + emo.baisse + 0.1 * sommeil;
-    const roulis = emo.roulis * (emotion ? emotion.cote : 1) + 0.06 * sommeil;
+    const roulis = emo.roulis * (emotion ? emotion.cote : 1) + 0.06 * sommeil + 0.035 * penche;
     const rot = colonnes(produit(produit(rotY(angleVu), rotX(inclinaison)), rotZ(roulis)));
     const rotCorps = colonnes(rotY(angle * 0.3 + balance * 0.5));      // le buste suit à peine la tête
 
     // La bouche suit le volume réel de la voix (sinon, en secours, un mouvement imité) ; le texte dit la forme des lèvres
     const niveau = niveauVoix(maintenant);
+    if (niveau !== null) {
+      if (niveau > 0.85 && niveauLisse < 0.5 && maintenant - accentDepuis > 1100) accentDepuis = maintenant;
+      niveauLisse += (niveau - niveauLisse) * Math.min(1, dt * 6);
+    }
+    const accent = Math.exp(-Math.max(0, maintenant - accentDepuis) / 350);
+    const pulseEcoute = Math.exp(-Math.max(0, maintenant - motDepuis) / 400);
     const viseme = visemeVoix(maintenant);
     let cibleBouche = niveau !== null ? Math.min(1, niveau * (viseme ? viseme.ouv : 1))
       : etat === "parole" ? 0.3 + 0.7 * Math.abs(Math.sin(t * 9.1) * Math.sin(t * 5.3 + 1)) : 0;
@@ -1494,7 +1541,7 @@
     const ex = EXPRESSION || etat;
     const baseSourcil = ex === "reflexion" ? -0.8 : /ecoute|conversation/.test(ex) ? 0.6 : ex === "parole" ? 0.2 + 0.5 * bouche : ex === "sourire" ? 0.3 : 0;
     const baseSourire = ex === "reflexion" ? 0 : ex === "parole" ? 0.55 : /ecoute|conversation/.test(ex) ? 0.5 : ex === "sourire" ? 1 : 0.15;
-    const cibleSourcil = baseSourcil * (1 - poidsEmotion.v) + emo.sourcil - 0.3 * sommeil;
+    const cibleSourcil = baseSourcil * (1 - poidsEmotion.v) + emo.sourcil - 0.3 * sommeil + 0.35 * accent + 0.25 * pulseEcoute;
     const cibleSourire = Math.max(baseSourire * (1 - poidsEmotion.v) * (1 - sommeil) + emo.sourire, 1.1 * gestes.rire);
     sourcil += (cibleSourcil - sourcil) * (statique ? 1 : Math.min(1, dt * 5));
     sourire += (cibleSourire - sourire) * (statique ? 1 : Math.min(1, dt * 3));
@@ -1504,8 +1551,8 @@
     pupille += (ciblePupille - pupille) * (statique ? 1 : Math.min(1, dt * 1.2));
     const forme = formeVoix(maintenant);
     const formeSon = forme !== null ? forme : etat === "parole" ? 0.5 * Math.sin(t * 4.3) * Math.sin(t * 2.1 + 1) : 0;
-    const cibleLevres = LEVRES_TEST !== null ? LEVRES_TEST : viseme ? 0.3 * formeSon + 0.7 * viseme.forme : formeSon;
-    levres += (cibleLevres - levres) * (LEVRES_TEST !== null ? 1 : Math.min(1, dt * 18));
+    const cibleLevres = LEVRES_TEST !== null ? LEVRES_TEST : viseme ? 0.2 * formeSon + 0.8 * viseme.forme : formeSon;
+    levres += (cibleLevres - levres) * (LEVRES_TEST !== null ? 1 : Math.min(1, dt * 22));
     voixFond = VOIX_TEST !== null ? VOIX_TEST : voixFond + (bouche - voixFond) * Math.min(1, dt * 10);
     // Les éclats du crâne : écartés quand il réfléchit fort, resserrés quand il t'écoute
     const cibleEcart = ECART_TEST !== null ? ECART_TEST : (etat === "reflexion" ? 1 : /ecoute|conversation/.test(etat) ? -0.6
@@ -1558,6 +1605,8 @@
     gl.uniform1f(u.uGlitch, glitch);
     gl.uniform1f(u.uEcart, ecart);
     gl.uniform1f(u.uLumiere, 1 - 0.45 * sommeil);
+    gl.uniform1f(u.uCou, angleVu - (angle * 0.3 + balance * 0.5));
+    gl.uniform3fv(u.uAmbiance, ambiance());
     gl.uniform4fv(u.uEclairs, eclairsShader);
     // 1) la profondeur de la peau seule (rien n'est dessiné) ; 2) tout, sauf ce qui est caché derrière la peau
     gl.colorMask(false, false, false, false); gl.depthMask(true); gl.depthFunc(gl.LESS); gl.uniform1f(u.uPasse, 1);
