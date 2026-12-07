@@ -41,6 +41,8 @@ PARTICIPANTS = {
                         "d'engager et pourquoi, sans jamais dépasser les règles."},
 }
 ORDRE_DEFAUT = ["quant", "haussier", "baissier", "risque", "capital", "neo"]
+for _a in PARTICIPANTS.values():
+    _a["defaut"] = _a["nom"]                         # (le nom d'origine, si Florian renomme l'agent)
 
 PARAMETRES = {
     "symbole": "BTCUSDT",
@@ -120,7 +122,9 @@ def _fil(messages, n=24):
 def repondre(agent, messages, p, rapport, portefeuille, modele_rapide, modele_fort, consigne_tour=""):
     a = PARTICIPANTS[agent]
     taille = "en 120 mots au plus" if p["longueur"] == "court" else "en 300 mots au plus"
-    consigne = (a["role"] + "\nTu es dans la salle des agents de Néo Trading, une discussion de groupe entre agents "
+    prenom = (f"Ton nom est « {a['nom']} » (rôle : {a['defaut']}) : c'est ainsi qu'on t'appelle et que tu te "
+              "présentes.\n") if a["nom"] != a.get("defaut", a["nom"]) else ""
+    consigne = (prenom + a["role"] + "\nTu es dans la salle des agents de Néo Trading, une discussion de groupe entre agents "
                 "et avec l'utilisateur. Parle en ton nom, de façon conversationnelle ; adresse-toi aux autres par leur rôle "
                 "quand tu leur réponds. Ne répète pas ce qui a déjà été dit. Réponds " + taille + ", sans titres. "
                 "Ne réponds qu'en ton nom : n'écris jamais à la place d'un autre agent." + neo_trader.LANGUE)

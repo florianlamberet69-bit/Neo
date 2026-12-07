@@ -75,12 +75,15 @@ async function chargerHistorique() {
 const zoneDirect = document.getElementById("direct");
 const boutonLatence = document.getElementById("latence");
 let effacerDirect = null, derniereIA = null;
-function afficherDirect(texte) {
+function afficherDirect(texte, duree = 6000) {
   clearTimeout(effacerDirect);
   if (texte) {
-    zoneDirect.textContent = texte.length > 160 ? "…" + texte.slice(-160) : texte;
+    zoneDirect.textContent = texte;                                // toute ta phrase, même longue
+    zoneDirect.classList.toggle("longue", texte.length > 140);
+    zoneDirect.classList.toggle("tres-longue", texte.length > 320);
     zoneDirect.classList.add("visible");
-    effacerDirect = setTimeout(() => afficherDirect(""), 6000);   // (si la phrase n'aboutit pas)
+    zoneDirect.scrollTop = zoneDirect.scrollHeight;                // (la fin de ce que tu dis reste visible)
+    effacerDirect = setTimeout(() => afficherDirect(""), duree);   // (si la phrase n'aboutit pas)
   } else {
     zoneDirect.classList.remove("visible");
   }
@@ -129,7 +132,8 @@ flux.onmessage = (e) => {
   window.dispatchEvent(new CustomEvent("neo-evenement", { detail: a }));   // l'avatar écoute tout (émotions, souvenirs...)
   switch (a.type) {
     case "message_utilisateur":
-      afficherDirect("");
+      // Ta demande complète reste affichée sous l'avatar pendant que Néo réfléchit et commence à répondre
+      if (a.vocal) afficherDirect(a.texte, 20000); else afficherDirect("");
       ajouterBulle("toi", a.texte);
       if (typeof conversationEnCours === "function") conversationEnCours();   // tu parles : rien ne devient flou
       bulleNeo = null;
@@ -291,6 +295,12 @@ flux.onmessage = (e) => {
     case "micro":
       afficherMicro(a.actif);
       break;
+    case "reveil":                // Néo se réveille et te salue (micro coupé)
+      ajouterBulle("neo", a.texte);
+      break;
+    case "eveil":                 // le bouton Réveiller / Endormir (aussi dans les autres fenêtres ouvertes)
+      afficherEveil(a.eveille);
+      break;
     case "transcription_direct":  // ce que tu dis, pendant que tu parles
       afficherDirect(a.texte);
       break;
@@ -347,6 +357,25 @@ boutonMicro.addEventListener("click", async () => {
   });
   if (!reponse.ok) ajouterBulle("erreur", "Impossible de changer l'état du micro.");
 });
+
+// Réveiller / Endormir : un seul bouton. Réveillé, Néo te salue (micro coupé) ; endormi, il se tait et repasse en veille
+let neoEveille = false;
+function afficherEveil(eveille) {
+  neoEveille = eveille;
+  const b = document.getElementById("reveil");
+  if (!b) return;
+  b.textContent = eveille ? "☾ Endormir" : "☀ Réveiller";
+  b.classList.toggle("eveille", eveille);
+  b.title = eveille ? "Endormir Néo : il se tait, coupe le micro et repasse en veille"
+                    : "Réveiller Néo (le micro reste coupé) : il te salue et te propose les dernières informations";
+}
+document.getElementById("reveil")?.addEventListener("click", async () => {
+  const reponse = await fetch("/reveil", { method: "POST", headers: { "Content-Type": "application/json" },
+                                           body: JSON.stringify({ eveille: !neoEveille }) });
+  if (!reponse.ok) ajouterBulle("erreur", neoEveille ? "Impossible d'endormir Néo." : "Impossible de réveiller Néo.");
+  else afficherEveil((await reponse.json()).eveille);
+});
+fetch("/reveil").then((r) => r.json()).then((d) => afficherEveil(Boolean(d.eveille))).catch(() => {});
 
 async function chargerEtatMicro() {
   const etatMicro = await (await fetch("/micro")).json();

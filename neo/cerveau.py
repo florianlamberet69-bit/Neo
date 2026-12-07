@@ -257,10 +257,13 @@ OUTILS = [
         "name": "bilan_ecoute",
         "description": ("Bilan du journal d'écoute vocale (phrases comprises, ignorées et pourquoi, « stop », "
                         "fausses alertes) sur les derniers jours. Sert à proposer à Florian des améliorations "
-                        "concrètes : mots à ajouter au vocabulaire, réglages à revoir. Lecture seule."),
+                        "concrètes : mots à ajouter au vocabulaire, réglages à revoir. Donne aussi ce que Néo a "
+                        "appris de la voix de Florian (empreinte, rythme, mots-clés, corrections apprises tout seul). "
+                        "apprendre=true lance tout de suite l'apprentissage automatique (sinon il a lieu une fois par jour)."),
         "eager_input_streaming": True,
         "input_schema": {"type": "object", "properties": {
-            "jours": {"type": "integer", "description": "Nombre de jours à regarder (7 par défaut)."}}},
+            "jours": {"type": "integer", "description": "Nombre de jours à regarder (7 par défaut)."},
+            "apprendre": {"type": "boolean", "description": "Relire maintenant les phrases entendues et apprendre."}}},
     },
     {
         "name": "pas_pour_moi",
@@ -768,7 +771,18 @@ def _executer_outil(bloc, automatique=False):
     if bloc.name == "bilan_ecoute":
         jours = bloc.input.get("jours") if isinstance(bloc.input, dict) else None
         jours = jours if isinstance(jours, int) and 1 <= jours <= 60 else 7
-        return {**resultat, "content": journal_vocal.bilan(jours)}
+        texte = journal_vocal.bilan(jours)
+        try:
+            from neo import apprentissage_voix
+            if isinstance(bloc.input, dict) and bloc.input.get("apprendre"):
+                r = apprentissage_voix.analyser(force=True)
+                texte += ("\n\nApprentissage lancé : " + (f"{r['phrases']} phrases relues, corrections "
+                          f"{', '.join(r['corrections']) or 'aucune'}, nouveaux mots {', '.join(r['mots']) or 'aucun'}."
+                          if r else "pas de nouvelles phrases à relire."))
+            texte += "\n\nCe que Néo sait de ta voix :\n" + apprentissage_voix.decrire()
+        except Exception as e:
+            texte += f"\n\n(apprentissage de la voix indisponible : {e})"
+        return {**resultat, "content": texte}
 
     if bloc.name == "pas_pour_moi":
         evenements.emettre("pas_pour_moi")

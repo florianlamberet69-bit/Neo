@@ -1002,3 +1002,15 @@ body[data-etat="parole"] #onde { opacity: 1; }
 .eleven-recherche { display: flex; gap: 6px; margin: 4px 0 6px; }
 .eleven-liste { max-height: 320px; overflow-y: auto; padding-right: 4px; }
 .eleven-sous-titre { color: inherit; opacity: 0.55; letter-spacing: 0; font-size: 11px; text-shadow: none; }
+
+/* ---------- Bouton « Réveiller » : Néo te salue, micro coupé ---------- */
+#reveil { margin-top: 6px; padding: 3px 10px; font-size: 10px; letter-spacing: 2px; color: var(--or);
+          background: transparent; border: 1px solid var(--cyan-doux); border-radius: 12px; box-shadow: none; }
+#reveil:hover { border-color: var(--or); background: rgba(255, 198, 92, 0.08); }
+#reveil.eveille { color: var(--cyan); }
+#reveil.eveille:hover { border-color: var(--cyan); background: rgba(0, 229, 255, 0.08); }
+
+/* Ta phrase sous l'avatar : affichée en entier (plus petite si elle est longue, avec défilement au besoin) */
+#direct { max-width: 560px; max-height: 7.2em; overflow-y: auto; scrollbar-width: none; }
+#direct.longue { font-size: 12px; }
+#direct.tres-longue { font-size: 11px; max-height: 9em; }

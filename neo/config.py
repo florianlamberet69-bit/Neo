@@ -119,6 +119,10 @@ CASQUE = False
 # L'enceinte où sort la voix de Néo (un morceau de son nom, ex. « EMBERTON »). Si elle n'est pas connectée,
 # la voix sort sur la sortie par défaut de Windows. None = toujours la sortie par défaut.
 SORTIE_AUDIO = "EMBERTON"
+
+# Ton lieu pour la météo. La localisation de Windows se trompe (elle te place à Ostwald, d'après ta connexion
+# internet) : ce lieu fixe la remplace. None = on revient à la position donnée par Windows.
+LIEU = {"nom": "Munster", "lat": 48.0405, "lon": 7.1393}      # Munster (Haut-Rhin)
 # Raccourci clavier global Ctrl+Alt+N : Néo t'écoute tout de suite (même fenêtre cachée), sans dire son nom.
 # Pendant qu'il parle, le même raccourci le coupe.
 RACCOURCI_APPEL = True
@@ -134,6 +138,9 @@ DELAI_SUITE_PHRASE = 4
 # Mode conversation : après une réponse, Néo continue d'écouter sans qu'on redise son nom,
 # jusqu'à ce que tu dises « c'est bon merci » (None = illimité, 30 = 30 s de silence max, 0 = désactivé)
 DUREE_CONVERSATION = None
+
+# Quand tu lui écris (sans le micro), Néo répond aussi à voix haute (sauf en mode discret)
+REPONDRE_A_VOIX_ECRIT = True
 # En conversation (sans dire « Néo »), une phrase dont Google est peu sûr (0 à 1) est ignorée :
 # ça évite de répondre à la télé ou à une discussion à côté. 0 = tout accepter
 CONFIANCE_MIN_CONVERSATION = 0.5

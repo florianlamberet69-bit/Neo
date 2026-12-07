@@ -206,6 +206,7 @@ def choisir(service, etape=lambda texte, part: None):
                f"{'autorisé' if bornes['debat_continu'] else 'interdit (quant seulement)'} ; perte maximale du "
                f"portefeuille {r['drawdown_max']:.0%} (coupe-circuit, tu ne la changes pas).\n\n"
                f"{salle.contexte_parametres(etat['salle']['parametres'])}\n\n"
+               f"{service.objectif_texte(etat) or 'Pas d’objectif chiffré fixé par Florian.'}\n\n"
                f"Ton dernier choix : {precedent}\n\nLeçons récentes :\n{lecons}\n\n"
                f"Mémoire de Néo par actif (opérations passées) :\n{memoires}\n\n"
                f"Fiabilité réelle des agents (avis jugés 24 h plus tard, tous actifs) : {fiab}\n\n"

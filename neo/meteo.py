@@ -4,6 +4,7 @@ import urllib.parse
 import urllib.request
 from datetime import date
 
+from neo import config
 from neo.agenda import JOURS
 
 ADRESSE_PREVISIONS = "https://api.open-meteo.com/v1/forecast"
@@ -24,6 +25,15 @@ CODES_METEO = {
 
 # (latitude, longitude, ville) envoyée par la fenêtre Météo : gardée en mémoire, jamais sur le disque
 position_actuelle = None
+
+
+def lieu_fixe():
+    """Le lieu choisi dans config.LIEU (latitude, longitude, nom), ou None."""
+    l = getattr(config, "LIEU", None)
+    return (l["lat"], l["lon"], l["nom"]) if isinstance(l, dict) and "lat" in l and "lon" in l else None
+
+
+position_actuelle = lieu_fixe()
 
 
 def _telecharger(adresse, parametres):

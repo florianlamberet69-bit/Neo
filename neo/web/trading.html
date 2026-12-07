@@ -285,9 +285,82 @@
     #visite p { margin: 6px 0 0; color: #d9d6ff; }
     .compte-visite { font-size: 10px; color: var(--cyan); letter-spacing: 1px; margin-bottom: 4px; }
     .surligne-visite { outline: 2px solid #a98bff !important; outline-offset: 3px; }
+    /* Onglet « Mes agents » : renommer chaque agent */
+    .equipe-groupe { font-size: 11px; letter-spacing: 0.12em; color: var(--violet); margin: 4px 0 8px; font-weight: 600; }
+    .equipe { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-bottom: 16px; }
+    .membre { border: 1px solid rgba(169, 139, 255, 0.18); border-radius: 10px; padding: 10px 12px; background: rgba(169, 139, 255, 0.04); }
+    .membre .ligne { display: flex; align-items: center; gap: 8px; }
+    .membre .pastille { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none;
+                        background: rgba(169, 139, 255, 0.14); color: var(--violet); font-size: 13px; font-weight: 700; }
+    .membre input { flex: 1; min-width: 0; font-weight: 600; }
+    .membre .defaut { font-size: 10.5px; color: var(--texte-3); margin-top: 5px; }
+    .membre .role { font-size: 11.5px; color: var(--texte-2, #bbb); margin-top: 4px; line-height: 1.35; }
+    .membre button.retour { padding: 2px 7px; font-size: 12px; }
+    /* Onglet « Aujourd'hui » */
+    .jour-grille { display: grid; grid-template-columns: minmax(180px, 0.8fr) 1.4fr 1.4fr minmax(220px, 1fr); gap: 10px; }
+    .jour-carte { border: 1px solid var(--bord); border-radius: 10px; padding: 10px 12px; background: rgba(169, 139, 255, 0.04); overflow-y: auto; max-height: 100%; }
+    .jour-carte small { display: block; font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--texte-3); margin-bottom: 6px; }
+    .jour-chiffre { font-size: 22px; font-weight: 700; font-family: var(--mono); }
+    .jour-op { padding: 5px 0; border-bottom: 1px solid var(--bord); font-size: 12px; }
+    .jour-op:last-child { border-bottom: none; }
+    .jour-op .discret { font-size: 11px; margin-top: 2px; }
+    .jour-plan { padding: 4px 0; font-size: 12px; }
+    .ligne-objectif { display: flex; align-items: center; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
+    .ligne-objectif input { width: 62px; }
+    .barre-objectif { position: relative; height: 10px; border-radius: 6px; background: rgba(169, 139, 255, 0.12); margin: 10px 0 8px; }
+    .barre-objectif i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; background: linear-gradient(90deg, var(--violet-fort), var(--hausse)); }
+    .barre-objectif b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--texte); }
+    /* Le film d'une journée */
+    .fenetre-film { position: fixed; inset: 0; z-index: 300; background: rgba(4, 3, 14, 0.72); display: flex; align-items: center; justify-content: center; }
+    .carte-film { width: min(980px, 94vw); }
+    .film-commandes { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+    .film-commandes #film-heure { margin-left: auto; font-size: 18px; color: var(--violet); }
+    #film-graphe { width: 100%; height: 300px; display: block; }
+    #film-ops { max-height: 26vh; overflow-y: auto; margin-top: 8px; }
+    .apparait { animation: apparait 0.6s ease-out; }
+    @keyframes apparait { from { opacity: 0; transform: translateY(-6px); background: rgba(169, 139, 255, 0.18); } }
+    /* Le pourquoi d'une opération, au survol du graphique */
+    .pourquoi-op { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--bord); font-size: 11.5px; max-width: 280px; white-space: normal; }
+    /* Notifications : un agent achète ou vend */
+    #notifs { position: fixed; top: 64px; right: 16px; z-index: 400; display: flex; flex-direction: column; gap: 8px; width: 320px; pointer-events: none; }
+    .notif { pointer-events: auto; cursor: pointer; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; background: rgba(14, 14, 30, 0.96);
+             border: 1px solid var(--bord-fort); border-left: 4px solid var(--violet); box-shadow: 0 8px 26px rgba(0, 0, 0, 0.5); animation: apparait 0.4s ease-out; transition: opacity 0.6s; }
+    .notif.achat { border-left-color: var(--hausse); } .notif.vente { border-left-color: var(--baisse); }
+    .notif.part { opacity: 0; }
+    .notif .discret { font-size: 11px; margin-top: 3px; }
+    /* Avatars des agents */
+    .avatar-choix { margin-top: 6px; flex-wrap: wrap; gap: 4px !important; }
+    .avatar-choix input[type=text] { width: 44px; flex: none; text-align: center; font-weight: 400; }
+    .avatar-choix input[type=color] { width: 30px; height: 24px; padding: 0; border: none; background: none; flex: none; cursor: pointer; }
+    .avatar-choix .emoji { background: none; border: 1px solid transparent; border-radius: 6px; padding: 1px 3px; font-size: 14px; cursor: pointer; }
+    .avatar-choix .emoji:hover { border-color: var(--violet); }
+    .siege .avatar.emoji { font-size: 20px; }
+    /* Thème clair */
+    body.clair { --fond: #f4f3fb; --panneau: rgba(255, 255, 255, 0.94); --bord: #dcd8f0; --bord-fort: #c3bde6;
+                 --texte: #1d1b33; --texte-2: #4a4770; --texte-3: #7a77a0; --hausse: #12a368; --baisse: #e0284f;
+                 --violet: #6b4fd8; --cyan: #0a8fb8; --or: #c98a00;
+                 background: radial-gradient(ellipse at 50% -10%, #e6e0ff 0%, #f4f3fb 50%, #f7f7fc 100%); }
+    body.clair input, body.clair select, body.clair textarea { background: #fff; color: var(--texte); }
+    body.clair .moteur, body.clair .interrupteur { background: #f0eefa; }
+    body.clair .interrupteur i { background: #d6d1ee; }
+    body.clair #panneau-simu, body.clair #panneau-auto, body.clair .carte-aide, body.clair #infobulle, body.clair .notif {
+      background: rgba(255, 255, 255, 0.98); box-shadow: 0 8px 30px rgba(60, 50, 120, 0.18); color: var(--texte); }
+    body.clair #fenetre-aide, body.clair .fenetre-film { background: rgba(60, 50, 120, 0.25); }
+    body.clair .carte-aide .fermer { color: var(--texte-2); }
+    body.clair .bouton { color: var(--texte); background: #f3f1fd; }
+    body.clair .bouton.principal { color: #fff; background: linear-gradient(135deg, #7c5cff, #5d3fd6); }
+    body.clair :is(.intervalles, .calques, .choix, .case, .message, th, #s-raccourcis button, #s-texte, #s-parametres textarea) { background: #f6f5fc; }
+    body.clair :is(.intervalles, .calques, .choix) button.actif { background: #dcd4ff; color: var(--texte); }
+    body.clair .onglets button.actif { color: var(--texte); }
+    body.clair #decision { background: linear-gradient(160deg, rgba(124, 92, 255, 0.14), rgba(255, 255, 255, 0.6)); }
+    body.clair #en-bref, body.clair #memoire-actif, body.clair #actus, body.clair #d-explication { color: var(--texte-2); }
+    body.clair #en-bref .lien-lecon { color: #9a6a00; }
+    body.clair #bulle-aide { background: #fff; color: var(--texte); box-shadow: 0 8px 26px rgba(60, 50, 120, 0.2); }
+    body.clair :is(#bulle-aide b, .terme b, #actus a:hover) { color: var(--texte); }
   </style>
 </head>
 <body>
+<div id="notifs"></div>
 <div id="app">
   <header id="tete" class="bloc">
     <div class="logo">NÉO <span>· TRADING</span></div>
@@ -335,6 +408,8 @@
     </div>
     <button class="interrupteur" id="pilote" data-aide="pilote"><i></i>Pilote auto</button>
     <button class="interrupteur" id="bouton-mode" type="button">🌱 Simple</button>
+    <button class="interrupteur" id="bouton-theme" type="button" title="Thème clair ou sombre">☀ Clair</button>
+    <button class="interrupteur" id="bouton-notifs" type="button">🔔</button>
     <button class="interrupteur" id="bouton-aide" type="button" title="Comment ça marche, les mots du trading, visite guidée">❓ Aide</button>
     <span id="horloge"></span>
   </header>
@@ -442,17 +517,20 @@
 
   <section id="bas" class="bloc">
     <nav class="onglets" id="onglets">
-      <button data-vue="v-portefeuille" class="actif">Portefeuille</button>
+      <button data-vue="v-aujourdhui" class="actif">🏠 Aujourd'hui</button>
+      <button data-vue="v-portefeuille">Portefeuille</button>
       <button data-vue="v-ordres">Opérations <span class="compte" id="nb-attente" hidden></span></button>
       <button data-vue="v-debat" data-aide="debat">Débat IA</button>
       <button data-vue="v-entrainement" class="expert">Entraînement</button>
       <button data-vue="v-bilan">📅 Bilan</button>
       <button data-vue="v-lecons" data-aide="lecon">📖 Leçons</button>
       <button data-vue="v-capital">🛡 Limites & sécurité</button>
+      <button data-vue="v-equipe">🤖 Mes agents</button>
       <button data-vue="v-moteurs" class="expert">Moteurs</button>
       <button data-vue="v-journal" class="expert">Journal</button>
     </nav>
-    <div class="vue flex active" id="v-portefeuille">
+    <div class="vue active" id="v-aujourdhui"></div>
+    <div class="vue flex" id="v-portefeuille">
       <div class="mini-graphe"><canvas id="g-capital"></canvas></div>
       <div class="colonne" id="positions"></div>
     </div>
@@ -465,6 +543,7 @@
     <div class="vue" id="v-bilan"></div>
     <div class="vue" id="v-lecons"></div>
     <div class="vue" id="v-capital"></div>
+    <div class="vue" id="v-equipe"></div>
     <div class="vue" id="v-moteurs"></div>
     <div class="vue" id="v-journal"></div>
   </section>
@@ -472,5 +551,6 @@
 <div id="toast"></div>
 <script src="trading-aide.js"></script>
 <script src="trading.js"></script>
+<script src="trading-plus.js"></script>
 </body>
 </html>

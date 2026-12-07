@@ -15,7 +15,7 @@ from pathlib import Path
 import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
-from neo import sortie_audio
+from neo import apprentissage_voix, mode_vocal, sortie_audio
 from neo import (agenda, agents, assistant, cerveau, chrono, config, orchestrateur, consommation, deepgram, discussions, elevenlabs, evenements, fiches,
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
@@ -534,8 +534,17 @@ def position():
     lat, lon, ville = d.get("lat"), d.get("lon"), d.get("ville")
     if not all(isinstance(x, (int, float)) for x in (lat, lon)) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
         return jsonify(erreur="Position invalide."), 400
+    if meteo.lieu_fixe():
+        return jsonify(ok=True, ignore="lieu fixé dans config.LIEU")
     meteo.position_actuelle = (round(lat, 2), round(lon, 2), ville[:80] if isinstance(ville, str) else "")
     return jsonify(ok=True)
+
+
+@app.get("/meteo/lieu")
+def meteo_lieu():
+    """Le lieu fixé dans les réglages (config.LIEU), s'il y en a un : la fenêtre Météo l'utilise à la place de Windows."""
+    l = meteo.lieu_fixe()
+    return jsonify(lieu={"lat": l[0], "lon": l[1], "nom": l[2]} if l else None)
 
 
 @app.get("/consommation")
@@ -717,8 +726,90 @@ def message():
         return jsonify(erreur="Message vide."), 400
     if not _occupe.acquire(blocking=False):
         return jsonify(erreur="Néo réfléchit déjà, patiente un instant."), 409
-    threading.Thread(target=_traiter, args=(texte.strip(),), daemon=True).start()
+    # Il répond à voix haute même si tu écris (config.REPONDRE_A_VOIX_ECRIT), sauf en mode discret
+    vocal = (_micro_actif.is_set() or config.REPONDRE_A_VOIX_ECRIT) and not _discret.is_set()
+    threading.Thread(target=_traiter, args=(texte.strip(), vocal), daemon=True).start()
     return jsonify(ok=True)
+
+
+# --- Le réveil : Néo te salue, micro coupé ---
+
+_reveil_a = 0.0                     # quand Néo a été réveillé (ta réponse n'a pas besoin de « Néo » juste après)
+
+
+def _salutation():
+    heure = time.localtime().tm_hour
+    debut = "Bonjour Florian !" if 5 <= heure < 18 else "Bonsoir Florian !"
+    return f"{debut} Comment tu vas ? Tu veux que je te donne les dernières informations ?"
+
+
+def reveiller():
+    """Néo se réveille sans allumer le micro : il te salue, demande comment tu vas et si tu veux les dernières
+    informations. Tu réponds en écrivant, ou en allumant le micro (pas besoin de redire « Néo »)."""
+    global _reveil_a
+    if not _occupe.acquire(timeout=30):
+        return False
+    try:
+        texte = _salutation()
+        _historique.extend([
+            {"role": "user", "content": "[Réveil] Florian vient de te réveiller. S'il veut les dernières informations, "
+                                        "donne-lui en bref : son agenda du jour, la météo, les actualités importantes "
+                                        "et Néo Trading en deux mots.",
+             "moment": time.strftime("%Y-%m-%dT%H:%M:%S")},
+            {"role": "assistant", "content": texte}])
+        memoire.sauver_historique(_historique)
+        evenements.emettre("reveil", texte=texte)
+        journal_vocal.noter(f"RÉVEIL : {texte}")
+        if not _discret.is_set():
+            voix.dire(texte, sous_titre=False)
+            voix.attendre_fin()
+        _reveil_a = time.time()
+        return True
+    finally:
+        evenements.emettre("etat", etat="ecoute" if _micro_actif.is_set() else "veille")
+        _occupe.release()
+
+
+_eveille = False                    # réveillé avec le bouton (et pas encore rendormi)
+
+
+def endormir():
+    """Le bouton « Endormir » : Néo se tait, coupe le micro, te dit au revoir et repasse en veille."""
+    global _reveil_a
+    _reveil_a = 0.0
+    if _occupe.locked() or voix.parle():
+        interrompre(annonce=False)
+    if _micro_actif.is_set():
+        _micro_actif.clear()
+        evenements.emettre("micro", actif=False)
+    if not _occupe.acquire(timeout=10):
+        return
+    try:
+        texte = "D'accord, je me mets en veille. À plus tard, Florian !"
+        evenements.emettre("reveil", texte=texte)
+        journal_vocal.noter("ENDORMI (bouton)")
+        if not _discret.is_set():
+            voix.dire(texte, sous_titre=False)
+            voix.attendre_fin()
+    finally:
+        evenements.emettre("etat", etat="veille")
+        _occupe.release()
+
+
+@app.get("/reveil")
+def etat_reveil():
+    return jsonify(eveille=_eveille)
+
+
+@app.post("/reveil")
+def route_reveil():
+    """{"eveille": true} réveille Néo (bonjour…), {"eveille": false} l'endort."""
+    global _eveille
+    voulu = (request.get_json(silent=True) or {}).get("eveille", True)
+    _eveille = bool(voulu)
+    threading.Thread(target=reveiller if _eveille else endormir, daemon=True).start()
+    evenements.emettre("eveil", eveille=_eveille)
+    return jsonify(ok=True, eveille=_eveille)
 
 
 _a_commence = threading.Event()          # Néo a commencé à répondre (texte, voix ou recherche)
@@ -759,6 +850,10 @@ def _note_transcription(confiance, alternatives, sans_nom=False):
 # Bavardage (« ça va ? », « merci c'est gentil », « ouais je veux bien ») : un mot d'attente n'aurait pas de sens
 _BAVARDAGE = re.compile(r"\b(bonjour|bonsoir|salut|coucou|ça va|ca va|comment vas|merci|gentil|ouais|oui|non"
                         r"|d'accord|ok|okay|cool|super|génial|parfait|top|bonne nuit|à plus|bisous)\b", re.IGNORECASE)
+_CREATION = re.compile(r"\b(raconte|invente|imagine|histoire|conte|poème|poeme|chanson|blague|devinette|écris[- ]moi"
+                       r"|compose)", re.IGNORECASE)
+_QUESTION = re.compile(r"^\s*(pourquoi|comment|combien|quand|où|ou est|quel|quelle|quels|quelles|qui|que|qu'est|est-ce"
+                       r"|tu sais|tu connais|c'est quoi|dis-moi)\b", re.IGNORECASE)
 _ACTION = re.compile(r"\b(cherche|trouve|regarde|vérifie|ouvre|lance|organise|range|crée|écris|rédige|prépare"
                      r"|calcule|compare|résume|traduis|lis|montre|envoie|ajoute|note|planifie)", re.IGNORECASE)
 
@@ -768,7 +863,13 @@ def _mots_d_attente(question):
     texte = re.sub(r"\b(n[ée]o|l[ée]o)\b[ ,]*", "", question or "", flags=re.IGNORECASE).strip()
     if len(texte.split()) <= 4 or _BAVARDAGE.search(texte) and len(texte.split()) <= 10:
         return None
-    return voix.BOUCHE_TROUS_ACTION if _ACTION.search(texte) else voix.BOUCHE_TROUS_QUESTION
+    if _CREATION.search(texte):
+        return voix.BOUCHE_TROUS_CREATION
+    if _ACTION.search(texte):
+        return voix.BOUCHE_TROUS_ACTION
+    if texte.rstrip().endswith("?") or _QUESTION.search(texte):
+        return voix.BOUCHE_TROUS_QUESTION
+    return [m for m in voix.BOUCHE_TROUS_QUESTION if m != "Bonne question."]   # (pas une question : pas de « bonne question »)
 
 
 def _boucher_les_trous(fini, question=""):
@@ -787,7 +888,7 @@ def _boucher_les_trous(fini, question=""):
         if debut_reponse and premiers is None and silence < 6:
             continue                            # bavardage : on attend simplement (sauf si ça dure vraiment)
         attente = config.DELAI_BOUCHE_TROU if debut_reponse else 4.0
-        if silence >= attente and dits < 3:
+        if silence >= attente and dits < 2:     # deux au plus : au-delà, ça devient pesant
             liste = (premiers or ["Une seconde."]) if debut_reponse else voix.BOUCHE_TROUS_SUITE
             mot = random.choice([m for m in liste if m != precedent])
             voix.dire(mot, sous_titre=False)
@@ -937,6 +1038,9 @@ _detecteur = _DetecteurVoix()
 oreille.surveillant = _detecteur
 
 
+SUITE_MAX_SECONDES = 12           # au-delà, ce qu'on entend n'est plus la suite de ta phrase
+
+
 def _guetter():
     """Pendant que Néo réfléchit ou parle : écoute « stop » ou « Néo, ... ».
 
@@ -968,10 +1072,21 @@ def _guetter():
         if any(est_stop(v, dit) for v in versions):
             interrompre()
             return None
-        suite = phrase
-        if parle:                           # on retire l'écho du mot d'attente (« Laisse-moi réfléchir »)
-            suite = " ".join(m for m in phrase.split() if m.lower().strip(".,!?") not in dit.lower())
-        if not suite.strip():
+        # On retire l'écho de son mot d'attente (« Bonne question », même mal transcrit, même s'il a fini
+        # de le dire quand on a commencé à écouter), puis on ignore un simple « oui », « hmm »...
+        avant = (oreille.derniere_phrase or "").strip()
+        finie = avant.endswith(("?", ".", "!")) and not oreille.phrase_inachevee(avant)
+        suite = mode_vocal.suite_valable(phrase, dit, mots_min=2 if finie else 1)
+        if not suite:
+            if phrase.strip():
+                journal_vocal.noter(f"IGNORÉ (écho ou acquiescement, pas une suite) : « {phrase} »")
+            return None
+        if oreille.fin_voix and time.monotonic() - oreille.fin_voix > SUITE_MAX_SECONDES:
+            journal_vocal.noter(f"IGNORÉ (trop tard pour être la suite de ta phrase) : « {suite} »")
+            return None
+        if apprentissage_voix.autre_voix(oreille.derniere_hauteur):
+            apprentissage_voix.noter_autre_voix()
+            journal_vocal.noter(f"IGNORÉ (une autre voix que la tienne, {oreille.derniere_hauteur} Hz) : « {suite} »")
             return None
         journal_vocal.noter(f"SUITE DE TA PHRASE : « {suite} »")
         interrompre(annonce=False)
@@ -996,6 +1111,14 @@ def _guetter():
         if reste and est_fin_conversation(reste, question_en_attente=False):
             interrompre(annonce=False)
             return ("fin", "")
+    autre = apprentissage_voix.autre_voix(oreille.derniere_hauteur)   # un enfant, la télé : il ne se coupe pas
+    if autre and (paroles_par_dessus(versions[0], dit) or en_pause):
+        apprentissage_voix.noter_autre_voix()
+        journal_vocal.noter(f"PAS COUPÉ : une autre voix que la tienne ({oreille.derniere_hauteur} Hz) : « {versions[0]} »")
+        if en_pause:
+            voix.reprendre()
+            evenements.emettre("etat", etat="parole")
+        return None
     if parle and not en_pause and paroles_par_dessus(versions[0], dit):
         # Tu lui parles par-dessus (« non, plutôt la météo de demain ») : il se tait et passe à ta demande
         journal_vocal.noter(f"COUPÉ : tu as parlé par-dessus Néo (« {versions[0]} »)")
@@ -1213,7 +1336,8 @@ def _boucle_ecoute():
                 _appel_clavier.clear()      # Ctrl+Alt+N : comme si tu avais dit « Néo »
                 suivante, est_une_suite = "", False
                 fin_conversation = prochaine_fin_conversation()
-            en_conversation = time.time() < fin_conversation
+            # (juste après le réveil, tu peux répondre sans dire « Néo »)
+            en_conversation = time.time() < fin_conversation or time.time() - _reveil_a < 180
             phrase_entendue = False         # la demande vient-elle directement de l'écoute principale ?
             if suivante is not None:
                 demande, suivante = suivante, None
@@ -1237,12 +1361,16 @@ def _boucle_ecoute():
                     evenements.emettre("avertissement", message="Google ne répond pas, nouvel essai dans 5 s.")
                     time.sleep(5)
                     continue
-                if phrase and _micro_actif.is_set() and anticipation.confirmer(phrase):
+                if (phrase and _micro_actif.is_set()
+                        and not (extraire_demande(phrase) is None
+                                 and apprentissage_voix.autre_voix(oreille.derniere_hauteur, indulgent=_question_en_attente()))
+                        and anticipation.confirmer(phrase)):
                     # Néo avait déjà commencé à y réfléchir pendant ta dernière pause : il répond aussitôt
                     journal_vocal.noter(f"ENTENDU (préparé en avance, confiance {oreille.derniere_confiance}, "
                                         f"volume {oreille.derniere_force}) : {phrase}")
                     if extraire_demande(phrase) is not None:
                         profil_voix.apprendre(oreille.derniere_force)
+                        apprentissage_voix.apprendre_hauteur(oreille.derniere_hauteur)
                     derniere_demande = anticipation.demande
                     reponse_lancee = True
                     continue
@@ -1252,8 +1380,9 @@ def _boucle_ecoute():
                 phrase_entendue = True
                 force = oreille.derniere_force
                 corrigee = vocabulaire.corriger(phrase)       # « en jeu » → « Ange »...
+                hauteur = oreille.derniere_hauteur
                 journal_vocal.noter(f"ENTENDU (confiance {oreille.derniere_confiance}, volume {force}, "
-                                    f"ta voix ~{profil_voix.reference()}) : {phrase}"
+                                    f"ta voix ~{profil_voix.reference()}, hauteur {hauteur} Hz) : {phrase}"
                                     + (f"  → avec ton vocabulaire : {corrigee}" if corrigee != phrase else ""))
                 confiance = oreille.derniere_confiance
                 alternatives = list(oreille.dernieres_alternatives)
@@ -1267,6 +1396,15 @@ def _boucle_ecoute():
                     phrase = avec_nom
                 if extraire_demande(phrase) is not None:
                     profil_voix.apprendre(force)  # tu as dit « Néo » : c'est ta voix, on retient son volume
+                    apprentissage_voix.apprendre_hauteur(hauteur)          # … et sa hauteur (l'empreinte de ta voix)
+                elif ((en_conversation or est_salutation(phrase))
+                      and apprentissage_voix.autre_voix(hauteur, indulgent=_question_en_attente())):
+                    # Une voix bien plus aiguë ou plus grave que la tienne (un enfant, la télé) et sans « Néo »
+                    apprentissage_voix.noter_autre_voix()
+                    evenements.emettre("entendu_ignore", texte=phrase)
+                    journal_vocal.noter(f"IGNORÉ : une autre voix que la tienne ({hauteur} Hz, "
+                                        f"la tienne ~{round(apprentissage_voix.hauteur_reference() or 0)} Hz)")
+                    continue
                 elif ((en_conversation or est_salutation(phrase))
                       and profil_voix.trop_lointaine(force, indulgent=_question_en_attente())):
                     # (plus indulgent quand Néo vient de te poser une question : c'est sûrement ta réponse)
@@ -1466,6 +1604,15 @@ def trading_reglages():
         return jsonify(erreur=str(e)), 400
 
 
+@app.post("/trading/agents/nom")
+def trading_renommer_agent():
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify(equipe=trading.personnaliser_agent(d.get("id"), d))
+    except ValueError as e:
+        return jsonify(erreur=str(e)), 400
+
+
 @app.get("/trading/salle")
 def trading_salle():
     try:
@@ -1520,6 +1667,8 @@ def lancer():
     # Les tâches automatiques : chacune s'exécute dans son propre fil, pour ne pas bloquer la surveillance
     voix.prechauffer()                    # la sortie audio de la voix en flux, ouverte à l'avance
     sortie_audio.demarrer_surveillance()  # l'enceinte se connecte / se déconnecte : la voix suit
+    threading.Thread(target=deepgram.prechauffer, daemon=True).start()   # connexion à Deepgram ouverte à l'avance
+    apprentissage_voix.demarrer()         # une fois par jour : Néo relit ce qu'il a entendu et apprend tout seul
     threading.Thread(target=agents.boucle, daemon=True, args=(
         lambda t: threading.Thread(target=_executer_tache, args=(t,), daemon=True).start(),)).start()
     trading.annonceur = _annoncer_alerte_trading

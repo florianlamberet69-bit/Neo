@@ -248,7 +248,15 @@ function heureParHeure(m, j) {
 }
 
 // On demande ta position à Windows, puis on charge la météo
-function localiser() {
+async function localiser() {
+  // Un lieu fixé dans les réglages de Néo (config.LIEU) passe avant la position de Windows, qui peut se tromper
+  const fixe = await fetch("/meteo/lieu").then((r) => r.json()).then((d) => d.lieu).catch(() => null);
+  if (fixe && !lieuChoisi) {
+    afficherPosition({ lat: fixe.lat, lon: fixe.lon, precision: 1500, ville: fixe.nom });
+    chargerMeteo(fixe.lat, fixe.lon, fixe.nom)
+      .catch(() => { zoneMeteo.textContent = "Météo indisponible (pas d'internet ?)."; });
+    return;
+  }
   if (!navigator.geolocation) {
     zoneMeteo.textContent = "Localisation impossible sur ce navigateur.";
     return;

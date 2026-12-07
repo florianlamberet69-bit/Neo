@@ -13,7 +13,7 @@ import time
 import sounddevice as sd
 import speech_recognition as sr
 
-from neo import config, deepgram, evenements
+from neo import apprentissage_voix, config, deepgram, evenements
 
 # Adresse sécurisée (https) : ta voix voyage chiffrée jusqu'à Google
 ADRESSE_GOOGLE = "https://www.google.com/speech-api/v2/recognize"
@@ -135,6 +135,8 @@ _guetteur.operation_timeout = 5
 derniere_confiance = None   # 0 à 1 : à quel point Google est sûr de la dernière phrase (None = il ne l'a pas dit)
 dernieres_alternatives = []  # les autres transcriptions possibles de la dernière phrase (pour les mots mal entendus)
 derniere_force = None        # le volume de la voix dans la dernière phrase (pour reconnaître la tienne)
+derniere_hauteur = None      # la hauteur de la voix (Hz) dans la dernière phrase (l'empreinte de ta voix)
+derniere_phrase = ""         # ta dernière phrase entendue par l'écoute principale
 
 
 def _force(donnees):
@@ -150,15 +152,25 @@ def _force(donnees):
     return forts[len(forts) // 2]
 
 
+def _mesurer(donnees):
+    """Le volume et la hauteur de la voix d'une phrase (pour reconnaître la tienne)."""
+    global derniere_force, derniere_hauteur
+    derniere_force = _force(donnees)
+    try:
+        derniere_hauteur = apprentissage_voix.hauteur(donnees, TAUX)
+    except Exception:
+        derniere_hauteur = None
+
+
 def _transcrire(reconnaisseur, delai, duree_max):
-    global derniere_confiance, dernieres_alternatives, derniere_force
-    derniere_confiance, dernieres_alternatives, derniere_force = None, [], None
+    global derniere_confiance, dernieres_alternatives, derniere_force, derniere_hauteur
+    derniere_confiance, dernieres_alternatives, derniere_force, derniere_hauteur = None, [], None, None
     try:
         with _Micro() as micro:
             audio = reconnaisseur.listen(micro, timeout=delai, phrase_time_limit=duree_max)
     except sr.WaitTimeoutError:
         return None   # personne n'a parlé à temps
-    derniere_force = _force(audio.frame_data)
+    _mesurer(audio.frame_data)
     resultat = _reconnaitre(reconnaisseur, audio.frame_data)
     if resultat is None:
         return None
@@ -166,15 +178,27 @@ def _transcrire(reconnaisseur, delai, duree_max):
     return texte
 
 
-def _reconnaitre(reconnaisseur, donnees):
+def _reconnaitre(reconnaisseur, donnees, principal=False):
     """Transcrit un morceau de son (Deepgram si possible, sinon Google).
-    Renvoie (texte, confiance, autres versions), ou None si rien compris."""
+    Renvoie (texte, confiance, autres versions), ou None si rien compris.
+    principal : ta phrase (pas une ébauche) — si elle est perdue, c'est noté et tu es prévenu."""
+    panne = False
     if deepgram.actif():
         try:
             return deepgram.transcrire(donnees, TAUX)
         except RuntimeError:
-            pass                       # Deepgram en panne : Google prend le relais (noté dans le journal)
-    return _reconnaitre_google(reconnaisseur, donnees)
+            panne = True               # Deepgram en panne : Google prend le relais (noté dans le journal)
+    try:
+        resultat = _reconnaitre_google(reconnaisseur, donnees)
+    except sr.RequestError:
+        resultat, panne = None, True
+    if resultat is None and principal and len(donnees) / (TAUX * 2) >= 1.2 and (panne or not deepgram.actif()):
+        from neo import journal_vocal
+        journal_vocal.noter(f"PERDU : ta phrase ({len(donnees) / (TAUX * 2):.1f} s de son) n'a pas pu être transcrite "
+                            f"(connexion trop lente ou coupée)")
+        evenements.emettre("avertissement", message="Je n'ai pas réussi à t'entendre (connexion internet lente) : "
+                                                    "tu peux répéter ?")
+    return resultat
 
 
 def _reconnaitre_google(reconnaisseur, donnees):
@@ -233,21 +257,26 @@ class _Direct:
 
     def __init__(self):
         self.actif, self.en_cours, self.dernier, self.texte = True, False, 0.0, ""
+        self.attente = config.TRANSCRIPTION_DIRECTE_PAS
 
     def proposer(self, paquets, duree):
         if (not config.TRANSCRIPTION_DIRECTE or self.en_cours or not deepgram.actif()
-                or duree - self.dernier < config.TRANSCRIPTION_DIRECTE_PAS or duree > 25):
+                or duree - self.dernier < (config.TRANSCRIPTION_DIRECTE_PAS if duree < 20 else 3) or duree > 60):
             return
+        if deepgram.debit is not None and deepgram.debit < 40 and duree - self.dernier < self.attente:
+            return                             # connexion lente : on espace (la phrase finale passe avant)
         self.dernier, self.en_cours = duree, True
         threading.Thread(target=self._transcrire, args=(b"".join(paquets),), daemon=True).start()
 
     def _transcrire(self, donnees):
+        debut = time.monotonic()
         try:
             resultat = deepgram.transcrire(donnees, TAUX)
         except RuntimeError:
             resultat = None
         finally:
             self.en_cours = False
+            self.attente = max(config.TRANSCRIPTION_DIRECTE_PAS, 2 * (time.monotonic() - debut))
         if self.actif and resultat and resultat[0] != self.texte:
             self.texte = resultat[0]
             evenements.emettre("transcription_direct", texte=resultat[0])
@@ -265,7 +294,7 @@ def _limite_silence(ebauche, paquets_pause, duree_paquet):
         return paquets_pause
     texte = ebauche.resultat[0].strip()
     if texte.endswith(("?", ".", "!")) and not phrase_inachevee(texte):
-        return int(math.ceil(config.SILENCE_FIN_RAPIDE / duree_paquet))
+        return int(math.ceil(apprentissage_voix.silence_fin_rapide() / duree_paquet))   # adapté à ton rythme
     return int(math.ceil(config.SILENCE_FIN_LONGUE / duree_paquet))
 
 
@@ -277,8 +306,8 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
     est jetée. Si ta phrase s'arrête vraiment à cette pause, sa transcription est réutilisée : pas besoin
     de rappeler Google, on gagne du temps.
     """
-    global derniere_confiance, dernieres_alternatives, derniere_force, fin_voix, transcrit_a
-    derniere_confiance, dernieres_alternatives, derniere_force = None, [], None
+    global derniere_confiance, dernieres_alternatives, derniere_force, derniere_hauteur, fin_voix, transcrit_a
+    derniere_confiance, dernieres_alternatives, derniere_force, derniere_hauteur = None, [], None, None
     r = _reconnaisseur
     duree_paquet = PAQUET / TAUX
     paquets_pause = int(math.ceil(r.pause_threshold / duree_paquet))
@@ -339,6 +368,10 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
                 seuil = max(seuil, tries[len(tries) * 7 // 10] * config.SILENCE_RELATIF)
             if energie > seuil:
                 voix_forte.append(energie)
+                if en_pause and compte - en_pause >= paquets_phrase:     # tu reprends après une pause : ton rythme
+                    finie = (ebauche is not None and ebauche.resultat is not None
+                             and ebauche.resultat[0].strip().endswith(("?", ".", "!")))
+                    apprentissage_voix.noter_pause(en_pause * duree_paquet, apres_fin_apparente=finie)
                 en_pause = 0
                 if ebauche is not None:        # tu reprends : l'ébauche ne vaut plus rien
                     ebauche.valide = False
@@ -369,10 +402,10 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
     for _ in range(max(0, en_pause - paquets_bord)):
         paquets.pop()                          # on retire le long silence de la fin
     donnees = b"".join(paquets)
-    derniere_force = _force(donnees)
+    _mesurer(donnees)
     resultat = ebauche.attendre() if ebauche is not None else None
     if resultat is None:                       # pas d'ébauche (ou elle a échoué) : transcription normale
-        resultat = _reconnaitre(r, donnees)
+        resultat = _reconnaitre(r, donnees, principal=True)
     transcrit_a = time.monotonic()
     if resultat is None:
         return None
@@ -414,7 +447,9 @@ def _ecouter_flux(paquets, duree_max, sur_pause, sur_reprise):
     if tour.erreur() and not tour.texte:
         deepgram._flux_en_panne(tour.erreur())
         raise RuntimeError(tour.erreur())
-    derniere_force = _force(b"".join(tout))
+    global fin_voix
+    fin_voix = time.monotonic() - silence
+    _mesurer(b"".join(tout))
     derniere_confiance, dernieres_alternatives = tour.confiance, []
     return tour.texte or None
 
@@ -428,9 +463,9 @@ def ecouter(delai=None, duree_max=config.DUREE_MAX_PHRASE, sur_pause=None, sur_r
     Si la phrase semble inachevée (« je voudrais que tu... euh »), on attend la suite et on recolle.
     sur_pause / sur_reprise : voir _ecouter_phrase (Néo réfléchit pendant tes petites pauses).
     """
-    global derniere_confiance, dernieres_alternatives, derniere_force
+    global derniere_confiance, dernieres_alternatives, derniere_force, derniere_hauteur
     texte = _ecouter_phrase(delai, duree_max, sur_pause, sur_reprise, reveil)
-    confiance, alternatives, force = derniere_confiance, dernieres_alternatives, derniere_force
+    confiance, alternatives, force, hauteur = derniere_confiance, dernieres_alternatives, derniere_force, derniere_hauteur
     for _ in range(5):                   # 5 reprises au maximum
         if not texte or not phrase_inachevee(texte):
             break
@@ -445,6 +480,9 @@ def ecouter(delai=None, duree_max=config.DUREE_MAX_PHRASE, sur_pause=None, sur_r
             confiance = min(confiance, derniere_confiance)
     derniere_confiance, dernieres_alternatives = confiance, alternatives[:5]
     derniere_force = max(f for f in (force, derniere_force) if f) if (force or derniere_force) else None
+    derniere_hauteur = hauteur or derniere_hauteur
+    global derniere_phrase
+    derniere_phrase = texte or derniere_phrase
     return texte
 
 

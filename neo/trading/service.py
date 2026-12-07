@@ -36,6 +36,7 @@ REGLAGES = {
     "moteurs": {"freqtrade": True, "hummingbot": False, "lean": False},
     "poches": {"neo": 0.8, "hummingbot": 0.0, "reserve": 0.2},
     "alertes": dict(extras.SEUILS_ALERTES),
+    "objectif": None,                      # ex. {"pct": 0.05, "mois": 3, "debut": …, "depart": …}
 }
 annonceur = None                           # fonction(texte) branchée par le serveur : Néo dit les alertes
 
@@ -60,7 +61,120 @@ def charger():
             etat["reglages"].setdefault(cle, copy.deepcopy(valeur))
         for cle, valeur in salle.PARAMETRES.items():
             etat["salle"]["parametres"].setdefault(cle, copy.deepcopy(valeur))
+        _appliquer_noms(etat.get("perso_agents") or {})
         return etat
+
+
+# ---------------------------------------------------------------- tes agents : nom, avatar, couleur ----------
+
+NOMS_DEFAUT = {**{k: a["nom"] for k, a in ag.AGENTS.items()}, **{k: a["nom"] for k, a in salle.PARTICIPANTS.items()}}
+ICONES_DEFAUT = {k: a["icone"] for k, a in ag.AGENTS.items()}
+COULEURS_DEFAUT = {k: a["couleur"] for k, a in salle.PARTICIPANTS.items()}
+
+
+def _appliquer_noms(perso):
+    for k, a in ag.AGENTS.items():
+        p = perso.get(k) or {}
+        a["nom"] = p.get("nom") or NOMS_DEFAUT[k]
+        a["icone"] = p.get("icone") or ICONES_DEFAUT[k]
+        a["couleur"] = p.get("couleur") or None
+    for k, a in salle.PARTICIPANTS.items():
+        p = perso.get(k) or {}
+        a["nom"] = p.get("nom") or NOMS_DEFAUT[k]
+        a["icone"] = p.get("icone") or None
+        a["couleur"] = p.get("couleur") or COULEURS_DEFAUT[k]
+
+
+def equipe():
+    """Tous les agents, pour l'onglet « Mes agents » : nom choisi, nom d'origine, avatar, couleur, ce qu'ils font."""
+    return ([{"id": k, "groupe": "calcul", "nom": a["nom"], "defaut": NOMS_DEFAUT[k], "icone": a["icone"],
+              "icone_defaut": ICONES_DEFAUT[k], "couleur": a.get("couleur"), "role": a["role"]} for k, a in ag.AGENTS.items()] +
+            [{"id": k, "groupe": "salle", "nom": a["nom"], "defaut": NOMS_DEFAUT[k], "icone": a.get("icone"),
+              "couleur": a["couleur"], "couleur_defaut": COULEURS_DEFAUT[k], "role": ROLES_SIMPLES.get(k, "")}
+             for k, a in salle.PARTICIPANTS.items()])
+
+
+def personnaliser_agent(ident, champs):
+    """Change le nom, l'avatar (un emoji) ou la couleur d'un agent ("" = celui d'origine)."""
+    if ident not in NOMS_DEFAUT:
+        raise ValueError("Agent inconnu.")
+    with _verrou:
+        etat = charger()
+        perso = etat.setdefault("perso_agents", {})
+        p = dict(perso.get(ident) or {})
+        if "nom" in champs:
+            nom = " ".join(str(champs["nom"] or "").split())[:30]
+            p["nom"] = nom if nom and nom != NOMS_DEFAUT[ident] else None
+        if "icone" in champs:
+            p["icone"] = str(champs["icone"] or "").strip()[:4] or None
+        if "couleur" in champs:
+            c = str(champs["couleur"] or "").strip()
+            p["couleur"] = c if len(c) == 7 and c.startswith("#") else None
+        p = {k: v for k, v in p.items() if v}
+        if p:
+            perso[ident] = p
+        else:
+            perso.pop(ident, None)
+        _ecrire(etat)
+        _appliquer_noms(perso)
+    return equipe()
+
+
+# ---------------------------------------------------------------- ton objectif ----------------------------------
+
+def objectif_etat(etat):
+    """Où en est ton objectif (ex. +5 % en 3 mois), ou None s'il n'y en a pas."""
+    o = etat["reglages"].get("objectif")
+    if not o:
+        return None
+    total = capital.valeur_totale(etat["portefeuille"])
+    duree = o["mois"] * 30.44 * 86400
+    ecoule = min(1.0, max(0.0, (time.time() - o["debut"]) / duree))
+    realise = total / o["depart"] - 1 if o["depart"] else 0
+    attendu = o["pct"] * ecoule
+    return {**o, "realise": realise, "attendu": attendu, "ecoule": ecoule, "fin": o["debut"] + duree,
+            "progression": max(0.0, realise / o["pct"]) if o["pct"] else 0,
+            "rythme": "atteint" if realise >= o["pct"] else "avance" if realise >= attendu else "retard"}
+
+
+def objectif_texte(etat):
+    e = objectif_etat(etat)
+    if not e:
+        return ""
+    conseil = {"atteint": "L'objectif est déjà atteint : priorité à protéger les gains.",
+               "avance": "Vous êtes en avance : inutile de prendre plus de risques, protégez l'avance.",
+               "retard": "Vous êtes en retard : cherchez de meilleures occasions, mais sans jamais dépasser les limites "
+                         "ni prendre de risques déraisonnables pour rattraper."}[e["rythme"]]
+    return (f"Objectif fixé par Florian : {e['pct']:+.1%} en {e['mois']} mois (départ {e['depart']:,.0f}). "
+            f"Réalisé : {e['realise']:+.2%} ; au rythme prévu il faudrait {e['attendu']:+.2%} à ce jour. {conseil}")
+
+
+ROLES_SIMPLES = {
+    "neo": "Le chef d'équipe : il écoute chaque agent, te répond et prend la décision finale.",
+    "quant": "Le porte-parole des 5 agents de calcul : il donne leurs chiffres, sans opinion.",
+    "haussier": "Défend le scénario où le prix monte, avec des faits.",
+    "baissier": "Met en avant les risques et les raisons pour lesquelles le prix pourrait baisser.",
+    "actualites": "Cherche les dernières nouvelles sur internet et dit comment le marché les prend.",
+    "risque": "Surveille les dangers : variations brutales, taille des achats, pire scénario.",
+    "capital": "Gère ton argent : dit combien on peut investir sans dépasser tes limites.",
+}
+
+
+def renommer_agent(ident, nom):
+    """Change le nom d'un agent ("" = son nom d'origine)."""
+    if ident not in NOMS_DEFAUT:
+        raise ValueError("Agent inconnu.")
+    nom = " ".join(str(nom or "").split())[:30]
+    with _verrou:
+        etat = charger()
+        noms = etat.setdefault("noms_agents", {})
+        if nom and nom != NOMS_DEFAUT[ident]:
+            noms[ident] = nom
+        else:
+            noms.pop(ident, None)
+        _ecrire(etat)
+        _appliquer_noms(noms)
+    return equipe()
 
 
 def _ecrire(etat):
@@ -191,6 +305,9 @@ def _portefeuille_texte(etat, symbole):
     ouvert, pourquoi = extras.ouvert(symbole)
     if not ouvert:
         texte += f"\nAttention : {pourquoi} pour {symbole} en ce moment."
+    objectif = objectif_texte(etat)
+    if objectif:
+        texte += "\n" + objectif
     return texte
 
 
@@ -380,6 +497,15 @@ def modifier_reglages(champs):
             for k, (mini, maxi) in {"portefeuille": (0.005, 0.5), "marche": (0.01, 0.9)}.items():
                 if k in champs["alertes"]:
                     al[k] = min(maxi, max(mini, float(champs["alertes"][k])))
+        if "objectif" in champs:
+            o = champs["objectif"]
+            if not o:
+                r["objectif"] = None
+            else:
+                pct = min(100.0, max(0.5, float(o.get("pct", 5)))) / 100
+                mois = int(min(36, max(1, float(o.get("mois", 3)))))
+                r["objectif"] = {"pct": pct, "mois": mois, "debut": time.time(),
+                                 "depart": capital.valeur_totale(etat["portefeuille"])}
         if champs.get("mode") == "reel":
             raise ValueError("Le mode réel n'est pas encore branché : il faudra connecter un exchange (clés API) "
                              "et chaque ordre demandera ta validation.")
@@ -418,6 +544,7 @@ def vue():
         "journal": etat["journal"][-80:][::-1], "taches": taches_en_cours(), "dernier_tour": etat["dernier_tour"],
         "agents": [{"id": k, "nom": a["nom"], "icone": a["icone"], "source": a["source"], "role": a["role"]}
                    for k, a in ag.AGENTS.items()],
+        "equipe": equipe(), "noms_defaut": NOMS_DEFAUT, "objectif": objectif_etat(etat),
         "suggestions": marche.SUGGESTIONS, "intervalles": marche.INTERVALLES,
         "autonome": autonome_mod.vue(etat),
         "fiabilite": etat.get("fiabilite", {}), "memoire_actifs": etat.get("memoire_actifs", {}),
@@ -527,7 +654,8 @@ def salle_vue(depuis=0):
     etat = charger()
     return {"messages": [m for m in etat["salle"]["messages"] if m["date"] > depuis],
             "parametres": etat["salle"]["parametres"],
-            "participants": {k: {"nom": a["nom"], "couleur": a["couleur"]} for k, a in salle.PARTICIPANTS.items()},
+            "participants": {k: {"nom": a["nom"], "couleur": a["couleur"], "icone": a.get("icone")}
+                             for k, a in salle.PARTICIPANTS.items()},
             "en_cours": [t for t in taches_en_cours() if t["type"] == "salle"]}
 
 

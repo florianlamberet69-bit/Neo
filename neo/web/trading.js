@@ -3,7 +3,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const COULEURS = { hausse: "#2fd18b", baisse: "#ff5c7a", violet: "#a98bff", cyan: "#5fd8ff", or: "#ffc65c",
+const COULEURS = { texte: "#e4e2ff", hausse: "#2fd18b", baisse: "#ff5c7a", violet: "#a98bff", cyan: "#5fd8ff", or: "#ffc65c",
                    texte2: "#a3a0c8", texte3: "#6e6b95", grille: "rgba(169, 139, 255, 0.07)", fond: "#0a0918" };
 const DPR = () => window.devicePixelRatio || 1;
 
@@ -11,7 +11,7 @@ let etat = null;                  // la vue d'ensemble (/trading/etat)
 let analyse = null;               // l'analyse de l'actif affiché
 let actif = localStorage.getItem("trading-actif") || "BTCUSDT";
 let calques = new Set(JSON.parse(localStorage.getItem("trading-calques") || '["ema","boll","ordres"]'));
-let vueActive = "v-portefeuille";
+let vueActive = "v-aujourdhui";
 const enAnalyse = new Set();
 
 // ---------------------------------------------------------------- outils -----------------------------------
@@ -453,6 +453,7 @@ function dessinerGraphe() {
     tracer(ctx, g.ema50, x, y, COULEURS.or, 1.6);
   }
   // ordres exécutés sur cet actif
+  geo.marqueurs = [];
   if (calques.has("ordres") && etat) {
     for (const o of etat.ordres) {
       if (o.symbole !== analyse.symbole || o.statut !== "execute") continue;
@@ -462,6 +463,7 @@ function dessinerGraphe() {
       if (i < 0) i = n - 1;
       const achat = o.sens === "achat";
       const yy = achat ? y(g.l[i]) + 12 : y(g.h[i]) - 12;
+      geo.marqueurs.push({ i, o });
       ctx.fillStyle = achat ? COULEURS.hausse : COULEURS.baisse;
       ctx.strokeStyle = COULEURS.fond; ctx.lineWidth = 2;
       ctx.beginPath();
@@ -523,7 +525,9 @@ $("graphe").addEventListener("mousemove", (e) => {
     ["Variation", `<span class="${classe(g.c[i] - g.o[i])}">${pct(g.c[i] / g.o[i] - 1)}</span>`],
     ["EMA 20 / 50", `${prix(g.ema20[i])} / ${prix(g.ema50[i])}`], ["Consensus Néo", `<span class="${classe(g.score[i])}">${g.score[i] > 0 ? "+" : ""}${g.score[i].toFixed(3)}</span>`]];
   const bulle = $("infobulle");
-  bulle.innerHTML = `<b>${date(g.t[i])}</b>` + lignes.map(([a, b]) => `<div class="l"><span class="discret">${a}</span><span class="mono">${b}</span></div>`).join("");
+  const ops = (geo.marqueurs || []).filter((m) => m.i === i).map((m) => m.o);   // une opération ici : pourquoi ?
+  bulle.innerHTML = `<b>${date(g.t[i])}</b>` + lignes.map(([a, b]) => `<div class="l"><span class="discret">${a}</span><span class="mono">${b}</span></div>`).join("") +
+    ops.map((o) => `<div class="pourquoi-op">${phraseOperation(o)}<div><b>Pourquoi ?</b> ${echapper(raisonSimple(o))}</div></div>`).join("");
   bulle.style.display = "block";
   const gauche = mx + 16 + bulle.offsetWidth > geo.l ? mx - 16 - bulle.offsetWidth : mx + 16;
   bulle.style.left = `${gauche}px`;
@@ -567,7 +571,7 @@ function dessinerCourbes(toile, series, options = {}) {
     }
     tracer(ctx, s.valeurs, x, y, s.couleur, 2);
     const der = s.valeurs.length - 1;                                       // étiquette directe en bout de courbe
-    ctx.fillStyle = "#e4e2ff"; ctx.font = "11px Segoe UI"; ctx.textBaseline = "middle";
+    ctx.fillStyle = COULEURS.texte; ctx.font = "11px Segoe UI"; ctx.textBaseline = "middle";
     ctx.fillText(s.nom, Math.min(x(der) - 4 - ctx.measureText(s.nom).width, l - marge.d - 60), y(s.valeurs[der]) - 10);
   }
   if (series.length > 1) {                                                   // légende
@@ -670,9 +674,59 @@ function ouvrirVue(id) {
 $("onglets").addEventListener("click", (e) => { const b = e.target.closest("[data-vue]"); if (b) ouvrirVue(b.dataset.vue); });
 function rendreVue() {
   if (!etat) return;
-  ({ "v-portefeuille": rendrePortefeuille, "v-ordres": rendreOrdres, "v-debat": rendreDebat, "v-entrainement": rendreEntrainement,
-     "v-lecons": rendreLecons, "v-bilan": rendreBilan, "v-capital": rendreCapital, "v-moteurs": rendreVueMoteurs, "v-journal": rendreJournal })[vueActive]?.();
+  ({ "v-aujourdhui": rendreAujourdhui, "v-portefeuille": rendrePortefeuille, "v-ordres": rendreOrdres, "v-debat": rendreDebat, "v-entrainement": rendreEntrainement,
+     "v-lecons": rendreLecons, "v-bilan": rendreBilan, "v-capital": rendreCapital, "v-equipe": rendreEquipe, "v-moteurs": rendreVueMoteurs, "v-journal": rendreJournal })[vueActive]?.();
 }
+
+// --- Onglet « Mes agents » : donner un nom à chacun (utilisé partout : salle, débats, entraînement) ---
+function rendreEquipe() {
+  const perso = (m) => m.nom !== m.defaut || (m.icone && m.icone !== m.icone_defaut) || (m.couleur && m.couleur !== (m.couleur_defaut || null));
+  const carte = (m) => `<div class="membre" data-id="${m.id}" style="${m.couleur ? `border-color:${m.couleur}55` : ""}">
+      <div class="ligne"><span class="pastille" style="${m.couleur ? `background:${m.couleur}22;color:${m.couleur}` : ""}">${m.icone || echapper(initiales(m.nom))}</span>
+        <input type="text" maxlength="30" value="${echapper(m.nom)}" aria-label="Nom de l'agent" data-nom-agent="${m.id}">
+        ${perso(m) ? `<button class="bouton retour" data-nom-defaut="${m.id}" title="Revenir au nom, à l'avatar et à la couleur d'origine">↺</button>` : ""}</div>
+      <div class="ligne avatar-choix">
+        <span class="discret">Avatar</span><input type="text" maxlength="4" value="${echapper(m.icone || "")}" placeholder="🙂" data-icone-agent="${m.id}" title="Un emoji (Windows + . pour les choisir)">
+        ${["🦊", "🐻", "🦉", "🐺", "🦁", "🐯", "🤖", "🧠", "🧙", "🕵️"].map((e) => `<button class="emoji" data-emoji="${e}" data-pour="${m.id}">${e}</button>`).join("")}
+        <input type="color" value="${m.couleur || "#a98bff"}" data-couleur-agent="${m.id}" title="Sa couleur">
+      </div>
+      ${m.nom !== m.defaut ? `<div class="defaut">Rôle : ${echapper(m.defaut)}</div>` : ""}
+      <div class="role">${echapper(m.role)}</div></div>`;
+  const groupe = (g) => etat.equipe.filter((m) => m.groupe === g).map(carte).join("");
+  $("v-equipe").innerHTML = `<div class="discret" style="margin-bottom:10px">Donne le nom que tu veux à chaque agent : clique sur son nom,
+      écris, puis appuie sur Entrée. Il sera utilisé partout (salle des agents, débats, entraînement), et les agents de la salle se présenteront avec.</div>
+    <div class="equipe-groupe">LA SALLE DES AGENTS — ils discutent et décident</div><div class="equipe">${groupe("salle")}</div>
+    <div class="equipe-groupe">LES AGENTS DE CALCUL — ils lisent les graphiques</div><div class="equipe">${groupe("calcul")}</div>`;
+}
+async function renommerAgent(id, nom, champs = { nom }) {
+  try {
+    const d = await api("/trading/agents/nom", { id, ...champs });
+    etat.equipe = d.equipe;
+    const noms = Object.fromEntries(d.equipe.map((m) => [m.id, m.nom]));
+    for (const a of etat.agents) a.nom = noms[a.id] || a.nom;
+    if (typeof salle !== "undefined" && salle.participants)
+      for (const m of d.equipe) if (salle.participants[m.id]) Object.assign(salle.participants[m.id], { nom: m.nom, couleur: m.couleur, icone: m.icone });
+    if ("nom" in champs) toast(nom ? `C'est noté : il s'appelle maintenant « ${nom} ».` : "Nom, avatar et couleur d'origine rétablis.");
+    else toast("C'est noté.");
+    if (typeof rendreTable === "function" && salle.parametres) { rendreTable(); rendreMessages(); }
+    rendreEquipe();
+  } catch (e) { toast(e.message); }
+}
+$("v-equipe").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.dataset.nomAgent) e.target.blur();
+});
+$("v-equipe").addEventListener("change", (e) => {
+  const d = e.target.dataset;
+  if (d.nomAgent) renommerAgent(d.nomAgent, e.target.value.trim());
+  else if (d.iconeAgent) renommerAgent(d.iconeAgent, null, { icone: e.target.value.trim() });
+  else if (d.couleurAgent) renommerAgent(d.couleurAgent, null, { couleur: e.target.value });
+});
+$("v-equipe").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-nom-defaut]");
+  if (b) renommerAgent(b.dataset.nomDefaut, "", { nom: "", icone: "", couleur: "" });
+  const em = e.target.closest("[data-emoji]");
+  if (em) renommerAgent(em.dataset.pour, null, { icone: em.dataset.emoji });
+});
 
 async function chargerComparaison() {
   if (Date.now() - (chargerComparaison.quand || 0) < 5 * 60000) return;
@@ -764,6 +818,10 @@ document.addEventListener("click", async (e) => {
   if (document.body.classList.contains("salle-ouverte")) chargerSalle(true);
 });
 
+function nomChoisi(nomOrigine) {       // un nom d'origine (« Chercheur haussier ») → le nom que tu as choisi
+  const m = etat.equipe?.find((x) => x.defaut === nomOrigine);
+  return m ? m.nom : nomOrigine;
+}
 async function rendreDebat() {
   const d = await api(`/trading/debat/${encodeURIComponent(actif)}`).catch(() => ({}));
   if (!d.journal) {
@@ -774,7 +832,7 @@ async function rendreDebat() {
   }
   $("v-debat").innerHTML = `<div class="discret" style="margin-bottom:8px">Débat du ${date(d.date)} sur ${d.symbole} — décision : <b style="color:#fff">${d.note_fr}</b>
      (confiance ${(d.confiance * 100).toFixed(0)} %) · IA : ${d.modeles.map((m) => etat.modeles_ia[m] || m).join(" / ")}</div>` +
-    d.journal.map((m, i) => `<div class="message ${i === d.journal.length - 1 ? "final" : ""}"><div class="qui">${echapper(m.role)}</div>${echapper(m.texte)}</div>`).join("");
+    d.journal.map((m, i) => `<div class="message ${i === d.journal.length - 1 ? "final" : ""}"><div class="qui">${echapper(nomChoisi(m.role))}</div>${echapper(m.texte)}</div>`).join("");
 }
 
 async function rendreEntrainement() {
@@ -786,7 +844,7 @@ async function rendreEntrainement() {
   }
   const v = m.validation;
   dessinerCourbes($("g-validation"), [
-    { nom: "Néo Trader IA", couleur: COULEURS.violet, valeurs: v.neo },
+    { nom: nomChoisi("Néo Trader IA"), couleur: COULEURS.violet, valeurs: v.neo },
     { nom: "Acheter et garder", couleur: "#8b88ad", valeurs: v.garder }],
     { base: 1, format: (x) => pct(x - 1, 1), temps: v.temps });
   const noms = Object.fromEntries(etat.agents.map((a) => [a.id, a.nom]));
@@ -797,7 +855,7 @@ async function rendreEntrainement() {
     <div class="discret" style="font-size:11px;margin-bottom:6px">Entraîné le ${date(m.date)} sur ${m.bougies} bougies de ${m.intervalle}.
       Réglages cherchés du ${date(m.periode.debut, false)} au ${date(m.periode.coupe, false)}, jugés ensuite sur des données jamais vues (jusqu'au ${date(m.periode.fin, false)}).</div>
     <table><tr><th>Agent</th><th class="n">Entraîn.</th><th class="n">Validation</th><th class="n">Réussite</th><th class="n">Sharpe</th><th class="n">Poids</th></tr>${lignes}</table>
-    <table style="margin-top:10px"><tr><th>Validation (frais compris)</th><th class="n">Néo Trader IA</th><th class="n">Garder</th></tr>
+    <table style="margin-top:10px"><tr><th>Validation (frais compris)</th><th class="n">${echapper(nomChoisi("Néo Trader IA"))}</th><th class="n">Garder</th></tr>
       <tr><td>Rendement</td><td class="n ${classe(v.neo_stats.rendement)}">${pct(v.neo_stats.rendement, 1)}</td><td class="n ${classe(v.garder_stats.rendement)}">${pct(v.garder_stats.rendement, 1)}</td></tr>
       <tr><td>Pire baisse</td><td class="n">${pct(v.neo_stats.drawdown, 1)}</td><td class="n">${pct(v.garder_stats.drawdown, 1)}</td></tr>
       <tr><td>Sharpe annualisé</td><td class="n">${v.neo_stats.sharpe}</td><td class="n">${v.garder_stats.sharpe}</td></tr>
@@ -934,7 +992,7 @@ function rendreTable() {
   const parle = salle.enCours[0]?.parle;
   $("s-table").innerHTML = `<div class="siege"><div class="avatar" style="background:#e4e2ff">TOI</div>Toi</div>` +
     Object.entries(salle.participants).map(([k, a]) => `<div class="siege ${p.participants.includes(k) ? "" : "absent"} ${parle === k ? "parle" : ""}"
-      data-mention="${k}" title="Interpeller : @${k}" style="color:${a.couleur}"><div class="avatar" style="background:${a.couleur}">${initiales(a.nom)}</div>
+      data-mention="${k}" title="Interpeller : @${k}" style="color:${a.couleur}"><div class="avatar ${a.icone ? "emoji" : ""}" style="background:${a.couleur}">${a.icone || initiales(a.nom)}</div>
       <span style="color:var(--texte-2)">${a.nom}</span></div>`).join("");
 }
 function rendreMessages() {
@@ -948,7 +1006,7 @@ function rendreMessages() {
     const ordre = m.ordre ? `<div class="ordre"><b style="color:${COULEURS.or}">Ordre proposé :</b> ${echapper(m.ordre_resume)}
       ${o && o.statut === "en_attente" ? `<button class="bouton" data-valider="${o.id}" style="color:${COULEURS.hausse}">Valider</button><button class="bouton" data-refuser="${o.id}">Refuser</button>`
         : `<span class="discret">${o ? (o.statut === "execute" ? "exécuté" : o.statut) : ""}</span>`}</div>` : "";
-    return `<div class="bulle" style="--c:${a.couleur}"><div class="qui">${a.nom} <span>${date(m.date)}</span></div>${surligner(m.texte)}${ordre}</div>`;
+    return `<div class="bulle" style="--c:${a.couleur}"><div class="qui">${a.icone ? a.icone + " " : ""}${echapper(a.nom)} <span>${date(m.date)}</span></div>${surligner(m.texte)}${ordre}</div>`;
   }).join("") : `<div class="vide">La salle est vide. Pose une question aux agents, interpelle-en un avec @, ou laisse-les discuter entre eux.<br><br>
      Les paramètres à droite (actif, horizon, risque, budget, consignes) sont lus par tous les agents.</div>`;
   rendreEcrit();
@@ -1054,6 +1112,7 @@ async function rafraichir() {
   $("nb-attente").textContent = etat.en_attente.length;
   if (!["v-debat", "v-entrainement", "v-capital"].includes(vueActive)) rendreVue();
   if (analyse) dessinerGraphe();
+  if (typeof apresRafraichir === "function") apresRafraichir();
 }
 window.addEventListener("resize", () => { dessinerGraphe(); rendreVue(); });
 

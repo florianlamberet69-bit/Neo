@@ -15,7 +15,7 @@ from neo import assistant, config, evenements, memoire, oreille, parole_directe,
 _NEO = r"n[ée]h?[oô]s?|n[ée]h?aut?|neaud|n[ée]os|nez[ -]haut"
 # - Les mots qui sonnent pareil mais existent (Léo, Théo, Méo, Néon, Nero...) : seulement quand tu
 #   t'adresses à lui — en début de phrase, ou juste après « salut », « merci », « dis », « ok »...
-_SOSIES = r"l[ée]o|l[ée]au|l[ée]os|th[ée]o|m[ée]o|r[ée]o|n[ée]ro|n[ée]lo|n[ée]on|l[ée]on|g[ée]o|b[ée]o|d[ée]o"
+_SOSIES = r"l[ée]o|l[ée]au|l[ée]os|th[ée]o|m[ée]o|r[ée]o|n[ée]ro|n[ée]lo|n[ée]on|l[ée]on|g[ée]o|b[ée]o|d[ée]o|joe?"
 _INTERPELLE = (r"dis|dites|hey|hé|eh|ok|okay|oui|ouais|non|si|bon|ben|allez|écoute|salut|bonjour|bonsoir"
                r"|coucou|merci|bravo|super|génial|parfait|alors|tiens|au fait|excuse-moi|pardon")
 NOM = re.compile(
@@ -129,7 +129,13 @@ def paroles_par_dessus(phrase, deja_dit=""):
     a_toi = [m for m in contenu if not _vient_de_neo(m, mots_neo)]
     if len(a_toi) >= 3 and len(a_toi) >= 0.65 * len(contenu):
         return True
-    return len(a_toi) >= 2 and any(m in _SIGNAUX_COUPURE for m in a_toi)
+    # (« Tim ouais » : un « ouais » ou un « ok » glissé à quelqu'un d'autre ne suffit pas à couper Néo)
+    vrais = [m for m in a_toi if m not in _APPROBATIONS]
+    return len(vrais) >= 2 and any(m in _SIGNAUX_COUPURE for m in a_toi)
+
+
+_APPROBATIONS = {"oui", "ouais", "ouai", "ok", "okay", "d", "accord", "voilà", "voila", "hmm", "hm", "mmh", "euh",
+                 "heu", "ah", "oh", "merci", "super", "parfait", "bien", "ouf", "exactement", "tim"}
 
 
 _AMORCES = {"non", "oui", "ouais", "ok", "okay", "bon", "mais", "euh", "hé", "eh", "oh", "attends", "attend", "stop",
@@ -148,11 +154,28 @@ def demande_apres_stop(phrase, deja_dit=""):
     return reste if len(a_toi) >= 2 else None
 
 
+_ACQUIESCEMENTS = {"oui", "ouais", "ouai", "ok", "okay", "d", "accord", "voilà", "voila", "hmm", "hm", "mmh", "euh",
+                   "heu", "bon", "ben", "bah", "ah", "oh", "merci", "super", "parfait", "exactement", "c", "est",
+                   "ça", "ca", "ouf", "bien", "très", "tres", "vas", "y", "allez", "si", "non"}
+
+
+def suite_valable(phrase, deja_dit="", mots_min=1):
+    """Néo réfléchit encore et le micro entend quelque chose : est-ce vraiment la suite de ta phrase ?
+    Renvoie la suite (sans les mots de Néo captés par le micro), ou "" : son propre mot d'attente
+    (« Bonne question », même mal transcrit), ou juste un « oui », « d'accord », « hmm »."""
+    mots_neo = set(_mots(deja_dit))
+    gardes = [m for m in phrase.split()
+              if not (mots_neo and _mots(m) and all(_vient_de_neo(x, mots_neo) for x in _mots(m)))]
+    contenu = [m for m in _mots(" ".join(gardes)) if m not in _ACQUIESCEMENTS and m not in _MOTS_OUTILS]
+    # mots_min=2 quand ta phrase avait l'air finie : un mot isolé (« Aimez. ») est plutôt un bruit qu'une suite
+    return " ".join(gardes).strip() if len(contenu) >= mots_min else ""
+
+
 def appel_pendant_parole(phrase, deja_dit=""):
     """Pendant que Néo parle : renvoie ce qui suit « Néo » si tu l'appelles ("" s'il n'y a que le nom),
     ou None si son nom n'a pas été prononcé par toi."""
-    if "neo" in {m.replace("é", "e") for m in _mots(deja_dit)}:
-        return None                       # il dit lui-même son nom : on ne peut pas savoir
+    if any("neo" in m.replace("é", "e") for m in _mots(deja_dit)):
+        return None                       # il dit lui-même son nom (ou « Néo Trading ») : on ne peut pas savoir
     trouve = NOM.search(phrase)
     if not trouve:
         return None

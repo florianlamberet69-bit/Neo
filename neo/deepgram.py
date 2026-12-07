@@ -4,6 +4,8 @@ Il faut une clé dans le fichier .env : DEEPGRAM_API_KEY=... (créée sur deepgr
 Ton vocabulaire (Néo, Ange, Earine...) lui est donné à chaque phrase : il les reconnaît bien mieux.
 Si Deepgram ne répond pas (pas de clé, pas de réseau, crédit épuisé), Néo repasse tout seul sur Google.
 """
+import audioop
+import http.client
 import io
 import json
 import os
@@ -24,7 +26,9 @@ MOTS_CLES_FIXES = ["Néo"]          # toujours donnés à Deepgram
 MOTS_CLES_MAX = 50                 # Deepgram conseille 20 à 50 mots-clés au maximum
 
 _panne_jusqua = 0.0                # après une erreur, on laisse Deepgram tranquille un moment (Google prend le relais)
+PAUSE_APRES_PANNE = 20             # secondes sur Google après une panne (on réessaie Deepgram ensuite)
 _verrou = threading.Lock()
+_connexions = threading.local()    # une connexion HTTPS gardée ouverte par fil : pas de nouvelle poignée de main à chaque phrase
 
 
 # --- Le compteur : ce qui est envoyé à Deepgram, ce mois-ci et depuis le début ---
@@ -83,8 +87,16 @@ def actif():
 def _mots_cles():
     """Les mots à bien reconnaître : son nom et ton vocabulaire appris (sans doublons)."""
     mots = list(MOTS_CLES_FIXES)
-    for correction in vocabulaire.charger():
-        voulu = correction["voulu"].strip()
+    lieu = getattr(config, "LIEU", None)
+    if isinstance(lieu, dict) and lieu.get("nom"):
+        mots.append(lieu["nom"])                       # ta ville (« Munster », entendu « Minsters »)
+    try:
+        from neo import apprentissage_voix
+        appris = apprentissage_voix.lexique()
+    except Exception:
+        appris = []
+    for voulu in [c["voulu"] for c in vocabulaire.charger()] + appris:
+        voulu = voulu.strip()
         if voulu and voulu.lower() not in {m.lower() for m in mots}:
             mots.append(voulu)
     return mots[:MOTS_CLES_MAX]
@@ -105,9 +117,9 @@ def _signaler_panne(message):
     global _panne_jusqua
     with _verrou:
         premiere = time.monotonic() >= _panne_jusqua
-        _panne_jusqua = time.monotonic() + 60       # on réessaie dans une minute
+        _panne_jusqua = time.monotonic() + PAUSE_APRES_PANNE
     if premiere:
-        journal_vocal.noter(f"DEEPGRAM indisponible ({message}) : Google prend le relais pendant 1 minute")
+        journal_vocal.noter(f"DEEPGRAM indisponible ({message}) : Google prend le relais {PAUSE_APRES_PANNE} s")
 
 
 def parler(texte, modele, destination, vitesse=1.0):
@@ -248,25 +260,86 @@ class Tour:
             self._octets = 0
 
 
+def _fermer():
+    c = getattr(_connexions, "c", None)
+    _connexions.c = None
+    if c is not None:
+        try:
+            c.close()
+        except Exception:
+            pass
+
+
+def _envoyer(chemin, corps, entetes, timeout):
+    """Envoie la requête sur la connexion gardée ouverte (rouverte si Deepgram l'a fermée entre-temps)."""
+    c = getattr(_connexions, "c", None)
+    if c is None:
+        c = _connexions.c = http.client.HTTPSConnection("api.deepgram.com", timeout=timeout)
+    c.timeout = timeout
+    if c.sock is not None:
+        c.sock.settimeout(timeout)
+    c.request("POST", chemin, body=corps, headers=entetes)
+    r = c.getresponse()
+    brut = r.read()
+    if r.getheader("connection", "").lower() == "close":
+        _fermer()
+    return r.status, brut
+
+
+debit = None                       # ko/s mesurés à l'envoi (moyenne glissante) : la transcription en direct s'y adapte
+
+
+def _noter_debit(octets, secondes):
+    global debit
+    if secondes > 0 and octets > 20000:
+        mesure = octets / 1000 / secondes
+        debit = mesure if debit is None else debit * 0.7 + mesure * 0.3
+
+
+def prechauffer():
+    """Ouvre la connexion à l'avance (DNS + TLS), pour que la première phrase ne paie pas ce temps."""
+    if not cle():
+        return
+    try:
+        c = _connexions.c = http.client.HTTPSConnection("api.deepgram.com", timeout=5)
+        c.connect()
+    except OSError:
+        _fermer()
+
+
 def transcrire(donnees, taux, largeur=2):
     """Envoie un morceau de son à Deepgram.
     Renvoie (texte, confiance, autres versions), None si rien n'a été dit, ou lève RuntimeError en cas de panne."""
     parametres = [("model", config.DEEPGRAM_MODELE), ("language", "fr"), ("smart_format", "true"),
                   ("punctuate", "true")]
     parametres += [("keyterm", m) for m in _mots_cles()]
-    requete = urllib.request.Request(
-        f"{ADRESSE}?{urllib.parse.urlencode(parametres)}", data=_wav(donnees, taux, largeur), method="POST",
-        headers={"Authorization": f"Token {cle()}", "Content-Type": "audio/wav"})
-    try:
-        with urllib.request.urlopen(requete, timeout=10) as reponse:
-            resultat = json.loads(reponse.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        detail = {401: "clé refusée", 402: "crédit épuisé", 429: "trop de demandes"}.get(e.code, f"erreur {e.code}")
+    # Le son part compressé en µ-law (8 bits) : 2 fois plus léger pour une transcription identique (vérifié) —
+    # l'envoi vers internet est lent ici (2 à 4 s pour 4 s de son en WAV), c'est lui qui faisait tout échouer.
+    corps = audioop.lin2ulaw(donnees, largeur)
+    parametres += [("encoding", "mulaw"), ("sample_rate", str(taux)), ("channels", "1")]
+    chemin = f"/v1/listen?{urllib.parse.urlencode(parametres)}"
+    entetes = {"Authorization": f"Token {cle()}", "Content-Type": "application/octet-stream"}
+    delai = max(8.0, len(corps) / 12000)              # une longue phrase a le temps de partir (≈ 12 ko/s au pire)
+    for essai in (1, 2):                              # un réseau qui hoquette : on réessaie tout de suite, une fois
+        try:
+            debut = time.monotonic()
+            statut, brut = _envoyer(chemin, corps, entetes, timeout=delai)
+            _noter_debit(len(corps), time.monotonic() - debut)
+            break
+        except (http.client.HTTPException, TimeoutError, OSError) as e:
+            _fermer()
+            if essai == 2 or isinstance(e, TimeoutError):   # un vrai délai dépassé : inutile d'attendre encore
+                _signaler_panne(str(e)[:80])
+                raise RuntimeError(str(e)) from e
+    if statut != 200:
+        detail = {401: "clé refusée", 402: "crédit épuisé", 429: "trop de demandes"}.get(statut, f"erreur {statut}")
         _signaler_panne(detail)
-        raise RuntimeError(detail) from e
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
-        _signaler_panne(str(e)[:80])
-        raise RuntimeError(str(e)) from e
+        raise RuntimeError(detail)
+    try:
+        resultat = json.loads(brut.decode("utf-8"))
+    except ValueError as e:
+        _signaler_panne("réponse illisible")
+        raise RuntimeError("réponse illisible") from e
     secondes = len(donnees) / (taux * largeur)
     _compter(secondes_transcrites=secondes, secondes_mots_cles=secondes if _mots_cles() else 0)
     try:
