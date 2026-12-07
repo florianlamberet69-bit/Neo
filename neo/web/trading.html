@@ -231,17 +231,54 @@
              grid-template-areas: "tete" "liste" "centre" "ia" "bas"; }
       #tete { flex-wrap: wrap; padding: 8px 12px; }
     }
+
+    /* ---- débutants : mode Simple, aide, En bref, visite ---- */
+    body.simple .expert { display: none !important; }
+    #positions td.n { white-space: nowrap; }
+    .symbole .nom { overflow: hidden; text-overflow: ellipsis; }
+    #bouton-mode, #bouton-aide { white-space: nowrap; }
+    [data-aide] { cursor: help; }
+    button[data-aide] { cursor: pointer; }
+    #bulle-aide { position: fixed; z-index: 200; display: none; max-width: 320px; padding: 10px 12px; border-radius: 10px;
+      background: rgba(14, 12, 36, 0.98); border: 1px solid rgba(169, 139, 255, 0.45); box-shadow: 0 8px 26px rgba(0,0,0,.6);
+      font-size: 12px; line-height: 1.45; color: #d9d6ff; pointer-events: none; }
+    #bulle-aide b { display: block; color: #fff; margin-bottom: 3px; }
+    #en-bref { margin: 0 0 8px; padding: 9px 13px; border-radius: 9px; font-size: 13px; line-height: 1.55; color: #d9d6ff;
+      background: linear-gradient(90deg, rgba(124, 92, 255, 0.13), rgba(95, 216, 255, 0.06)); border: 1px solid rgba(124, 92, 255, 0.28); }
+    #en-bref:empty { display: none; }
+    #en-bref .titre-bref { font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--cyan); margin-right: 6px; }
+    #d-explication { margin-top: 8px; font-size: 12.5px; line-height: 1.5; color: #d9d6ff; }
+    #d-explication:empty { display: none; }
+    .symbole .icone-actif { margin-right: 5px; }
+    .symbole .code { font-size: 10px; color: #6e6b95; margin-left: 5px; font-weight: normal; }
+    .agent .phrase-agent { font-size: 11px; color: #a3a0c8; }
+    #fenetre-aide { position: fixed; inset: 0; z-index: 300; background: rgba(4, 3, 14, 0.72); display: flex; align-items: center; justify-content: center; }
+    .carte-aide { position: relative; width: min(860px, 92vw); max-height: 88vh; overflow-y: auto; padding: 22px 26px; border-radius: 14px;
+      background: #0e0c24; border: 1px solid rgba(169, 139, 255, 0.4); box-shadow: 0 20px 60px rgba(0,0,0,.7); line-height: 1.5; }
+    .carte-aide h2 { margin: 0 0 10px; font-size: 19px; }
+    .carte-aide h3 { margin: 18px 0 8px; font-size: 14px; color: var(--cyan); }
+    .carte-aide .fermer { position: absolute; top: 12px; right: 14px; background: none; border: none; color: #a3a0c8; font-size: 18px; cursor: pointer; }
+    .etapes-aide li { margin-bottom: 6px; }
+    .termes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 18px; font-size: 12.5px; }
+    .terme b { display: block; color: #fff; }
+    .terme span { color: #b9b6dd; }
+    .ligne-aide { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+    #visite { position: fixed; z-index: 310; width: 340px; padding: 14px 16px; border-radius: 12px; background: #120f30;
+      border: 1px solid #a98bff; box-shadow: 0 0 0 9999px rgba(4, 3, 14, 0.55), 0 10px 30px rgba(0,0,0,.6); font-size: 13px; line-height: 1.5; }
+    #visite p { margin: 6px 0 0; color: #d9d6ff; }
+    .compte-visite { font-size: 10px; color: var(--cyan); letter-spacing: 1px; margin-bottom: 4px; }
+    .surligne-visite { outline: 2px solid #a98bff !important; outline-offset: 3px; }
   </style>
 </head>
 <body>
 <div id="app">
   <header id="tete" class="bloc">
     <div class="logo">NÉO <span>· TRADING</span></div>
-    <div class="chiffre"><small>Capital</small><b id="t-total">—</b></div>
-    <div class="chiffre"><small>Performance</small><b id="t-perf">—</b></div>
-    <div class="chiffre"><small>Liquidités</small><b id="t-cash">—</b></div>
+    <div class="chiffre" data-aide="capital"><small>Capital</small><b id="t-total">—</b></div>
+    <div class="chiffre" data-aide="performance"><small>Gain / perte</small><b id="t-perf">—</b></div>
+    <div class="chiffre" data-aide="liquidites"><small>Disponible</small><b id="t-cash">—</b></div>
     <div id="zone-simu">
-      <button class="badge simu" id="t-mode" type="button" title="Argent fictif, prix réels du marché : clique pour lancer ou arrêter">SIMULATION</button>
+      <button class="badge simu" id="t-mode" type="button" data-aide="simulation">SIMULATION</button>
       <div id="panneau-simu" hidden>
         <div class="titre-simu">Simulation <span class="discret">argent fictif, prix réels</span></div>
         <div id="simu-statut" class="discret"></div>
@@ -252,11 +289,11 @@
         </div>
       </div>
     </div>
-    <span class="badge alerte" id="t-coupe" hidden title="Le portefeuille a perdu plus que la limite : tout a été vendu">COUPE-CIRCUIT</span>
-    <div id="moteurs"></div>
-    <button class="interrupteur" id="bouton-salle" title="Les agents discutent entre eux, et avec toi">Salle des agents</button>
+    <span class="badge alerte" id="t-coupe" hidden data-aide="perte_max">COUPE-CIRCUIT</span>
+    <div id="moteurs" class="expert"></div>
+    <button class="interrupteur" id="bouton-salle" data-aide="salle">💬 Salle des agents</button>
     <div id="zone-auto">
-      <button class="interrupteur" id="bouton-auto" type="button" title="Les agents choisissent les actifs, règlent leur stratégie, achètent et vendent seuls"><i></i>🤖 Autonome</button>
+      <button class="interrupteur" id="bouton-auto" type="button" data-aide="autonome"><i></i>🤖 Autonome</button>
       <div id="panneau-auto" hidden>
         <div class="titre-simu">Mode autonome <span class="discret">les agents font tout eux-mêmes</span></div>
         <div class="discret">Toutes les 6 h, le Stratège choisit les actifs et règle la stratégie. Le pilote achète et vend seul, sans validation.
@@ -279,18 +316,21 @@
         <div class="discret" id="auto-verrou"></div>
       </div>
     </div>
-    <button class="interrupteur" id="pilote"title="Néo Trader IA décide et le gestionnaire du capital passe les ordres tout seul"><i></i>Pilote auto</button>
+    <button class="interrupteur" id="pilote" data-aide="pilote"><i></i>Pilote auto</button>
+    <button class="interrupteur" id="bouton-mode" type="button">🌱 Simple</button>
+    <button class="interrupteur" id="bouton-aide" type="button" title="Comment ça marche, les mots du trading, visite guidée">❓ Aide</button>
     <span id="horloge"></span>
   </header>
 
   <aside id="liste" class="bloc">
-    <div class="titre-bloc">Surveillance <span class="droite discret" id="nb-symboles"></span></div>
-    <form id="ajout"><input id="nouveau" list="suggestions" placeholder="BTCUSDT, AAPL…" autocomplete="off"><button class="bouton" type="submit">+</button></form>
+    <div class="titre-bloc" data-aide="actif">Actifs suivis <span class="droite discret" id="nb-symboles"></span></div>
+    <form id="ajout"><input id="nouveau" list="suggestions" placeholder="Ajouter (AAPL, BTCUSDT…)" autocomplete="off"><button class="bouton" type="submit">+</button></form>
     <datalist id="suggestions"></datalist>
     <div id="symboles"></div>
   </aside>
 
   <main id="centre" class="bloc">
+    <div id="en-bref"></div>
     <div id="entete-actif">
       <h1 id="a-symbole">—</h1>
       <span class="prix" id="a-prix"></span>
@@ -298,11 +338,11 @@
       <span class="discret" id="a-type"></span>
       <div id="outils-graphe">
         <div class="calques" id="calques">
-          <button data-calque="ema" class="actif" title="Moyennes exponentielles 20 et 50">EMA</button>
-          <button data-calque="boll" class="actif" title="Bandes de Bollinger">Bollinger</button>
-          <button data-calque="ordres" class="actif" title="Ordres passés">Ordres</button>
+          <button data-calque="ema" class="actif expert" data-aide="ema">EMA</button>
+          <button data-calque="boll" class="actif expert" data-aide="bollinger">Bollinger</button>
+          <button data-calque="ordres" class="actif" title="Montrer les achats (▲) et ventes (▼) des agents">▲▼ Opérations</button>
         </div>
-        <div class="intervalles" id="intervalles"></div>
+        <div class="intervalles" id="intervalles" data-aide="intervalle"></div>
       </div>
     </div>
     <div id="zone-graphe">
@@ -314,27 +354,28 @@
   </main>
 
   <aside id="ia" class="bloc">
-    <div class="titre-bloc">Néo Trader IA <span class="droite discret">cerveau central</span></div>
+    <div class="titre-bloc">L'avis des agents <span class="droite discret">Néo Trader IA</span></div>
     <div id="decision">
       <div class="verdict" id="d-verdict">—</div>
       <div class="detail" id="d-detail"></div>
-      <div class="jauge"><b id="d-jauge" style="left:50%"></b></div>
+      <div class="jauge" data-aide="score"><b id="d-jauge" style="left:50%"></b></div>
       <div class="jauge-legende"><span>Vendre</span><span>Conserver</span><span>Acheter</span></div>
       <div class="detail" id="d-debat"></div>
+      <div id="d-explication"></div>
     </div>
     <div class="actions">
-      <button class="bouton principal" id="b-decider" title="Néo Trader IA décide, le gestionnaire du capital dimensionne et passe l'ordre">Décider et placer</button>
-      <button class="bouton" id="b-debat" title="L'équipe IA débat (actualités, haussier/baissier, trader, risque) — utilise Claude">Analyse profonde</button>
-      <button class="bouton" id="b-entrainer" title="Ré-entraîner tous les agents sur l'historique">Entraîner les agents</button>
+      <button class="bouton principal" id="b-decider" title="Les agents décident maintenant pour cet actif et passent l'ordre (fictif) s'il le faut">✔ Décider maintenant</button>
+      <button class="bouton" id="b-debat" data-aide="debat">🧠 Faire débattre l'IA</button>
+      <button class="bouton" id="b-entrainer" data-aide="entrainement">↻ Ré-entraîner</button>
     </div>
     <div class="progression" id="progression"><span id="p-texte"></span><div class="barre"><i id="p-barre"></i></div></div>
-    <div class="titre-bloc">Agents spécialisés <span class="droite discret">signal · poids</span></div>
+    <div class="titre-bloc">Ce que pense chaque agent <span class="droite discret">◀ baisse · hausse ▶</span></div>
     <div id="agents"></div>
-    <div class="titre-bloc">Agent risque <span class="droite discret">FinRL · LEAN</span></div>
+    <div class="titre-bloc" data-aide="risque">Le risque du moment <span class="droite discret expert">FinRL · LEAN</span></div>
     <div class="risque">
-      <div class="case"><small>Exposition permise</small><b id="r-facteur">—</b></div>
-      <div class="case"><small>Turbulence</small><b id="r-turb">—</b></div>
-      <div class="case"><small>Volatilité (ATR)</small><b id="r-atr">—</b></div>
+      <div class="case" data-aide="risque"><small>Mise permise</small><b id="r-facteur">—</b></div>
+      <div class="case" data-aide="turbulence"><small>Agitation</small><b id="r-turb">—</b></div>
+      <div class="case" data-aide="atr"><small>Volatilité</small><b id="r-atr">—</b></div>
     </div>
   </aside>
 
@@ -381,13 +422,13 @@
   <section id="bas" class="bloc">
     <nav class="onglets" id="onglets">
       <button data-vue="v-portefeuille" class="actif">Portefeuille</button>
-      <button data-vue="v-ordres">Ordres <span class="compte" id="nb-attente" hidden></span></button>
-      <button data-vue="v-debat">Débat IA</button>
-      <button data-vue="v-entrainement">Entraînement</button>
-      <button data-vue="v-lecons">Leçons</button>
-      <button data-vue="v-capital">Gestionnaire du capital</button>
-      <button data-vue="v-moteurs">Moteurs</button>
-      <button data-vue="v-journal">Journal</button>
+      <button data-vue="v-ordres">Opérations <span class="compte" id="nb-attente" hidden></span></button>
+      <button data-vue="v-debat" data-aide="debat">Débat IA</button>
+      <button data-vue="v-entrainement" class="expert">Entraînement</button>
+      <button data-vue="v-lecons" data-aide="lecon">Leçons</button>
+      <button data-vue="v-capital">🛡 Limites & sécurité</button>
+      <button data-vue="v-moteurs" class="expert">Moteurs</button>
+      <button data-vue="v-journal" class="expert">Journal</button>
     </nav>
     <div class="vue flex active" id="v-portefeuille">
       <div class="mini-graphe"><canvas id="g-capital"></canvas></div>
@@ -406,6 +447,7 @@
   </section>
 </div>
 <div id="toast"></div>
+<script src="trading-aide.js"></script>
 <script src="trading.js"></script>
 </body>
 </html>

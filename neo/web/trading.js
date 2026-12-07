@@ -48,7 +48,8 @@ const date = (t, avecHeure = true) => new Date(t * 1000).toLocaleString("fr-FR",
 function puce(decision) {
   if (!decision) return "";
   const c = /ACHAT/.test(decision) ? "achat" : /VENTE|ALLÉGER/.test(decision) ? "vente" : "neutre";
-  return `<span class="puce ${c}">${decision}</span>`;
+  const aide = DECISIONS[decision]?.[1] || "";
+  return `<span class="puce ${c}" title="${aide}">${estSimple() ? decisionSimple(decision) : decision}</span>`;
 }
 function preparerToile(toile) {
   const r = toile.getBoundingClientRect();
@@ -202,11 +203,13 @@ function rendreListe() {
   $("nb-symboles").textContent = liste.length;
   $("symboles").innerHTML = liste.map((s) => {
     const a = analyseDe(s);
-    const nom = etat.suggestions.find((x) => x.symbole === s)?.nom || "";
+    const info = infoActif(s);
+    const titre = estSimple() ? `<span class="icone-actif" title="${info.explication}">${info.icone}</span>${echapper(info.nom)}<span class="code">${s}</span>` : s;
+    const sous = estSimple() ? "" : echapper(info.nom === s ? "" : info.nom);
     return `<div class="symbole ${s === actif ? "actif" : ""}" data-symbole="${s}">
-      <span class="nom">${s}<button class="retirer" data-retirer="${s}" title="Retirer">✕</button></span>
+      <span class="nom">${titre}<button class="retirer" data-retirer="${s}" title="Ne plus suivre">✕</button></span>
       <span class="prix">${a ? prix(a.prix) : "…"}</span>
-      <span class="sous">${echapper(nom)} ${a ? puce(a.decision_finale || a.decision) : ""}</span>
+      <span class="sous">${sous} ${a ? puce(a.decision_finale || a.decision) : ""}</span>
       <span class="var ${classe(a?.variation_24h)}">${a ? pct(a.variation_24h) : ""}</span></div>`;
   }).join("") || `<div class="vide">Ajoute un actif ci-dessus.</div>`;
   for (const s of liste) if (!analyseDe(s)) analyseEnFond(s);
@@ -249,7 +252,7 @@ function choisirActif(s) {
 // ---------------------------------------------------------------- l'analyse de l'actif -------------------
 async function chargerAnalyse() {
   const s = actif;
-  $("a-symbole").textContent = s;
+  $("a-symbole").textContent = estSimple() ? `${infoActif(s).icone} ${nomActif(s)}` : s;
   if (!analyse) $("chargement").style.display = "flex";
   $("chargement").textContent = "Lecture du marché… (la première fois, les agents s'entraînent : quelques secondes)";
   try {
@@ -259,7 +262,16 @@ async function chargerAnalyse() {
     $("chargement").style.display = "none";
     rendreAnalyse();
   } catch (e) {
-    $("chargement").textContent = "Impossible de lire ce marché : " + e.message;
+    if (s !== actif) return;
+    const reseau = /timed out|injoignable|urlopen|handshake|connexion/i.test(e.message);
+    $("chargement").style.display = "flex";
+    $("chargement").innerHTML = reseau
+      ? `<div style="text-align:center">📡 Le marché de ${echapper(nomActif(s))} ne répond pas pour l'instant (connexion lente ou coupée).<br>
+         <span class="discret">Nouvel essai automatique dans 15 secondes…</span></div>`
+      : `<div style="text-align:center">Impossible de lire ce marché.<br><span class="discret">${echapper(e.message)}</span></div>`;
+    if (analyse) $("chargement").style.display = "none";
+    clearTimeout(chargerAnalyse.essai);
+    if (reseau) chargerAnalyse.essai = setTimeout(() => { if (s === actif) chargerAnalyse(); }, 15000);
   }
 }
 function rendreAnalyse() {
@@ -267,31 +279,38 @@ function rendreAnalyse() {
   if (!a) return;
   $("a-prix").textContent = prix(a.prix);
   $("a-var").innerHTML = `<span class="${classe(a.variation_24h)}">${pct(a.variation_24h)} 24 h</span>`;
-  const nom = etat?.suggestions.find((x) => x.symbole === a.symbole)?.nom;
-  $("a-type").textContent = [nom, a.type].filter(Boolean).join(" · ");
+  const info = infoActif(a.symbole);
+  $("a-symbole").textContent = estSimple() ? `${info.icone} ${info.nom}` : a.symbole;
+  $("a-type").textContent = estSimple() ? `${a.symbole} · ${info.explication}` : [info.nom, a.type].filter(Boolean).join(" · ");
   // Néo Trader IA
   const d = a.decision_finale;
-  $("d-verdict").textContent = d;
+  $("d-verdict").textContent = estSimple() ? decisionSimple(d) : d;
+  $("d-explication").innerHTML = estSimple() ? expliquerDecision(a) : "";
   $("d-verdict").style.color = /ACHAT/.test(d) ? COULEURS.hausse : /VENTE|ALLÉGER/.test(d) ? COULEURS.baisse : "#e4e2ff";
+  $("d-detail").classList.toggle("expert", true);
   $("d-detail").innerHTML = `Score ${a.score_final > 0 ? "+" : ""}${a.score_final.toFixed(3)} · exposition visée ${(a.conviction_finale * etat.reglages.max_par_actif * 100).toFixed(1).replace(".", ",")} % du capital`;
   $("d-jauge").style.left = `${50 + Math.max(-1, Math.min(1, a.score_final / 0.6)) * 50}%`;
   $("d-debat").innerHTML = a.debat
     ? `Débat IA du ${date(a.debat.date)} : <b>${a.debat.note_fr}</b> (confiance ${(a.debat.confiance * 100).toFixed(0)} %, sentiment ${a.debat.sentiment > 0 ? "+" : ""}${a.debat.sentiment.toFixed(2)})`
+    : estSimple() ? `Avis des 5 agents automatiques. Pour un avis plus réfléchi (actualités, débat), clique sur « Faire débattre l'IA ».`
     : `Décision des agents quantitatifs seuls — lance une analyse profonde pour faire débattre l'équipe IA`;
   // agents
   $("agents").innerHTML = a.agents.map((x) => {
     const v = x.signal, larg = Math.abs(v) * 50;
     const c = v >= 0 ? COULEURS.hausse : COULEURS.baisse;
-    return `<div class="agent" title="${echapper(x.role)}">
-      <div class="haut"><span class="icone">${x.icone}</span><div><div class="nom">${x.nom}</div><div class="source">${echapper(x.source)}</div></div>
-      <span class="valeur ${classe(v)}">${v > 0 ? "+" : ""}${v.toFixed(2)}</span></div>
+    const avis = v > 0.1 ? "voit une hausse" : v < -0.1 ? "voit une baisse" : "sans avis";
+    return `<div class="agent" data-aide="agent_${x.id}">
+      <div class="haut"><span class="icone">${x.icone}</span><div><div class="nom">${x.nom}</div>
+        <div class="source">${estSimple() ? `<span class="phrase-agent">${AGENTS_SIMPLES[x.id] || ""}</span>` : echapper(x.source)}</div></div>
+      <span class="valeur ${classe(v)}">${estSimple() ? avis : (v > 0 ? "+" : "") + v.toFixed(2)}</span></div>
       <div class="signal"><i style="left:${v >= 0 ? 50 : 50 - larg}%;width:${larg}%;background:${c}"></i></div>
-      <div class="stats"><span>poids <b>${(x.poids * 100).toFixed(0)} %</b></span><span>réussite <b>${(x.validation.reussite * 100).toFixed(0)} %</b></span>
+      <div class="stats expert"><span>poids <b>${(x.poids * 100).toFixed(0)} %</b></span><span>réussite <b>${(x.validation.reussite * 100).toFixed(0)} %</b></span>
       <span>Sharpe <b>${x.validation.sharpe}</b></span><span>validation <b class="${classe(x.validation.rendement)}">${pct(x.validation.rendement, 1)}</b></span></div></div>`;
   }).join("");
-  $("r-facteur").textContent = `${(a.risque.facteur * 100).toFixed(0)} %`;
+  $("r-facteur").textContent = estSimple() ? (a.risque.facteur >= 0.8 ? "normale" : a.risque.facteur >= 0.5 ? "réduite" : "très réduite") : `${(a.risque.facteur * 100).toFixed(0)} %`;
   $("r-facteur").className = a.risque.facteur < 0.5 ? "baisse" : "";
-  $("r-turb").textContent = `${a.risque.turbulence} / ${Math.round(a.risque.seuil_turbulence)}`;
+  const agit = a.risque.turbulence / (a.risque.seuil_turbulence || 1);
+  $("r-turb").textContent = estSimple() ? (agit < 0.5 ? "calme" : agit < 1 ? "modérée" : "forte") : `${a.risque.turbulence} / ${Math.round(a.risque.seuil_turbulence)}`;
   $("r-atr").textContent = a.risque.atr_pct ? (a.risque.atr_pct * 100).toFixed(2).replace(".", ",") + " %" : "—";
   dessinerGraphe();
 }
@@ -321,6 +340,7 @@ $("calques").addEventListener("click", (e) => {
 let survol = null;                                   // index de la bougie sous la souris
 let geo = null;                                      // la géométrie du dernier dessin (pour la souris)
 function dessinerGraphe() {
+  const voir = (c) => calques.has(c) && !estSimple();
   for (const b of $("calques").querySelectorAll("button")) b.classList.toggle("actif", calques.has(b.dataset.calque));
   if (!analyse) return;
   const g = analyse.graphique;
@@ -335,7 +355,7 @@ function dessinerGraphe() {
   let mini = Infinity, maxi = -Infinity;
   for (let i = 0; i < n; i++) {
     mini = Math.min(mini, g.l[i]); maxi = Math.max(maxi, g.h[i]);
-    if (calques.has("boll") && g.boll_bas[i] !== null) { mini = Math.min(mini, g.boll_bas[i]); maxi = Math.max(maxi, g.boll_haut[i]); }
+    if (voir("boll") && g.boll_bas[i] !== null) { mini = Math.min(mini, g.boll_bas[i]); maxi = Math.max(maxi, g.boll_haut[i]); }
   }
   const ecart = (maxi - mini) || maxi * 0.01;
   mini -= ecart * 0.04; maxi += ecart * 0.04;
@@ -361,7 +381,7 @@ function dessinerGraphe() {
     ctx.fillText(date(g.t[i], etat.reglages.intervalle !== "1d"), x(i) - 30, h - 6);
   }
   // Bollinger : une bande très douce
-  if (calques.has("boll")) {
+  if (voir("boll")) {
     ctx.beginPath();
     let debut = true;
     for (let i = 0; i < n; i++) if (g.boll_haut[i] !== null) { debut ? ctx.moveTo(x(i), y(g.boll_haut[i])) : ctx.lineTo(x(i), y(g.boll_haut[i])); debut = false; }
@@ -370,17 +390,28 @@ function dessinerGraphe() {
     ctx.fillStyle = "rgba(169, 139, 255, 0.06)"; ctx.fill();
     for (const cle of ["boll_haut", "boll_bas"]) tracer(ctx, g[cle], x, y, "rgba(169, 139, 255, 0.35)", 1);
   }
-  // volume
-  const vMax = Math.max(...g.v) || 1;
+  // volume (mode Expert seulement)
+  const vMax = estSimple() ? Infinity : Math.max(...g.v) || 1;
   const baseVol = basPrix + 6 + hVol;
   for (let i = 0; i < n; i++) {
     const hv = g.v[i] / vMax * hVol;
     ctx.fillStyle = g.c[i] >= g.o[i] ? "rgba(47, 209, 139, 0.25)" : "rgba(255, 92, 122, 0.25)";
     ctx.fillRect(x(i) - pas * 0.35, baseVol - hv, Math.max(1, pas * 0.7), hv);
   }
-  // chandeliers
+  // chandeliers (Expert) ou courbe du prix (Simple)
   const corps = Math.max(1, Math.min(14, pas * 0.68));
-  for (let i = 0; i < n; i++) {
+  if (estSimple()) {
+    const monte = g.c[n - 1] >= g.c[0];
+    const couleur = monte ? COULEURS.hausse : COULEURS.baisse;
+    const degrade = ctx.createLinearGradient(0, marge.h, 0, basPrix);
+    degrade.addColorStop(0, monte ? "rgba(47, 209, 139, 0.22)" : "rgba(255, 92, 122, 0.22)");
+    degrade.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.beginPath(); ctx.moveTo(x(0), basPrix);
+    for (let i = 0; i < n; i++) ctx.lineTo(x(i), y(g.c[i]));
+    ctx.lineTo(x(n - 1), basPrix); ctx.closePath(); ctx.fillStyle = degrade; ctx.fill();
+    tracer(ctx, g.c, x, y, couleur, 2);
+  }
+  for (let i = 0; i < n && !estSimple(); i++) {
     const monte = g.c[i] >= g.o[i];
     ctx.strokeStyle = ctx.fillStyle = monte ? COULEURS.hausse : COULEURS.baisse;
     ctx.lineWidth = 1;
@@ -388,7 +419,7 @@ function dessinerGraphe() {
     const y1 = y(Math.max(g.o[i], g.c[i])), y2 = y(Math.min(g.o[i], g.c[i]));
     ctx.fillRect(x(i) - corps / 2, y1, corps, Math.max(1, y2 - y1));
   }
-  if (calques.has("ema")) {
+  if (voir("ema")) {
     tracer(ctx, g.ema20, x, y, COULEURS.cyan, 1.6);
     tracer(ctx, g.ema50, x, y, COULEURS.or, 1.6);
   }
@@ -420,7 +451,7 @@ function dessinerGraphe() {
   // la bande du consensus de Néo Trader IA (barres divergentes autour de zéro)
   const yz = h - marge.b - hScore / 2, ech = hScore / 2 / 0.6;
   ctx.fillStyle = COULEURS.texte3; ctx.textBaseline = "alphabetic"; ctx.font = "10px Segoe UI";
-  ctx.fillText("Consensus Néo", marge.g, h - marge.b - hScore - 2);
+  ctx.fillText(estSimple() ? "Avis des agents au fil du temps (vert = acheter, rouge = vendre)" : "Consensus Néo", marge.g, h - marge.b - hScore - 2);
   ctx.strokeStyle = "rgba(110, 107, 149, 0.5)"; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(marge.g, yz + 0.5); ctx.lineTo(l - marge.d, yz + 0.5); ctx.stroke();
   for (let i = 0; i < n; i++) {
@@ -435,8 +466,8 @@ function dessinerGraphe() {
     ctx.beginPath(); ctx.moveTo(x(survol), marge.h); ctx.lineTo(x(survol), h - marge.b); ctx.stroke();
     ctx.setLineDash([]);
   }
-  $("legende").innerHTML = (calques.has("ema") ? `<span><i style="background:${COULEURS.cyan}"></i>EMA 20</span><span><i style="background:${COULEURS.or}"></i>EMA 50</span>` : "") +
-    (calques.has("boll") ? `<span><i style="background:rgba(169,139,255,.6)"></i>Bollinger 20, 2σ</span>` : "");
+  $("legende").innerHTML = (voir("ema") ? `<span><i style="background:${COULEURS.cyan}"></i>EMA 20</span><span><i style="background:${COULEURS.or}"></i>EMA 50</span>` : "") +
+    (voir("boll") ? `<span><i style="background:rgba(169,139,255,.6)"></i>Bollinger 20, 2σ</span>` : "");
 }
 function tracer(ctx, valeurs, x, y, couleur, epaisseur) {
   ctx.strokeStyle = couleur; ctx.lineWidth = epaisseur; ctx.lineJoin = "round";
@@ -457,7 +488,9 @@ $("graphe").addEventListener("mousemove", (e) => {
   c.strokeStyle = "rgba(228, 226, 255, 0.3)"; c.setLineDash([4, 4]);
   c.beginPath(); c.moveTo(geo.marge.g, my); c.lineTo(geo.l - geo.marge.d, my); c.stroke(); c.setLineDash([]);
   const g = analyse.graphique;
-  const lignes = [["Ouverture", prix(g.o[i])], ["Haut", prix(g.h[i])], ["Bas", prix(g.l[i])], ["Clôture", prix(g.c[i])],
+  const lignes = estSimple() ? [["Prix", prix(g.c[i])],
+    ["Sur la période", `<span class="${classe(g.c[i] - g.o[i])}">${pct(g.c[i] / g.o[i] - 1)}</span>`],
+    ["Avis des agents", `<span class="${classe(g.score[i])}">${g.score[i] > 0.12 ? "acheter" : g.score[i] < -0.08 ? "vendre" : "garder"}</span>`]] : [["Ouverture", prix(g.o[i])], ["Haut", prix(g.h[i])], ["Bas", prix(g.l[i])], ["Clôture", prix(g.c[i])],
     ["Variation", `<span class="${classe(g.c[i] - g.o[i])}">${pct(g.c[i] / g.o[i] - 1)}</span>`],
     ["EMA 20 / 50", `${prix(g.ema20[i])} / ${prix(g.ema50[i])}`], ["Consensus Néo", `<span class="${classe(g.score[i])}">${g.score[i] > 0 ? "+" : ""}${g.score[i].toFixed(3)}</span>`]];
   const bulle = $("infobulle");
@@ -621,13 +654,13 @@ function rendrePortefeuille() {
   dessinerCourbes($("g-capital"), [{ nom: "Capital", couleur: COULEURS.violet, valeurs: etat.courbe.map((p) => p[1]), aire: true }],
     { base: etat.reglages.capital_initial, format: (v) => argent(v, ecartCourbe() < 50 ? 2 : 0), titre: "Valeur du portefeuille", temps: etat.courbe.map((p) => p[0]),
       vide: "La courbe du capital apparaîtra après les premières décisions." });
-  const lignes = pf.positions.map((p) => `<tr><td><b>${p.symbole}</b></td><td class="n">${argent(p.valeur)}</td>
+  const lignes = pf.positions.map((p) => `<tr><td data-aide="position"><b>${estSimple() ? infoActif(p.symbole).icone + " " + echapper(nomActif(p.symbole)) : p.symbole}</b></td><td class="n">${argent(p.valeur)}</td>
      <td class="n">${(p.part * 100).toFixed(1).replace(".", ",")} %</td><td class="n ${classe(p.gain)}">${pct(p.gain_pct)}</td></tr>`).join("");
   $("positions").innerHTML = `
     <table><tr><th>Position</th><th class="n">Valeur</th><th class="n">Part</th><th class="n">Gain</th></tr>
     ${lignes || `<tr><td colspan="4" class="vide">Aucune position : tout est en liquidités.</td></tr>`}
-    <tr><td class="discret">Liquidités</td><td class="n">${argent(pf.cash)}</td><td class="n">${(pf.cash / pf.total * 100).toFixed(1).replace(".", ",")} %</td><td></td></tr></table>
-    <div class="titre-bloc" style="padding-left:0;margin-top:10px">Ordre manuel · ${actif}</div>
+    <tr><td class="discret" data-aide="liquidites">Disponible</td><td class="n">${argent(pf.cash)}</td><td class="n">${(pf.cash / pf.total * 100).toFixed(1).replace(".", ",")} %</td><td></td></tr></table>
+    <div class="titre-bloc" style="padding-left:0;margin-top:10px">Acheter ou vendre toi-même · ${echapper(nomActif(actif))}</div>
     <form id="manuel" style="display:flex;gap:6px">
       <input id="m-montant" type="number" min="0" step="10" placeholder="Montant (${devise()})" style="flex:1;min-width:0">
       <button class="bouton" type="button" data-sens="achat" style="color:${COULEURS.hausse}">Acheter</button>
@@ -648,6 +681,20 @@ function rendreOrdres() {
   const attente = etat.en_attente;
   $("nb-attente").hidden = !attente.length;
   $("nb-attente").textContent = attente.length;
+  if (estSimple()) {
+    const phrase = (o) => {
+      const achat = o.sens === "achat";
+      const etatTxt = o.statut === "execute" ? "" : o.statut === "en_attente" ? " — <b style=\"color:#ffc65c\">attend ton accord</b>" : ` — <span class="baisse">${o.statut === "refuse" ? "refusé" : o.statut}${o.erreur ? " (" + echapper(o.erreur) + ")" : ""}</span>`;
+      const gain = o.gain !== undefined ? ` <span class="${classe(o.gain)}">${o.gain >= 0 ? "gain" : "perte"} ${argent(Math.abs(o.gain), 2)}</span>` : "";
+      return `<div class="message"><div class="qui">${date(o.date)} · ${infoActif(o.symbole).icone} ${echapper(nomActif(o.symbole))}</div>
+        <b class="${achat ? "hausse" : "baisse"}">${achat ? "Acheté" : "Vendu"}</b> pour ${argent(o.montant, 0)} au prix de ${prix(o.prix_execute || o.prix)}.${gain}${etatTxt}
+        <div class="discret">Pourquoi : ${echapper(raisonSimple(o))}</div>
+        ${o.statut === "en_attente" ? `<div style="margin-top:6px"><button class="bouton" data-valider="${o.id}" style="color:${COULEURS.hausse}">Accepter</button> <button class="bouton" data-refuser="${o.id}">Refuser</button></div>` : ""}</div>`;
+    };
+    $("v-ordres").innerHTML = [...attente, ...etat.ordres.filter((o) => o.statut !== "en_attente")].map(phrase).join("")
+      || `<div class="vide">Aucune opération pour l'instant. Quand les agents achèteront ou vendront, chaque opération sera expliquée ici.</div>`;
+    return;
+  }
   const ligne = (o) => `<tr><td>${date(o.date)}</td><td><b>${o.symbole}</b></td>
     <td class="${o.sens === "achat" ? "hausse" : "baisse"}">${o.sens}</td><td class="n">${argent(o.montant, 2)}</td>
     <td class="n">${prix(o.prix_execute || o.prix)}</td><td>${o.moteur}</td>
@@ -938,6 +985,7 @@ async function rafraichir() {
   }
   rendreTete();
   rendreAutonome();
+  rendreEnBref();
   rendreListe();
   rendreIntervalles();
   $("nb-attente").hidden = !etat.en_attente.length;
@@ -959,3 +1007,15 @@ window.addEventListener("resize", () => { dessinerGraphe(); rendreVue(); });
   setInterval(chargerAnalyse, 45000);
   setInterval(rendreMoteurs, 20000);
 })();
+
+// ---------------------------------------------------------------- Simple / Expert, aide, première visite --
+$("bouton-mode").addEventListener("click", () => {
+  appliquerMode(!estSimple());
+  rendreListe();
+  if (analyse) rendreAnalyse(); else $("a-symbole").textContent = estSimple() ? `${infoActif(actif).icone} ${nomActif(actif)}` : actif;
+  if (estSimple() && ["v-entrainement", "v-moteurs", "v-journal"].includes(vueActive)) ouvrirVue("v-portefeuille"); else rendreVue();
+  toast(estSimple() ? "Affichage simple : l'essentiel, expliqué en clair" : "Affichage expert : tous les détails techniques");
+});
+$("bouton-aide").addEventListener("click", ouvrirAide);
+appliquerMode(estSimple());
+if (!localStorage.getItem("trading-visite")) setTimeout(() => visite(0), 2500);
