@@ -24,7 +24,7 @@ from datetime import date
 from neo import config, journal_vocal, memoire, vocabulaire
 
 ADRESSE = "https://api.deepgram.com/v1/listen"
-MOTS_CLES_FIXES = ["Néo"]          # toujours donnés à Deepgram
+MOTS_CLES_FIXES = ["Néo", "onglet", "bibliothèque"]   # toujours donnés à Deepgram
 MOTS_CLES_MAX = 50                 # Deepgram conseille 20 à 50 mots-clés au maximum
 
 _panne_jusqua = 0.0                # après une erreur, on laisse Deepgram tranquille un moment (Google prend le relais)
@@ -260,6 +260,160 @@ class Tour:
         if self._octets:
             _compter(secondes_flux=self._octets / 32000)
             self._octets = 0
+
+
+# --- L'écoute en direct : Nova-3 en continu (websocket) ---
+#
+# Le son part pendant que tu parles ; Deepgram renvoie le texte au fil de l'eau (provisoire, puis définitif).
+# « Finalize » à une pause ou à la fin : il termine tout de suite ce qu'il a reçu (≈ 0,3 s).
+
+ADRESSE_DIRECT = "wss://api.deepgram.com/v1/listen"
+_direct_panne_jusqua = 0.0
+
+
+def direct_actif():
+    return (getattr(config, "ECOUTE_EN_DIRECT", False) and actif()
+            and time.monotonic() >= _direct_panne_jusqua)
+
+
+def _direct_en_panne(message):
+    global _direct_panne_jusqua
+    _direct_panne_jusqua = time.monotonic() + 120
+    journal_vocal.noter(f"ÉCOUTE EN DIRECT indisponible ({message}) : écoute classique pendant 2 minutes")
+
+
+class Ecoute:
+    """Une phrase écoutée en direct par Nova-3. envoyer(son) pendant que tu parles (16 kHz, 16 bits) ;
+    vider() = « termine ce que tu as reçu » et renvoie (texte, confiance, []) ou None ; fermer() à la fin.
+    sur_texte(texte) : le texte provisoire, à chaque nouveauté (pour l'afficher sous l'avatar)."""
+
+    def __init__(self, sur_texte=None):
+        from websockets.sync.client import connect
+        self.taux = 8000 if (debit is not None and debit < 12) else 16000   # connexion lente : qualité téléphone
+        parametres = [("model", config.DEEPGRAM_MODELE), ("language", "fr"), ("smart_format", "true"),
+                      ("punctuate", "true"), ("interim_results", "true"), ("diarize", "true"),
+                      ("encoding", "mulaw"), ("sample_rate", str(self.taux)), ("channels", "1")]
+        parametres += [("keyterm", m) for m in _mots_cles()]
+        self.sur_texte = sur_texte
+        self._definitifs = []             # les morceaux terminés (alternatives Deepgram, avec les mots)
+        self._provisoire = ""
+        self._vide = threading.Event()    # réponse au dernier « Finalize » reçue
+        self._fini = threading.Event()
+        self._erreur = None
+        self._etat_conversion = None
+        self._secondes = 0.0
+        self._envoi = threading.Lock()
+        try:
+            self._ws = connect(f"{ADRESSE_DIRECT}?{urllib.parse.urlencode(parametres)}",
+                               additional_headers={"Authorization": f"Token {cle()}"},
+                               open_timeout=3, close_timeout=1, max_size=2 ** 22)
+        except Exception as e:
+            _direct_en_panne(str(e)[:100])
+            raise RuntimeError(str(e)) from e
+        threading.Thread(target=self._recevoir, daemon=True, name="ecoute-directe").start()
+
+    def _recevoir(self):
+        try:
+            for brut in self._ws:
+                if not isinstance(brut, str):
+                    continue
+                try:
+                    message = json.loads(brut)
+                except ValueError:
+                    continue
+                if message.get("type") != "Results":
+                    continue
+                try:
+                    alternative = message["channel"]["alternatives"][0]
+                except (KeyError, IndexError, TypeError):
+                    alternative = {}
+                texte = (alternative.get("transcript") or "").strip()
+                if message.get("is_final"):
+                    if texte and self._definitifs:
+                        alternative = self._sans_doublon(alternative)
+                        texte = (alternative.get("transcript") or "").strip()
+                    if texte:
+                        self._definitifs.append(alternative)
+                    self._provisoire = ""
+                else:
+                    self._provisoire = texte
+                if texte and self.sur_texte:
+                    try:
+                        self.sur_texte(self.texte(provisoire=True))
+                    except Exception:
+                        pass
+                if message.get("from_finalize"):
+                    self._vide.set()
+        except Exception as e:
+            self._erreur = str(e)[:200]
+        finally:
+            self._fini.set()
+            self._vide.set()
+
+    def _sans_doublon(self, alternative):
+        """Un « Finalize » en plein mot : ce mot revient au début du morceau suivant (« mettre mettre »)."""
+        simple = lambda m: re.sub(r"\W", "", (m or "").lower())
+        avant = (self._definitifs[-1].get("transcript") or "").split()
+        mots = (alternative.get("transcript") or "").split()
+        if avant and mots and simple(avant[-1]) and simple(avant[-1]) == simple(mots[0]):
+            return {**alternative, "transcript": " ".join(mots[1:]), "words": (alternative.get("words") or [])[1:]}
+        return alternative
+
+    def texte(self, provisoire=False):
+        morceaux = [a.get("transcript", "").strip() for a in self._definitifs]
+        if provisoire and self._provisoire:
+            morceaux.append(self._provisoire)
+        return " ".join(m for m in morceaux if m)
+
+    def envoyer(self, son):
+        if self._fini.is_set():
+            return
+        self._secondes += len(son) / 32000
+        if self.taux == 8000:
+            son, self._etat_conversion = audioop.ratecv(son, 2, 1, 16000, 8000, self._etat_conversion)
+        try:
+            with self._envoi:
+                self._ws.send(audioop.lin2ulaw(son, 2))
+        except Exception as e:
+            self._erreur = str(e)[:200]
+            self._fini.set()
+
+    def erreur(self):
+        return self._erreur if (self._erreur or not self._fini.is_set()) else "connexion fermée"
+
+    def vider(self, attente=2.0):
+        """Deepgram termine tout de suite ce qu'il a reçu. Renvoie (texte, confiance, []) ou None."""
+        if not self._fini.is_set():
+            self._vide.clear()
+            try:
+                with self._envoi:
+                    self._ws.send(json.dumps({"type": "Finalize"}))
+                self._vide.wait(attente)
+            except Exception as e:
+                self._erreur = str(e)[:200]
+        return self.resultat()
+
+    def resultat(self):
+        if not self._definitifs:
+            return None
+        mots = [m for a in self._definitifs for m in (a.get("words") or [])]
+        notes = [a.get("confidence") for a in self._definitifs if isinstance(a.get("confidence"), (int, float))]
+        texte = _sans_autres_voix({"words": mots}) or self.texte()
+        return texte, (min(notes) if notes else None), []
+
+    def fermer(self):
+        try:
+            with self._envoi:
+                self._ws.send(json.dumps({"type": "CloseStream"}))
+        except Exception:
+            pass
+        try:
+            self._ws.close()
+        except Exception:
+            pass
+        if self._secondes:
+            _compter(secondes_flux=self._secondes, secondes_mots_cles=self._secondes if _mots_cles() else 0)
+            self._secondes = 0.0
 
 
 def _fermer():

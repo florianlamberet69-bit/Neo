@@ -104,8 +104,10 @@ def hauteur_reference():
 def autre_voix(f0, indulgent=False):
     """True si cette voix est clairement plus aiguë ou plus grave que la tienne d'habitude."""
     ref = hauteur_reference()
-    if not getattr(config, "EMPREINTE_VOIX", True) or not ref or not f0:
+    if not getattr(config, "EMPREINTE_VOIX", True) or not f0:
         return False
+    if not ref:                           # empreinte pas encore faite : seules les voix très aiguës sont écartées
+        return f0 > (280 if indulgent else 250)
     rapport = f0 / ref
     haut, bas = (1.75, 0.5) if indulgent else (1.5, 0.6)
     return rapport > haut or rapport < bas

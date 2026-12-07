@@ -132,6 +132,14 @@ SILENCE_ANTICIPATION = 0.45
 # consommation en plus). False = désactivée.
 TRANSCRIPTION_DIRECTE = True
 TRANSCRIPTION_DIRECTE_PAS = 1.2
+# Écoute en direct (Deepgram Nova-3 en continu) : ta voix part chez Deepgram PENDANT que tu parles, au lieu
+# d'être envoyée d'un bloc à la fin (puis renvoyée en entier toutes les 1,2 s pour le texte sous l'avatar).
+# À la fin de ta phrase, le texte est prêt presque tout de suite. En panne : écoute classique, rien n'est perdu.
+# (un peu plus cher à la minute : ~0,0077 $ au lieu de 0,0043 $). False = écoute classique.
+ECOUTE_EN_DIRECT = True
+# Une histoire demandée à l'oral : l'IA la plus rapide en écrit les premières phrases, que Néo dit aussitôt,
+# pendant que l'IA forte prépare la suite. False = Néo attend l'IA forte.
+OUVERTURE_HISTOIRE_RAPIDE = True
 # Si ta phrase s'arrête sur un mot qui annonce une suite (« et », « de », « parce que », « euh »...),
 # Néo attend que tu reprennes, jusqu'à ce nombre de secondes, puis recolle les morceaux
 DELAI_SUITE_PHRASE = 4

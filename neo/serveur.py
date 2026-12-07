@@ -751,14 +751,43 @@ _INFOS = ["Tu veux que je te donne les dernières informations ?", "Je te fais u
 _dernieres_salutations = collections.deque(maxlen=4)
 
 
-def _salutation():
-    """Une salutation qui change à chaque fois (selon l'heure), suivie de la proposition des nouvelles."""
-    heure = time.localtime().tm_hour
-    moment = "matin" if 5 <= heure < 11 else "jour" if heure < 18 else "soir" if heure < 23 else "nuit"
-    choix = [s for s in _SALUTATIONS[moment] if s not in _dernieres_salutations] or _SALUTATIONS[moment]
+_REVOILA = ["Rebonjour Florian !", "Te revoilà, Florian !", "Ah, te revoilà !", "Re-coucou ! Content de te revoir.",
+            "Rebonjour ! Je suis là si tu as besoin.", "Te revoilà ! Qu'est-ce que je peux faire pour toi ?",
+            "Re ! Je t'écoute, Florian."]
+_ENCORE_LA = ["Je t'écoute, Florian.", "Oui, je suis là.", "Je t'écoute.", "Me revoilà !"]
+FICHIER_REVEIL = config.DOSSIER_DATA / "reveil.json"
+
+
+def _choisir(liste):
+    choix = [s for s in liste if s not in _dernieres_salutations] or liste
     salut = random.choice(choix)
     _dernieres_salutations.append(salut)
-    return f"{salut} {random.choice(_INFOS)}"
+    return salut
+
+
+def _salutation():
+    """Renvoie (texte, premier). Le premier réveil de la journée : une salutation selon l'heure, comment tu vas
+    et la proposition des nouvelles. Les suivants : « Rebonjour Florian ! », « Te revoilà ! »... (et juste
+    « Je t'écoute » s'il s'est endormi il y a moins de 10 minutes)."""
+    maintenant = time.time()
+    jour = time.strftime("%Y-%m-%d")
+    try:
+        avant = memoire._lire(FICHIER_REVEIL) if FICHIER_REVEIL.exists() else {}
+    except Exception:
+        avant = {}
+    avant = avant if isinstance(avant, dict) else {}
+    premier = avant.get("jour") != jour
+    try:
+        memoire._ecrire(FICHIER_REVEIL, {"jour": jour, "dernier": maintenant})
+    except Exception:
+        pass
+    if premier:
+        heure = time.localtime().tm_hour
+        moment = "matin" if 5 <= heure < 11 else "jour" if heure < 18 else "soir" if heure < 23 else "nuit"
+        return f"{_choisir(_SALUTATIONS[moment])} {random.choice(_INFOS)}", True
+    if maintenant - float(avant.get("dernier") or 0) < 600:
+        return _choisir(_ENCORE_LA), False
+    return _choisir(_REVOILA), False
 
 
 def reveiller():
@@ -768,11 +797,14 @@ def reveiller():
     if not _occupe.acquire(timeout=30):
         return False
     try:
-        texte = _salutation()
+        texte, premier = _salutation()
+        consigne = ("[Réveil] Florian vient de te réveiller (première fois aujourd'hui). S'il veut les dernières "
+                    "informations, donne-lui en bref : son agenda du jour, la météo, les actualités importantes "
+                    "et Néo Trading en deux mots." if premier else
+                    "[Réveil] Florian vient de te réveiller à nouveau (vous vous êtes déjà parlé aujourd'hui) : "
+                    "réponds simplement à ce qu'il va te demander.")
         _historique.extend([
-            {"role": "user", "content": "[Réveil] Florian vient de te réveiller. S'il veut les dernières informations, "
-                                        "donne-lui en bref : son agenda du jour, la météo, les actualités importantes "
-                                        "et Néo Trading en deux mots.",
+            {"role": "user", "content": consigne,
              "moment": time.strftime("%Y-%m-%dT%H:%M:%S")},
             {"role": "assistant", "content": texte}])
         memoire.sauver_historique(_historique)
@@ -908,7 +940,7 @@ def _boucher_les_trous(fini, question=""):
         debut_reponse = dits == 0 and not _a_commence.is_set()
         if debut_reponse and premiers is None and silence < 6:
             continue                            # bavardage : on attend simplement (sauf si ça dure vraiment)
-        attente = developpeur.valeur("delai_bouche_trou") if debut_reponse else 4.0
+        attente = developpeur.valeur("delai_bouche_trou") if debut_reponse else 8.0
         if silence >= attente and dits < 2:     # deux au plus : au-delà, ça devient pesant
             liste = (premiers or ["Une seconde."]) if debut_reponse else voix.BOUCHE_TROUS_SUITE
             # jamais deux fois de suite le même : on évite les derniers mots d'attente employés
@@ -1065,6 +1097,25 @@ oreille.surveillant = _detecteur
 SUITE_MAX_SECONDES = 12           # au-delà, ce qu'on entend n'est plus la suite de ta phrase
 
 
+def _echo_de_neo(phrase):
+    """True si ce que le micro vient d'entendre est sa propre voix (une phrase qu'il vient de dire, ou un de ses
+    mots d'attente), même mal transcrite : « Bonne question » entendu « Bon, une question »."""
+    import difflib
+    simple = lambda t: re.sub(r"[^\w ]", " ", (t or "").lower()).split()
+    mots = simple(phrase)
+    if not mots:
+        return False
+    recent = voix.texte_recent(15)
+    deja = set(simple(recent))
+    if len(mots) >= 2 and sum(m in deja for m in mots) >= 0.7 * len(mots):
+        return True
+    phrases = re.split(r"(?<=[.!?…])\s+", recent) + voix.BOUCHE_TROUS_DEBUT + voix.BOUCHE_TROUS_SUITE \
+        + voix.BOUCHE_TROUS_RECHERCHE
+    entendu = " ".join(mots)
+    return any(difflib.SequenceMatcher(None, entendu, " ".join(simple(p))).ratio() >= 0.6
+               for p in phrases if p.strip())
+
+
 def _guetter():
     """Pendant que Néo réfléchit ou parle : écoute « stop » ou « Néo, ... ».
 
@@ -1105,6 +1156,9 @@ def _guetter():
             if phrase.strip():
                 journal_vocal.noter(f"IGNORÉ (écho ou acquiescement, pas une suite) : « {phrase} »")
             return None
+        if _echo_de_neo(suite):
+            journal_vocal.noter(f"IGNORÉ (écho de sa propre voix) : « {suite} »")
+            return None
         reference = max(oreille.fin_voix or 0, oreille.transcrit_a or 0)
         if reference and time.monotonic() - reference > developpeur.valeur("suite_max"):
             journal_vocal.noter(f"IGNORÉ (trop tard pour être la suite de ta phrase) : « {suite} »")
@@ -1119,6 +1173,9 @@ def _guetter():
         evenements.emettre("suite_phrase")
         return ("suite", suite)
     appel = next((a for a in (appel_pendant_parole(v, dit) for v in versions) if a is not None), None)
+    if appel is not None and not est_stop(appel, dit) and appel and _echo_de_neo(versions[0]):
+        journal_vocal.noter(f"IGNORÉ (écho de sa propre voix, « Néo » compris) : « {versions[0]} »")
+        return None
     if appel is not None and not est_stop(appel, dit):
         journal_vocal.noter(f"COUPÉ : appel « Néo, {appel} »")
         interrompre()
@@ -1149,6 +1206,9 @@ def _guetter():
         if en_pause:
             voix.reprendre()
             evenements.emettre("etat", etat="parole")
+        return None
+    if parle and not en_pause and paroles_par_dessus(versions[0], dit) and _echo_de_neo(versions[0]):
+        journal_vocal.noter(f"PAS COUPÉ : écho de sa propre voix (« {versions[0]} »)")
         return None
     if parle and not en_pause and paroles_par_dessus(versions[0], dit):
         # Tu lui parles par-dessus (« non, plutôt la météo de demain ») : il se tait et passe à ta demande
@@ -1448,6 +1508,9 @@ def _boucle_ecoute():
                     evenements.emettre("entendu_ignore", texte=phrase)
                     journal_vocal.noter("IGNORÉ : voix plus faible que la tienne")
                     continue
+                if (en_conversation and extraire_demande(phrase) is None and hauteur and 80 <= hauteur <= 200
+                        and (confiance or 0) >= 0.95 and not apprentissage_voix.autre_voix(hauteur)):
+                    apprentissage_voix.apprendre_hauteur(hauteur)   # une phrase nette, voix grave : c'est toi
                 demande = comprendre(phrase, en_conversation)
                 if demande is None:
                     journal_vocal.noter("IGNORÉ : hors conversation et sans « Néo »")

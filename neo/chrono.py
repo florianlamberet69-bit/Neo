@@ -52,6 +52,14 @@ def _terminer(fin):
         liste.append(mesure)
         memoire._ecrire(FICHIER, liste[-GARDER:])
     evenements.emettre("latence", **mesure, moyenne=resume().get("mediane"))
+    if mesure["vocal"]:
+        try:
+            from neo import journal_vocal
+            journal_vocal.noter("TEMPS : " + ", ".join(f"{k} {mesure[k]} s" for k in
+                                                       ("transcription", "reflexion", "attente", "total")
+                                                       if mesure[k] is not None))
+        except Exception:
+            pass
 
 
 def _ecouter(nom, d):

@@ -15,7 +15,7 @@ from neo import assistant, config, evenements, memoire, oreille, parole_directe,
 _NEO = r"n[ée]h?[oô]s?|n[ée]h?aut?|neaud|n[ée]os|nez[ -]haut"
 # - Les mots qui sonnent pareil mais existent (Léo, Théo, Méo, Néon, Nero...) : seulement quand tu
 #   t'adresses à lui — en début de phrase, ou juste après « salut », « merci », « dis », « ok »...
-_SOSIES = r"l[ée]o|l[ée]au|l[ée]os|th[ée]o|m[ée]o|r[ée]o|n[ée]ro|n[ée]lo|n[ée]on|l[ée]on|g[ée]o|b[ée]o|d[ée]o|joe?"
+_SOSIES = r"l[ée]o|l[ée]au|l[ée]os|th[ée]o|m[ée]o|r[ée]o|n[ée]ro|n[ée]lo|n[ée]on|l[ée]on|g[ée]o|b[ée]o|d[ée]o|joe?|nao"
 _INTERPELLE = (r"dis|dites|hey|hé|eh|ok|okay|oui|ouais|non|si|bon|ben|allez|écoute|salut|bonjour|bonsoir"
                r"|coucou|merci|bravo|super|génial|parfait|alors|tiens|au fait|excuse-moi|pardon")
 NOM = re.compile(

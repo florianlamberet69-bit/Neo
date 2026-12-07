@@ -98,6 +98,13 @@ def _dossier():
         extrait = extrait[-30000:]
     from neo import apprentissage_voix
     reglages = "\n".join(f"- {k} = {valeur(k)} (entre {p[1]} et {p[2]}) : {p[3]}" for k, p in PARAMETRES.items())
+    try:
+        import subprocess
+        commits = subprocess.run(["git", "log", "--since=7.days", "--pretty=%ad %s", "--date=short"],
+                                 cwd=str(config.DOSSIER_DATA.parent), capture_output=True, text=True,
+                                 encoding="utf-8", timeout=10).stdout.strip()[:4000] or "aucun"
+    except Exception:
+        commits = "inconnus"
     precedents = "\n".join(f"- {r['date']} : {'; '.join(r.get('changements') or []) or 'aucun changement'}"
                            for r in _etat["rapports"][-4:]) or "aucun"
     return (f"STATISTIQUES (4 derniers jours) : {json.dumps(types, ensure_ascii=False)}\n"
@@ -105,6 +112,8 @@ def _dossier():
             f"attente = 1er son, total = fin de ta phrase → 1er son) : {json.dumps(mesures, ensure_ascii=False)}\n\n"
             f"CE QUE NÉO SAIT DE LA VOIX DE FLORIAN :\n{apprentissage_voix.decrire()}\n\n"
             f"RÉGLAGES QUE TU PEUX CHANGER :\n{reglages}\n\nTES ANALYSES PRÉCÉDENTES :\n{precedents}\n\n"
+            f"CORRECTIONS DÉJÀ FAITES CES 7 DERNIERS JOURS (commits ; ne les redemande pas, vérifie plutôt si le "
+            f"journal récent montre qu'elles marchent) :\n{commits}\n\n"
             f"JOURNAL D'ÉCOUTE (le plus récent en bas) :\n{extrait}")
 
 

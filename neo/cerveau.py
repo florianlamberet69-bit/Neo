@@ -885,6 +885,34 @@ def _resume_outil(bloc):
     return f"{bloc.name} ({details})" if details else bloc.name
 
 
+_HISTOIRE_ORALE = re.compile(r"\b(racont\w*|invent\w*|imagin\w*|dis[- ]moi|lis[- ]moi)\b.{0,30}"
+                             r"\b(une|un|petite|nouvelle|autre)\s+(?:(?:petite|nouvelle|autre|belle)\s+)?(histoire|conte)", re.I)
+
+
+def _ouverture_histoire(question):
+    """Les deux premières phrases d'une histoire demandée à l'oral, écrites par l'IA la plus rapide (≈ 1 s).
+    "" si ce n'est pas une demande d'histoire inventée, ou si l'IA rapide ne répond pas."""
+    if not question or not _HISTOIRE_ORALE.search(question):
+        return ""
+    from neo import conteur
+    from neo.trading import neo_trader
+    consigne = ("Tu es Néo, un conteur qui parle à voix haute, en français. Florian te demande une histoire. "
+                "Écris SEULEMENT ses deux premières phrases (35 mots au plus) : pas de titre, pas de guillemets, "
+                "pas de préambule (« Bien sûr », « Voici »), juste le début de l'histoire, qui pose le décor et "
+                "le personnage. « Pour Ange » veut dire que l'histoire est destinée à Ange (l'enfant qui l'écoute) : "
+                "ne donne pas son nom à un personnage, sauf si c'est demandé. Réglages de ses histoires :\n" + conteur.reglages_texte() + "\n"
+                "Si ce n'est PAS une demande d'histoire inventée (l'histoire vraie d'un pays ou d'une personne, "
+                "lire une histoire déjà écrite, continuer une histoire en cours...), réponds seulement : NON")
+    try:
+        texte = neo_trader._appeler(config.MODELE_RAPIDE, consigne, question, jetons=600, effort="low").strip()
+    except Exception:
+        return ""
+    texte = texte.strip("«»\"' \n")
+    if not texte or texte.upper().startswith("NON") or texte.startswith("(") or len(texte) > 400:
+        return ""
+    return texte
+
+
 def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None, annulation=None):
     """Envoie la conversation à Claude, exécute ses outils si besoin, et renvoie sa réponse.
     automatique = une tâche automatique (dict) : son IA, son assistant, et pas d'accès au PC.
@@ -1015,6 +1043,8 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
     modele_choisi, niveau = modele, "expert"
     if automatique is None:
         modele, niveau, raison = orchestrateur.choisir(_question_en_cours, modele_choisi, vocal=vocal)
+        if vocal:
+            journal_vocal.noter(f"IA : {modele} ({raison})")
     ia_annoncee = automatique is not None       # (annoncée après le feu vert : rien ne sort avant, en anticipation)
     en_lot = automatique is not None and automatique.get("lot") is True   # tâche non urgente : API Batch
     outils = [o for o in OUTILS if automatique is None or o["name"] not in OUTILS_INTERDITS_AUTO]
@@ -1045,6 +1075,20 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
     interrompu = False
     annule = False                              # brouillon d'anticipation jeté : on ne montre rien
     outils_utilises = []                        # gardés avec la réponse : Néo saura qu'il a vraiment vérifié
+
+    # Une histoire à l'oral : l'IA la plus rapide en écrit le tout début, que Néo dit aussitôt pendant que l'IA
+    # forte prépare la suite (elle reprend exactement là où ce début s'arrête)
+    if (vocal and automatique is None and modele != config.MODELE_RAPIDE
+            and getattr(config, "OUVERTURE_HISTOIRE_RAPIDE", False)):
+        ouverture = _ouverture_histoire(_question_en_cours)
+        if ouverture and (porte is None or porte.is_set() or _attendre_porte(porte, annulation)):
+            journal_vocal.noter(f"OUVERTURE RAPIDE : « {ouverture[:120]} »")
+            evenements.emettre("texte", morceau=ouverture + " ")
+            textes.append(ouverture)
+            messages[-1] = {**messages[-1], "content": messages[-1]["content"] + (
+                f"\n\nTu as DÉJÀ commencé à raconter cette histoire à voix haute par : « {ouverture} »\n"
+                "Continue-la exactement à partir de là (même ton, mêmes personnages), sans répéter ce début, "
+                "sans le reformuler ni annoncer l'histoire : ta réponse commence par la phrase suivante.")}
 
     for _ in range(MAX_ETAPES):
         courant = []                            # le texte reçu pendant cette étape (gardé si on interrompt)

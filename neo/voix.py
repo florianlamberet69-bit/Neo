@@ -44,7 +44,7 @@ BOUCHE_TROUS_QUESTION = ["Hmm, voyons.", "Laisse-moi réfléchir.", "Bonne quest
 BOUCHE_TROUS_ACTION = ["D'accord, je regarde.", "Je vais regarder ce que je peux faire.", "Laisse-moi voir ça.",
                        "Je m'en occupe, une seconde."]
 # Pour une demande créative (« raconte-moi une histoire », « invente... », « écris un poème »)
-BOUCHE_TROUS_CREATION = ["D'accord, je m'y mets.", "Je te prépare ça.", "Laisse-moi y penser.", "Avec plaisir, une seconde.",
+BOUCHE_TROUS_CREATION = ["D'accord, je m'y mets.", "Je te prépare ça.", "Laisse-moi y penser.", "Je te prépare ça tout de suite.",
                          "Oh, j'ai une idée.", "Ça marche, je cherche l'inspiration.", "Volontiers !"]
 BOUCHE_TROUS_DEBUT = BOUCHE_TROUS_QUESTION + BOUCHE_TROUS_ACTION + BOUCHE_TROUS_CREATION
 BOUCHE_TROUS_SUITE = ["Je cherche encore.", "J'y suis presque.", "Encore un petit instant.", "Ça arrive.",

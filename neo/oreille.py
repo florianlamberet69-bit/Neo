@@ -243,16 +243,20 @@ def _reconnaitre_google(reconnaisseur, donnees):
 class _Ebauche:
     """Ce que tu as dit jusqu'à ta dernière petite pause, transcrit en avance (pendant que tu te tais)."""
 
-    def __init__(self, donnees, sur_pause, sur_reprise):
+    def __init__(self, donnees, sur_pause, sur_reprise, ecoute=None):
         self.valide = True            # passe à False dès que tu reprends la parole
         self.resultat = None
+        self.ecoute = ecoute          # l'écoute en direct (deepgram.Ecoute), s'il y en a une
         self.force = _force(donnees)
         self._fil = threading.Thread(target=self._transcrire, args=(donnees, sur_pause, sur_reprise), daemon=True)
         self._fil.start()
 
     def _transcrire(self, donnees, sur_pause, sur_reprise):
         try:
-            self.resultat = _reconnaitre(_reconnaisseur, donnees)
+            if self.ecoute is not None and not self.ecoute.erreur():
+                self.resultat = self.ecoute.vider(2.0)
+            if self.resultat is None:
+                self.resultat = _reconnaitre(_reconnaisseur, donnees)
         except Exception:             # Google injoignable : on refera la transcription à la fin
             self.resultat = None
         if self.valide and self.resultat and sur_pause:
@@ -376,6 +380,17 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
         debut, en_pause, compte, ebauche = ecoule, 0, 0, None
         voix_forte = []                        # le volume de ta voix dans cette phrase
         direct = _Direct()
+        ecoute = None
+        if deepgram.direct_actif():
+            def afficher(texte, _vu=[""]):
+                if texte != _vu[0] and direct.actif:
+                    _vu[0] = direct.texte = texte
+                    evenements.emettre("transcription_direct", texte=texte)
+            try:
+                ecoute = deepgram.Ecoute(sur_texte=afficher)
+                ecoute.envoyer(b"".join(paquets))        # le début de ta phrase, déjà enregistré
+            except RuntimeError:
+                ecoute = None
         while True:
             ecoule += duree_paquet
             if duree_max and ecoule - debut > duree_max:
@@ -383,6 +398,8 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
             bloc = _flux.lire(PAQUET)
             paquets.append(bloc)
             compte += 1
+            if ecoute is not None:
+                ecoute.envoyer(bloc)
             energie = audioop.rms(bloc, 2)
             # Le silence se juge aussi par rapport à ta voix : un bruit de fond bien plus faible que toi
             # (télé, ventilateur) ne doit pas empêcher ta phrase de se terminer
@@ -406,17 +423,19 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
                 en_pause += 1
             if en_pause > _limite_silence(ebauche, paquets_pause, duree_paquet):
                 break
-            if en_pause == 0:
+            if en_pause == 0 and ecoute is None:
                 direct.proposer(paquets, compte * duree_paquet)
             ajuster(energie)
             if (config.ANTICIPATION and ebauche is None and en_pause == paquets_ebauche
                     and compte - en_pause >= paquets_phrase * 2):
                 garder = len(paquets) - max(0, en_pause - paquets_bord)
-                ebauche = _Ebauche(b"".join(paquets[:garder]), sur_pause, sur_reprise)
+                ebauche = _Ebauche(b"".join(paquets[:garder]), sur_pause, sur_reprise, ecoute)
         if compte - en_pause >= paquets_phrase:
             direct.fermer()
             break                              # assez long pour être une phrase (sinon : un clic, on recommence)
         direct.fermer(effacer=True)
+        if ecoute is not None:
+            ecoute.fermer()
         if ebauche is not None:
             ebauche.valide = False
             if sur_reprise:
@@ -428,6 +447,13 @@ def _ecouter_phrase(delai, duree_max, sur_pause=None, sur_reprise=None, reveil=N
     donnees = b"".join(paquets)
     _mesurer(donnees)
     resultat = ebauche.attendre() if ebauche is not None else None
+    if resultat is None and ecoute is not None:   # l'écoute en direct : le texte est déjà presque prêt
+        erreur = ecoute.erreur()
+        resultat = None if erreur else ecoute.vider(1.5)
+        if erreur and erreur != "connexion fermée":
+            deepgram._direct_en_panne(erreur[:100])
+    if ecoute is not None:
+        ecoute.fermer()
     if resultat is None:                       # pas d'ébauche (ou elle a échoué) : transcription normale
         resultat = _reconnaitre(r, donnees, principal=True)
     transcrit_a = time.monotonic()
