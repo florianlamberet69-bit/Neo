@@ -329,9 +329,9 @@
     const bas = lisse(-0.25, -0.78, y);
     x *= 1 - 0.06 * bas;                                                       // mâchoire et menton un peu plus fins (0,13 : trop affiné)
     const epaules = lisse(-1.15, -1.5, y);                                    // (plus bas, les épaules reprennent leur largeur)
-    const cou = 1 - (0.22 * lisse(-0.82, -1.12, y) + 0.1 * lisse(-0.62, -0.92, y) * (1 - lisse(0.12, 0.34, z))) * (1 - 0.55 * epaules);   // cou plus fin, jusque sous la mâchoire
+    const cou = 1 - (0.12 * lisse(-0.82, -1.12, y) + 0.05 * lisse(-0.62, -0.92, y) * (1 - lisse(0.12, 0.34, z))) * (1 - 0.55 * epaules);   // cou plus fin, jusque sous la mâchoire
     x *= cou; z = -0.2 + (z + 0.2) * cou;
-    z -= 0.035 * lisse(-0.62, -0.8, y) * lisse(0.3, 0.6, z);                  // menton moins avancé
+    z -= 0.015 * lisse(-0.62, -0.8, y) * lisse(0.3, 0.6, z);                  // menton un peu moins avancé (0,035 : il fuyait)
     const nez = 1 - lisse(0.5, 1.0, Math.hypot(x / 0.2, (y + 0.15) / 0.27));
     // nez plus fin et un peu moins long, mais qui garde sa projection (pointe vers 0,80 au lieu de 0,86 sur le scan)
     if (nez > 0) { z -= nez * Math.max(0, z - 0.62) * 0.25; x *= 1 - 0.3 * nez; y += nez * (y + 0.15) * -0.06; }
@@ -350,7 +350,7 @@
     const devant = lisse(0.0, 0.25, z);
     z += 0.022 * pommette * devant; x *= 1 + 0.025 * pommette * devant;            // pommettes hautes
     const ailes = Math.exp(-(((y + 0.29) / 0.085) ** 2) - ((x / 0.22) ** 2));
-    x *= 1 - 0.36 * ailes;                                                          // ailes du nez resserrées
+    x *= 1 - 0.22 * ailes;                                                          // ailes du nez resserrées (0,36 : nez pincé)
     const pointe = Math.exp(-(((y + 0.24) / 0.06) ** 2) - ((x / 0.07) ** 2));
     y += 0.022 * pointe * lisse(0.55, 0.72, z);                                    // pointe du nez un peu relevée
     x *= 1 - 0.12 * pointe * lisse(0.6, 0.75, z);                                  // et plus fine
@@ -369,7 +369,7 @@
     if (axo > 0.6) x = Math.sign(x) * (0.6 + (axo - 0.6) * (1 - 0.45 * oreille));
     x *= 1 - 0.04 * lisse(-0.05, 0.35, y) * (1 - oreille);
     y += 0.085 * bas;                                                          // bas du visage plus court
-    z -= 0.05 * lisse(-0.2, -0.7, y) * lisse(0.15, 0.5, z);                    // et moins saillant de profil
+    z -= 0.025 * lisse(-0.2, -0.7, y) * lisse(0.15, 0.5, z);                   // et un peu moins saillant de profil
     [x, y] = retrecirBouche(x, y, z);
     return affinerNuque([x, y, z]);
   }
@@ -559,7 +559,7 @@
         p.x *= 1.0 + uRespire * 0.008 * corps;
         // la bouche s'ouvre : seule la lèvre du bas descend (le menton suit à peine, le reste du visage ne bouge pas)
         float levreBas = smoothstep(-0.485, -0.515, aPos.y) * (1.0 - smoothstep(-0.6, -0.67, aPos.y)) * (1.0 - smoothstep(0.12, 0.2, abs(aPos.x)));
-        p.y -= uBouche * g * 0.05 * (0.1 + 0.9 * levreBas);
+        p.y -= uBouche * g * 0.068 * (0.1 + 0.9 * levreBas);
         if (p.z > 0.3) {                                                // le sourire : coins de la bouche et pommettes qui montent
           float ax = abs(aPos.x), ay = aPos.y;
           // les lèvres s'étirent en courbe : plus on va vers les coins, plus elles montent et s'écartent
