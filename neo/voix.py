@@ -401,7 +401,9 @@ def _sortie_audio():
                     _sortie.close()
                 except Exception:
                     pass
-            _sortie = sd.RawOutputStream(samplerate=elevenlabs.TAUX_FLUX, channels=1, dtype="int16")
+            from neo import sortie_audio                     # l'enceinte choisie si elle est connectée
+            _sortie = sd.RawOutputStream(samplerate=elevenlabs.TAUX_FLUX, channels=1, dtype="int16",
+                                         device=sortie_audio.appareil())
             _sortie.start()
         return _sortie
 

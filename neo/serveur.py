@@ -15,6 +15,7 @@ from pathlib import Path
 import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
+from neo import sortie_audio
 from neo import (agenda, agents, assistant, cerveau, chrono, config, orchestrateur, consommation, deepgram, discussions, elevenlabs, evenements, fiches,
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
@@ -1518,6 +1519,7 @@ def lancer():
     threading.Thread(target=agenda.boucle_rappels, args=(_annoncer_rappel,), daemon=True).start()
     # Les tâches automatiques : chacune s'exécute dans son propre fil, pour ne pas bloquer la surveillance
     voix.prechauffer()                    # la sortie audio de la voix en flux, ouverte à l'avance
+    sortie_audio.demarrer_surveillance()  # l'enceinte se connecte / se déconnecte : la voix suit
     threading.Thread(target=agents.boucle, daemon=True, args=(
         lambda t: threading.Thread(target=_executer_tache, args=(t,), daemon=True).start(),)).start()
     trading.annonceur = _annoncer_alerte_trading

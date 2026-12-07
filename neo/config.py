@@ -116,6 +116,9 @@ FLUX_EBAUCHE = 0.5
 # Tu utilises un casque (ou des écouteurs) : le micro n'entend plus la voix de Néo, il peut donc t'entendre
 # beaucoup mieux pendant qu'il parle (« stop », te couper la parole). True = casque, False = haut-parleurs.
 CASQUE = False
+# L'enceinte où sort la voix de Néo (un morceau de son nom, ex. « EMBERTON »). Si elle n'est pas connectée,
+# la voix sort sur la sortie par défaut de Windows. None = toujours la sortie par défaut.
+SORTIE_AUDIO = "EMBERTON"
 # Raccourci clavier global Ctrl+Alt+N : Néo t'écoute tout de suite (même fenêtre cachée), sans dire son nom.
 # Pendant qu'il parle, le même raccourci le coupe.
 RACCOURCI_APPEL = True
