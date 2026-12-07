@@ -9,3 +9,9 @@ data/
 
 # Fichiers temporaires créés automatiquement par Python
 __pycache__/
+
+# Néo Trading : données et journaux des moteurs (Docker)
+trading-moteurs/freqtrade/logs/
+trading-moteurs/freqtrade/*.sqlite*
+trading-moteurs/freqtrade/data/
+trading-moteurs/hummingbot-api/

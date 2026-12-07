@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NÉO · Trading</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root {
+      --fond: #05060d; --panneau: rgba(14, 14, 30, 0.82); --bord: #22213d; --bord-fort: #3a3566;
+      --texte: #e4e2ff; --texte-2: #a3a0c8; --texte-3: #6e6b95;
+      --violet: #a98bff; --violet-fort: #7c5cff; --cyan: #5fd8ff; --or: #ffc65c;
+      --hausse: #2fd18b; --baisse: #ff5c7a; --neutre: #8b88ad;
+      --mono: Consolas, "Cascadia Mono", monospace;
+    }
+    html, body { margin: 0; height: 100%; }
+    body { background: radial-gradient(ellipse at 50% -10%, #1a1240 0%, #07071a 45%, var(--fond) 100%);
+           color: var(--texte); font: 13px "Segoe UI", Bahnschrift, sans-serif; overflow: hidden; }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    input, select { font: inherit; color: var(--texte); background: #0c0c1e; border: 1px solid var(--bord);
+                    border-radius: 6px; padding: 5px 8px; outline: none; }
+    input:focus, select:focus { border-color: var(--violet); }
+    .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    .hausse { color: var(--hausse); } .baisse { color: var(--baisse); } .discret { color: var(--texte-3); }
+
+    /* --- La grille : en-tête, liste à gauche, graphique au centre, Néo Trader IA à droite, onglets en bas --- */
+    #app { display: grid; height: 100vh; gap: 8px; padding: 8px;
+           grid-template-columns: 230px minmax(0, 1fr) 340px; grid-template-rows: 52px minmax(0, 1fr) 300px;
+           grid-template-areas: "tete tete tete" "liste centre ia" "liste bas ia"; }
+    .bloc { background: var(--panneau); border: 1px solid var(--bord); border-radius: 10px; backdrop-filter: blur(6px);
+            min-height: 0; display: flex; flex-direction: column; }
+    .titre-bloc { padding: 9px 12px 7px; font-size: 11px; letter-spacing: 0.16em; color: var(--violet); font-weight: 600;
+                  display: flex; align-items: center; gap: 8px; text-transform: uppercase; }
+    .titre-bloc .droite { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: normal; }
+
+    /* En-tête */
+    #tete { grid-area: tete; flex-direction: row; align-items: center; gap: 18px; padding: 0 16px; }
+    .logo { font-weight: 700; letter-spacing: 0.22em; font-size: 15px; }
+    .logo span { color: var(--violet); }
+    .chiffre { display: flex; flex-direction: column; line-height: 1.15; }
+    .chiffre small { font-size: 10px; color: var(--texte-3); letter-spacing: 0.1em; text-transform: uppercase; }
+    .chiffre b { font-size: 16px; font-family: var(--mono); font-weight: 600; }
+    .badge { padding: 3px 9px; border-radius: 20px; font-size: 11px; border: 1px solid var(--bord-fort); white-space: nowrap; }
+    .badge.simu { color: var(--cyan); border-color: rgba(95, 216, 255, 0.4); background: rgba(95, 216, 255, 0.07); }
+    .badge.alerte { color: var(--baisse); border-color: rgba(255, 92, 122, 0.5); background: rgba(255, 92, 122, 0.1); }
+    #moteurs { display: flex; gap: 6px; margin-left: auto; }
+    .moteur { display: flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 7px; background: #0b0b1c;
+              border: 1px solid var(--bord); font-size: 11px; color: var(--texte-2); }
+    .voyant { width: 7px; height: 7px; border-radius: 50%; background: var(--texte-3); }
+    .voyant.ok { background: var(--hausse); box-shadow: 0 0 7px var(--hausse); }
+    .interrupteur { display: flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 8px;
+                    border: 1px solid var(--bord-fort); background: #0d0b20; }
+    .interrupteur.actif { border-color: var(--violet); background: rgba(124, 92, 255, 0.18); box-shadow: 0 0 14px rgba(124, 92, 255, 0.35); }
+    .interrupteur i { width: 26px; height: 14px; border-radius: 8px; background: #2a2847; position: relative; }
+    .interrupteur i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%;
+                             background: var(--texte-2); transition: left 0.2s; }
+    .interrupteur.actif i { background: var(--violet-fort); }
+    .interrupteur.actif i::after { left: 14px; background: #fff; }
+    #horloge { font-family: var(--mono); color: var(--texte-2); }
+
+    /* Liste de surveillance */
+    #liste { grid-area: liste; }
+    #ajout { display: flex; gap: 6px; padding: 0 10px 8px; }
+    #ajout input { flex: 1; min-width: 0; text-transform: uppercase; }
+    #symboles { overflow-y: auto; flex: 1; }
+    .symbole { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; padding: 8px 12px; cursor: pointer;
+               border-left: 2px solid transparent; border-bottom: 1px solid rgba(255, 255, 255, 0.03); }
+    .symbole:hover { background: rgba(169, 139, 255, 0.06); }
+    .symbole.actif { background: rgba(124, 92, 255, 0.14); border-left-color: var(--violet); }
+    .symbole .nom { font-weight: 600; }
+    .symbole .prix { text-align: right; font-family: var(--mono); }
+    .symbole .sous { font-size: 11px; color: var(--texte-3); }
+    .symbole .var { text-align: right; font-size: 11px; font-family: var(--mono); }
+    .symbole .retirer { visibility: hidden; color: var(--texte-3); background: none; border: none; padding: 0 0 0 4px; }
+    .symbole:hover .retirer { visibility: visible; }
+    .puce { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; }
+    .puce.achat { background: rgba(47, 209, 139, 0.15); color: var(--hausse); }
+    .puce.vente { background: rgba(255, 92, 122, 0.15); color: var(--baisse); }
+    .puce.neutre { background: rgba(139, 136, 173, 0.15); color: var(--neutre); }
+
+    /* Centre : graphique */
+    #centre { grid-area: centre; }
+    #entete-actif { display: flex; align-items: baseline; gap: 14px; padding: 10px 14px 4px; flex-wrap: wrap; }
+    #entete-actif h1 { margin: 0; font-size: 20px; letter-spacing: 0.06em; }
+    #entete-actif .prix { font-size: 22px; font-family: var(--mono); font-weight: 600; }
+    .intervalles, .calques { display: flex; gap: 2px; background: #0b0b1c; border: 1px solid var(--bord); border-radius: 7px; padding: 2px; }
+    .intervalles button, .calques button { background: none; border: none; padding: 3px 9px; border-radius: 5px; color: var(--texte-2); font-size: 12px; }
+    .intervalles button.actif, .calques button.actif { background: #2a2458; color: #fff; }
+    #outils-graphe { margin-left: auto; display: flex; gap: 8px; }
+    #zone-graphe { position: relative; flex: 1; min-height: 0; }
+    #zone-graphe canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #infobulle { position: absolute; pointer-events: none; background: rgba(10, 9, 26, 0.95); border: 1px solid var(--bord-fort);
+                 border-radius: 7px; padding: 7px 9px; font-size: 11px; line-height: 1.5; display: none; z-index: 3; min-width: 150px; }
+    #infobulle .l { display: flex; justify-content: space-between; gap: 12px; }
+    #legende { position: absolute; top: 6px; left: 12px; display: flex; gap: 14px; font-size: 11px; color: var(--texte-2); z-index: 2; pointer-events: none; }
+    #legende i { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 5px; }
+    #chargement { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--texte-2); }
+
+    /* Droite : Néo Trader IA */
+    #ia { grid-area: ia; overflow-y: auto; }
+    #decision { margin: 0 12px 10px; padding: 14px; border-radius: 10px; text-align: center;
+                background: linear-gradient(160deg, rgba(124, 92, 255, 0.2), rgba(20, 16, 50, 0.4)); border: 1px solid var(--bord-fort); }
+    #decision .verdict { font-size: 24px; font-weight: 700; letter-spacing: 0.08em; }
+    #decision .detail { font-size: 11px; color: var(--texte-2); margin-top: 3px; }
+    .jauge { position: relative; height: 8px; margin: 12px 4px 4px; border-radius: 4px;
+             background: linear-gradient(90deg, var(--baisse), #3a3758 50%, var(--hausse)); }
+    .jauge b { position: absolute; top: -4px; width: 4px; height: 16px; border-radius: 2px; background: #fff; box-shadow: 0 0 8px #fff; transform: translateX(-2px); transition: left 0.5s; }
+    .jauge-legende { display: flex; justify-content: space-between; font-size: 10px; color: var(--texte-3); }
+    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 12px 12px; }
+    .bouton { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--bord-fort); background: #121033; font-size: 12px; }
+    .bouton:hover { border-color: var(--violet); }
+    .bouton.principal { background: linear-gradient(135deg, var(--violet-fort), #5d3fd6); border-color: transparent; font-weight: 600; grid-column: 1 / -1; }
+    .bouton:disabled { opacity: 0.45; cursor: default; }
+    .progression { margin: 0 12px 10px; font-size: 11px; color: var(--texte-2); display: none; }
+    .progression .barre { height: 3px; background: #1d1a3a; border-radius: 2px; margin-top: 5px; overflow: hidden; }
+    .progression .barre i { display: block; height: 100%; background: var(--violet); width: 0; transition: width 0.4s; }
+    .agent { padding: 8px 12px; border-top: 1px solid rgba(255, 255, 255, 0.04); }
+    .agent .haut { display: flex; align-items: center; gap: 8px; }
+    .agent .icone { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; background: rgba(169, 139, 255, 0.12); color: var(--violet); font-size: 12px; }
+    .agent .nom { font-weight: 600; }
+    .agent .source { font-size: 10px; color: var(--texte-3); }
+    .agent .valeur { margin-left: auto; font-family: var(--mono); font-weight: 600; }
+    .signal { position: relative; height: 6px; margin: 6px 0 4px; background: #17152e; border-radius: 3px; }
+    .signal::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--texte-3); }
+    .signal i { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+    .agent .stats { display: flex; gap: 10px; font-size: 10px; color: var(--texte-3); }
+    .agent .stats b { color: var(--texte-2); font-weight: normal; }
+    .risque { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 4px 12px 12px; }
+    .case { background: #0c0b1f; border: 1px solid var(--bord); border-radius: 7px; padding: 6px 8px; }
+    .case small { display: block; font-size: 10px; color: var(--texte-3); }
+    .case b { font-family: var(--mono); font-size: 13px; }
+
+    /* Bas : onglets */
+    #bas { grid-area: bas; }
+    .onglets { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--bord); flex-wrap: wrap; }
+    .onglets button { background: none; border: none; padding: 7px 12px; color: var(--texte-2); border-bottom: 2px solid transparent; }
+    .onglets button.actif { color: #fff; border-bottom-color: var(--violet); }
+    .onglets .compte { background: var(--baisse); color: #fff; border-radius: 8px; padding: 0 5px; font-size: 10px; margin-left: 4px; }
+    .vue { display: none; flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; }
+    .vue.active { display: block; }
+    .vue.flex.active { display: flex; gap: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th { text-align: left; font-weight: normal; color: var(--texte-3); font-size: 11px; padding: 4px 8px; border-bottom: 1px solid var(--bord); position: sticky; top: 0; background: #0d0c20; }
+    td { padding: 5px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.04); }
+    td.n, th.n { text-align: right; font-family: var(--mono); }
+    .mini-graphe { position: relative; flex: 1; min-width: 0; min-height: 200px; }
+    .mini-graphe canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .colonne { width: 360px; flex: none; overflow-y: auto; }
+    .message { margin-bottom: 10px; padding: 9px 11px; border-radius: 8px; background: #0c0b1f; border: 1px solid var(--bord); line-height: 1.5; white-space: pre-wrap; }
+    .message .qui { font-size: 11px; font-weight: 600; color: var(--violet); margin-bottom: 4px; letter-spacing: 0.05em; }
+    .message.final { border-color: var(--violet); background: rgba(124, 92, 255, 0.1); }
+    .reglages { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px 18px; }
+    .reglages label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--texte-2); }
+    .reglages .aide { font-size: 10px; color: var(--texte-3); }
+    .ligne-journal { padding: 4px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.03); font-size: 12px; }
+    .ligne-journal.alerte { color: var(--baisse); }
+    .vide { color: var(--texte-3); padding: 18px; text-align: center; }
+    /* --- La salle des agents : elle prend la place du graphique et des onglets --- */
+    #salle { grid-column: 2; grid-row: 2 / 4; display: none; flex-direction: row; overflow: hidden; }
+    body.salle-ouverte #salle { display: flex; }
+    body.salle-ouverte #centre, body.salle-ouverte #bas { display: none; }
+    #bouton-salle.actif { border-color: var(--violet); background: rgba(124, 92, 255, 0.18); }
+    #s-conversation { flex: 1; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--bord); }
+    #s-table { display: flex; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--bord); overflow-x: auto; }
+    .siege { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 74px; font-size: 10px; color: var(--texte-3); text-align: center; cursor: pointer; }
+    .siege .avatar { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px;
+                     color: #0a0918; transition: box-shadow 0.3s, transform 0.3s; }
+    .siege.absent { opacity: 0.3; }
+    .siege.parle .avatar { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.15), 0 0 18px currentColor; transform: scale(1.08); animation: parle 0.9s infinite alternate; }
+    @keyframes parle { to { box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.05), 0 0 26px currentColor; } }
+    #s-messages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .bulle { max-width: 78%; padding: 9px 12px; border-radius: 12px; line-height: 1.5; white-space: pre-wrap; background: #110f26;
+             border: 1px solid var(--bord); border-left: 3px solid var(--c, var(--violet)); }
+    .bulle .qui { font-size: 11px; font-weight: 600; color: var(--c, var(--violet)); margin-bottom: 3px; display: flex; gap: 8px; }
+    .bulle .qui span { color: var(--texte-3); font-weight: normal; }
+    .bulle.toi { align-self: flex-end; background: rgba(124, 92, 255, 0.18); border: 1px solid rgba(124, 92, 255, 0.45); border-right: 3px solid var(--violet); }
+    .bulle.systeme { align-self: center; font-size: 11px; color: var(--texte-3); background: none; border: none; }
+    .bulle .ordre { margin-top: 8px; padding: 7px 9px; border-radius: 7px; background: rgba(255, 198, 92, 0.08); border: 1px solid rgba(255, 198, 92, 0.35); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .ecrit { align-self: flex-start; font-size: 11px; color: var(--texte-2); font-style: italic; }
+    #s-saisie { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--bord); align-items: flex-end; }
+    #s-texte { flex: 1; resize: none; min-height: 40px; max-height: 160px; font: inherit; color: var(--texte); background: #0c0c1e;
+               border: 1px solid var(--bord); border-radius: 8px; padding: 9px 10px; outline: none; }
+    #s-texte:focus { border-color: var(--violet); }
+    #s-raccourcis { display: flex; gap: 5px; padding: 0 12px 8px; flex-wrap: wrap; }
+    #s-raccourcis button { background: #0f0d24; border: 1px solid var(--bord); border-radius: 12px; padding: 2px 9px; font-size: 11px; color: var(--texte-2); }
+    #s-parametres { width: 300px; flex: none; overflow-y: auto; padding: 4px 0 12px; }
+    #s-parametres .champ { display: flex; flex-direction: column; gap: 4px; padding: 6px 14px; font-size: 11px; color: var(--texte-2); }
+    #s-parametres textarea { min-height: 90px; resize: vertical; font: inherit; color: var(--texte); background: #0c0c1e; border: 1px solid var(--bord); border-radius: 6px; padding: 6px 8px; }
+    .choix { display: flex; gap: 2px; background: #0b0b1c; border: 1px solid var(--bord); border-radius: 7px; padding: 2px; }
+    .choix button { flex: 1; background: none; border: none; padding: 4px 6px; border-radius: 5px; color: var(--texte-2); font-size: 11px; }
+    .choix button.actif { background: #2a2458; color: #fff; }
+    .case-a-cocher { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--texte); padding: 2px 0; cursor: pointer; }
+    .case-a-cocher i { width: 9px; height: 9px; border-radius: 50%; }
+    @media (max-width: 1100px) {
+      #salle { grid-column: 1; grid-row: 3; flex-direction: column; height: 760px; }
+      #s-parametres { width: auto; }
+    }
+
+    #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); padding: 9px 16px; border-radius: 9px;
+             background: #1b1640; border: 1px solid var(--violet); display: none; z-index: 20; max-width: 70%; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; } ::-webkit-scrollbar-thumb { background: #2e2a55; border-radius: 3px; }
+
+    @media (max-width: 1100px) {
+      body { overflow: auto; }
+      #app { height: auto; grid-template-columns: 1fr; grid-template-rows: auto 260px 480px auto 420px;
+             grid-template-areas: "tete" "liste" "centre" "ia" "bas"; }
+      #tete { flex-wrap: wrap; padding: 8px 12px; }
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <header id="tete" class="bloc">
+    <div class="logo">NÉO <span>· TRADING</span></div>
+    <div class="chiffre"><small>Capital</small><b id="t-total">—</b></div>
+    <div class="chiffre"><small>Performance</small><b id="t-perf">—</b></div>
+    <div class="chiffre"><small>Liquidités</small><b id="t-cash">—</b></div>
+    <span class="badge simu" id="t-mode" title="Argent fictif, prix réels du marché">SIMULATION</span>
+    <span class="badge alerte" id="t-coupe" hidden title="Le portefeuille a perdu plus que la limite : tout a été vendu">COUPE-CIRCUIT</span>
+    <div id="moteurs"></div>
+    <button class="interrupteur" id="bouton-salle" title="Les agents discutent entre eux, et avec toi">Salle des agents</button>
+    <button class="interrupteur" id="pilote" title="Néo Trader IA décide et le gestionnaire du capital passe les ordres tout seul"><i></i>Pilote auto</button>
+    <span id="horloge"></span>
+  </header>
+
+  <aside id="liste" class="bloc">
+    <div class="titre-bloc">Surveillance <span class="droite discret" id="nb-symboles"></span></div>
+    <form id="ajout"><input id="nouveau" list="suggestions" placeholder="BTCUSDT, AAPL…" autocomplete="off"><button class="bouton" type="submit">+</button></form>
+    <datalist id="suggestions"></datalist>
+    <div id="symboles"></div>
+  </aside>
+
+  <main id="centre" class="bloc">
+    <div id="entete-actif">
+      <h1 id="a-symbole">—</h1>
+      <span class="prix" id="a-prix"></span>
+      <span class="mono" id="a-var"></span>
+      <span class="discret" id="a-type"></span>
+      <div id="outils-graphe">
+        <div class="calques" id="calques">
+          <button data-calque="ema" class="actif" title="Moyennes exponentielles 20 et 50">EMA</button>
+          <button data-calque="boll" class="actif" title="Bandes de Bollinger">Bollinger</button>
+          <button data-calque="ordres" class="actif" title="Ordres passés">Ordres</button>
+        </div>
+        <div class="intervalles" id="intervalles"></div>
+      </div>
+    </div>
+    <div id="zone-graphe">
+      <div id="legende"></div>
+      <canvas id="graphe"></canvas>
+      <div id="infobulle"></div>
+      <div id="chargement">Chargement du marché…</div>
+    </div>
+  </main>
+
+  <aside id="ia" class="bloc">
+    <div class="titre-bloc">Néo Trader IA <span class="droite discret">cerveau central</span></div>
+    <div id="decision">
+      <div class="verdict" id="d-verdict">—</div>
+      <div class="detail" id="d-detail"></div>
+      <div class="jauge"><b id="d-jauge" style="left:50%"></b></div>
+      <div class="jauge-legende"><span>Vendre</span><span>Conserver</span><span>Acheter</span></div>
+      <div class="detail" id="d-debat"></div>
+    </div>
+    <div class="actions">
+      <button class="bouton principal" id="b-decider" title="Néo Trader IA décide, le gestionnaire du capital dimensionne et passe l'ordre">Décider et placer</button>
+      <button class="bouton" id="b-debat" title="L'équipe IA débat (actualités, haussier/baissier, trader, risque) — utilise Claude">Analyse profonde</button>
+      <button class="bouton" id="b-entrainer" title="Ré-entraîner tous les agents sur l'historique">Entraîner les agents</button>
+    </div>
+    <div class="progression" id="progression"><span id="p-texte"></span><div class="barre"><i id="p-barre"></i></div></div>
+    <div class="titre-bloc">Agents spécialisés <span class="droite discret">signal · poids</span></div>
+    <div id="agents"></div>
+    <div class="titre-bloc">Agent risque <span class="droite discret">FinRL · LEAN</span></div>
+    <div class="risque">
+      <div class="case"><small>Exposition permise</small><b id="r-facteur">—</b></div>
+      <div class="case"><small>Turbulence</small><b id="r-turb">—</b></div>
+      <div class="case"><small>Volatilité (ATR)</small><b id="r-atr">—</b></div>
+    </div>
+  </aside>
+
+  <section id="salle" class="bloc">
+    <div id="s-conversation">
+      <div id="s-table"></div>
+      <div id="s-messages"></div>
+      <div id="s-raccourcis">
+        <button data-texte="@tous Votre avis sur la situation actuelle ?">@tous : votre avis ?</button>
+        <button data-texte="@haussier @baissier Débattez : faut-il entrer maintenant ?">Débat haussier / baissier</button>
+        <button data-texte="@risque Quel est le scénario du pire, et quel stop-loss ?">Scénario du pire</button>
+        <button data-texte="@capital Combien engager, et pourquoi ?">Combien engager ?</button>
+        <button data-texte="@neo Tranche : on fait quoi ?">Néo, tranche</button>
+      </div>
+      <form id="s-saisie">
+        <textarea id="s-texte" rows="1" placeholder="Écris aux agents… interpelle-les avec @neo, @haussier, @baissier, @risque, @capital, @quant, @tous" title="Entrée pour envoyer, Maj+Entrée pour aller à la ligne"></textarea>
+        <button class="bouton" type="submit" style="background: var(--violet-fort)">Envoyer</button>
+      </form>
+    </div>
+    <div id="s-parametres">
+      <div class="titre-bloc">Paramètres de la salle</div>
+      <label class="champ">Actif discuté<input id="sp-symbole" list="suggestions" style="text-transform: uppercase"></label>
+      <div class="champ">Horizon<div class="choix" data-param="horizon">
+        <button data-valeur="intraday">Journée</button><button data-valeur="swing">Semaines</button><button data-valeur="long">Mois</button></div></div>
+      <div class="champ">Appétit pour le risque<div class="choix" data-param="appetit">
+        <button data-valeur="prudent">Prudent</button><button data-valeur="equilibre">Équilibré</button><button data-valeur="audacieux">Audacieux</button></div></div>
+      <label class="champ">Budget maximal par idée<input id="sp-budget" type="number" min="0" step="50"></label>
+      <div class="champ">Longueur des réponses<div class="choix" data-param="longueur">
+        <button data-valeur="court">Courtes</button><button data-valeur="detaille">Détaillées</button></div></div>
+      <div class="champ">Tours quand ils discutent seuls<div class="choix" data-param="tours">
+        <button data-valeur="1">1</button><button data-valeur="2">2</button><button data-valeur="3">3</button></div></div>
+      <div class="champ">Participants<div id="sp-participants"></div></div>
+      <label class="champ case-a-cocher" style="flex-direction: row"><input type="checkbox" id="sp-web"> L'analyste actualités cherche sur le web</label>
+      <label class="champ">Tes consignes (lues par tous les agents, et par l'analyse profonde)
+        <textarea id="sp-consignes" placeholder="Ex. : pas plus de 3 positions ouvertes ; je préfère les grosses capitalisations ; évite d'acheter juste avant une annonce de la Fed…"></textarea></label>
+      <div class="actions" style="padding-top: 6px">
+        <button class="bouton principal" id="s-discuter">Laisser les agents discuter</button>
+        <button class="bouton" id="s-vider" style="grid-column: 1 / -1">Vider la salle</button>
+      </div>
+      <div class="progression" id="s-progression"><span id="s-p-texte"></span><div class="barre"><i id="s-p-barre"></i></div></div>
+    </div>
+  </section>
+
+  <section id="bas" class="bloc">
+    <nav class="onglets" id="onglets">
+      <button data-vue="v-portefeuille" class="actif">Portefeuille</button>
+      <button data-vue="v-ordres">Ordres <span class="compte" id="nb-attente" hidden></span></button>
+      <button data-vue="v-debat">Débat IA</button>
+      <button data-vue="v-entrainement">Entraînement</button>
+      <button data-vue="v-lecons">Leçons</button>
+      <button data-vue="v-capital">Gestionnaire du capital</button>
+      <button data-vue="v-moteurs">Moteurs</button>
+      <button data-vue="v-journal">Journal</button>
+    </nav>
+    <div class="vue flex active" id="v-portefeuille">
+      <div class="mini-graphe"><canvas id="g-capital"></canvas></div>
+      <div class="colonne" id="positions"></div>
+    </div>
+    <div class="vue" id="v-ordres"></div>
+    <div class="vue" id="v-debat"></div>
+    <div class="vue flex" id="v-entrainement">
+      <div class="mini-graphe"><canvas id="g-validation"></canvas></div>
+      <div class="colonne" id="entrainement" style="width: 470px"></div>
+    </div>
+    <div class="vue" id="v-lecons"></div>
+    <div class="vue" id="v-capital"></div>
+    <div class="vue" id="v-moteurs"></div>
+    <div class="vue" id="v-journal"></div>
+  </section>
+</div>
+<div id="toast"></div>
+<script src="trading.js"></script>
+</body>
+</html>

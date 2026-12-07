@@ -1028,6 +1028,12 @@ function ouvrirCarte() {
 }
 document.getElementById("carte-memoire").addEventListener("click", ouvrirCarte);
 
+// --- 9 bis. Néo Trading (nouvelle fenêtre) ---
+document.getElementById("ouvrir-trading").addEventListener("click", () => {
+  document.body.classList.remove("menu-ouvert");
+  window.open("/trading.html", "neo-trading", "width=1500,height=900");
+});
+
 // --- 10. Liseuse : lire un long texte en grand, au milieu de l'écran, et écrire à côté ---
 // ouvrirLiseuse(titre, texte, options)
 //   options.markdown : le texte est mis en forme (titres, listes, gras… : les réponses de Néo)

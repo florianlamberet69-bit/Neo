@@ -1,0 +1,23 @@
+# Les moteurs de Néo Trading, chacun dans son conteneur.
+# Lancement (depuis ce dossier) : docker compose --env-file ../.env up -d
+# Tout est lié à 127.0.0.1 : rien n'est joignable depuis le réseau.
+services:
+  freqtrade:
+    image: freqtradeorg/freqtrade:stable
+    container_name: neo-freqtrade
+    restart: unless-stopped
+    volumes:
+      - ./freqtrade:/freqtrade/user_data
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      # Identifiants de l'API (dans ../.env, jamais dans Git)
+      - FREQTRADE__API_SERVER__USERNAME=${FREQTRADE_API_USER:-neo}
+      - FREQTRADE__API_SERVER__PASSWORD=${FREQTRADE_API_PASS:?FREQTRADE_API_PASS manquant dans .env}
+      - FREQTRADE__API_SERVER__JWT_SECRET_KEY=${FREQTRADE_JWT_SECRET:?FREQTRADE_JWT_SECRET manquant dans .env}
+    command: >
+      trade
+      --logfile /freqtrade/user_data/logs/freqtrade.log
+      --db-url sqlite:////freqtrade/user_data/tradesv3.dryrun.sqlite
+      --config /freqtrade/user_data/config.json
+      --strategy NeoStrategie

@@ -18,6 +18,7 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 from neo import (agenda, agents, assistant, cerveau, chrono, config, orchestrateur, consommation, deepgram, discussions, elevenlabs, evenements, fiches,
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
+from neo.trading import marche as trading_marche, moteurs as trading_moteurs_mod, service as trading
 from neo.mode_vocal import (PAUSE, QUITTER, appel_pendant_parole, comprendre, est_fin_conversation, est_stop,
                             demande_apres_stop, est_salutation, extraire_demande, nettoyer_commande,
                             paroles_par_dessus,
@@ -1324,6 +1325,133 @@ def _boucle_ecoute():
 
 # --- Démarrage ---
 
+# --- Néo Trading (fenêtre trading.html) ---
+
+def _symbole(valeur):
+    s = str(valeur or "").strip().upper()
+    if not s or len(s) > 20 or not all(c.isalnum() or c in ".=-^" for c in s):
+        abort(400)
+    return s
+
+
+@app.get("/trading/etat")
+def trading_etat():
+    return jsonify(trading.vue())
+
+
+@app.get("/trading/moteurs")
+def trading_moteurs():
+    return jsonify(trading_moteurs_mod.statut())
+
+
+@app.get("/trading/analyse/<symbole>")
+def trading_analyse(symbole):
+    try:
+        return jsonify(trading.analyser(_symbole(symbole), request.args.get("intervalle")))
+    except trading_marche.ErreurMarche as e:
+        return jsonify(erreur=str(e)), 400
+
+
+@app.get("/trading/modele/<symbole>")
+def trading_modele(symbole):
+    m = trading.modele(_symbole(symbole), request.args.get("intervalle") or trading.charger()["reglages"]["intervalle"])
+    return jsonify(m or {})
+
+
+@app.get("/trading/debat/<symbole>")
+def trading_debat(symbole):
+    return jsonify(trading.debat(_symbole(symbole), request.args.get("intervalle")) or {})
+
+
+@app.post("/trading/entrainer")
+def trading_entrainer():
+    d = request.get_json(silent=True) or {}
+    return jsonify(tache=trading.entrainer(_symbole(d.get("symbole")), d.get("intervalle")))
+
+
+@app.post("/trading/debattre")
+def trading_debattre():
+    d = request.get_json(silent=True) or {}
+    return jsonify(tache=trading.debattre(_symbole(d.get("symbole")), d.get("intervalle")))
+
+
+@app.get("/trading/tache/<ident>")
+def trading_tache(ident):
+    t = trading.tache(ident)
+    return jsonify(t) if t else (jsonify(erreur="Tâche inconnue."), 404)
+
+
+@app.post("/trading/decider")
+def trading_decider():
+    d = request.get_json(silent=True) or {}
+    try:
+        r = trading.decider(_symbole(d.get("symbole")), d.get("intervalle"))
+    except trading_marche.ErreurMarche as e:
+        return jsonify(erreur=str(e)), 400
+    return jsonify(ordre=r["ordre"], decision=r["analyse"]["decision_finale"], score=r["analyse"]["score_final"])
+
+
+@app.post("/trading/ordre")
+def trading_ordre():
+    d = request.get_json(silent=True) or {}
+    sens = d.get("sens")
+    try:
+        montant = float(d.get("montant") or 0)
+    except (TypeError, ValueError):
+        montant = -1
+    if sens not in ("achat", "vente") or montant < 0 or (sens == "achat" and montant <= 0):
+        return jsonify(erreur="Ordre invalide."), 400
+    return jsonify(trading.ordre_manuel(_symbole(d.get("symbole")), sens, montant))
+
+
+@app.post("/trading/valider/<ident>")
+def trading_valider(ident):
+    d = request.get_json(silent=True) or {}
+    o = trading.valider(ident, bool(d.get("accepter")))
+    return jsonify(o) if o else (jsonify(erreur="Ordre introuvable ou déjà traité."), 404)
+
+
+@app.post("/trading/reglages")
+def trading_reglages():
+    try:
+        return jsonify(trading.modifier_reglages(request.get_json(silent=True) or {}))
+    except ValueError as e:
+        return jsonify(erreur=str(e)), 400
+
+
+@app.get("/trading/salle")
+def trading_salle():
+    try:
+        depuis = float(request.args.get("depuis") or 0)
+    except ValueError:
+        depuis = 0
+    return jsonify(trading.salle_vue(depuis))
+
+
+@app.post("/trading/salle/message")
+def trading_salle_message():
+    texte = (request.get_json(silent=True) or {}).get("texte")
+    if not isinstance(texte, str) or not texte.strip():
+        return jsonify(erreur="Message vide."), 400
+    return jsonify(tache=trading.salle_message(texte.strip()[:6000]))
+
+
+@app.post("/trading/salle/discuter")
+def trading_salle_discuter():
+    return jsonify(tache=trading.salle_discuter())
+
+
+@app.post("/trading/salle/parametres")
+def trading_salle_parametres():
+    return jsonify(trading.salle_parametres(request.get_json(silent=True) or {}))
+
+
+@app.post("/trading/salle/vider")
+def trading_salle_vider():
+    trading.salle_vider()
+    return jsonify(ok=True)
+
+
 def _ouvrir_fenetre():
     """Ouvre Edge en mode "application" (sans barre d'adresse), sinon le navigateur par défaut."""
     try:
@@ -1346,4 +1474,5 @@ def lancer():
     voix.prechauffer()                    # la sortie audio de la voix en flux, ouverte à l'avance
     threading.Thread(target=agents.boucle, daemon=True, args=(
         lambda t: threading.Thread(target=_executer_tache, args=(t,), daemon=True).start(),)).start()
+    threading.Thread(target=trading.boucle, daemon=True).start()   # Néo Trading : pilote automatique, leçons
     app.run(host=HOTE, port=PORT, threaded=True)
