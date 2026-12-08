@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import anthropic
 
-from neo import (agenda, agents, config, consommation, lots, orchestrateur, discussions, evenements, fiches, fichiers_pc, journal_vocal,
+from neo import (agent_relais, agenda, agents, config, consommation, lots, orchestrateur, discussions, evenements, fiches, fichiers_pc, journal_vocal,
                  memoire, meteo, pc, personnalite, reponses_rapides, routage, vocabulaire, voix)
 
 # La fiche "rubrique", commune aux outils memoriser et classer
@@ -443,8 +443,7 @@ OUTILS = [
 ]
 from neo.trading import vocal as trading_vocal
 OUTILS.append(trading_vocal.OUTIL)                # Néo Trading : portefeuille, pourquoi, avis, bilan, leçon…
-if not config.SUR_PC:                             # sur le serveur en ligne : pas de PC à piloter ni de fichiers à lire
-    OUTILS[:] = [o for o in OUTILS if o["name"] not in ("pc", "fichiers")]
+OUTILS_DU_PC = {"pc", "fichiers"}                 # en ligne : seulement si l'agent du PC est là (agent_relais)
 
 # Une tâche automatique ne contrôle jamais le PC, ses fichiers ni les agents
 OUTILS_INTERDITS_AUTO = {"pc", "fichiers", "agents", "voix", "fin_conversation", "pas_pour_moi", "orchestrateur"}
@@ -751,8 +750,7 @@ def _executer_outil(bloc, automatique=False):
 
     if bloc.name == "pc":
         entree = bloc.input if isinstance(bloc.input, dict) else {}
-        texte, erreur = pc.executer(entree.get("action"), entree.get("cible"),
-                                    entree.get("crans"), entree.get("confirme") is True)
+        texte, erreur = agent_relais.executer("pc", entree)     # ici, ou sur le PC quand Néo est en ligne
         if erreur:
             return {**resultat, "is_error": True, "content": erreur}
         evenements.emettre("pc_action", texte=texte.splitlines()[0] if entree.get("action") != "infos" else "infos lues")
@@ -852,11 +850,7 @@ def _executer_outil(bloc, automatique=False):
     if bloc.name == "fichiers":
         entree = bloc.input if isinstance(bloc.input, dict) else {}
         action = entree.get("action")
-        texte, erreur = fichiers_pc.executer(
-            action, entree.get("chemin"), entree.get("recherche"), entree.get("debut"),
-            dans_contenu=entree.get("dans_contenu") is True, chemins=entree.get("chemins"),
-            destination=entree.get("destination"), nom=entree.get("nom"), contenu=entree.get("contenu"),
-            confirme=entree.get("confirme") is True)
+        texte, erreur = agent_relais.executer("fichiers", entree)   # ici, ou sur le PC quand Néo est en ligne
         if erreur:
             return {**resultat, "is_error": True, "content": erreur}
         if action in ("ouvrir", "montrer", "creer", "creer_dossier", "renommer", "deplacer", "copier"):
@@ -926,6 +920,7 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
     client = anthropic.Anthropic()
     if automatique is None:
         pc.nouveau_tour()        # un nouveau message de Florian (sert aux confirmations)
+        agent_relais.nouveau_tour()
         dernier = conversation[-1] if conversation else {}
         _question_en_cours = dernier.get("content") if isinstance(dernier.get("content"), str) else None
         assistant = agents.assistant_actif()
@@ -1049,7 +1044,8 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
             journal_vocal.noter(f"IA : {modele} ({raison})")
     ia_annoncee = automatique is not None       # (annoncée après le feu vert : rien ne sort avant, en anticipation)
     en_lot = automatique is not None and automatique.get("lot") is True   # tâche non urgente : API Batch
-    outils = [o for o in OUTILS if automatique is None or o["name"] not in OUTILS_INTERDITS_AUTO]
+    outils = [o for o in OUTILS if (automatique is None or o["name"] not in OUTILS_INTERDITS_AUTO)
+              and (o["name"] not in OUTILS_DU_PC or agent_relais.connecte())]
     reglages = {}
     recherche_web = RECHERCHE_WEB
     if modele == "claude-haiku-5-5":

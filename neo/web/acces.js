@@ -30,6 +30,20 @@
     const envoyer = (adresse, donnees) => fetch(adresse, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(donnees || {}) }).then(async (r) => ({ ok: r.ok, d: await r.json().catch(() => ({})) }));
 
+    // ⏻ Quitter Néo : seulement sur le PC de Néo (l'appli tourne sans console, il faut un moyen de l'arrêter)
+    fetch("/acces").then((r) => r.json()).then((etat) => {
+      if (!etat.depuis_le_pc) return;
+      const quitter = el("button", "⏻", "bouton-entete");
+      quitter.type = "button"; quitter.id = "quitter-neo";
+      quitter.title = "Arrêter Néo (micro, voix, tâches automatiques…). Pour le relancer : l'icône Néo du bureau.";
+      quitter.addEventListener("click", async () => {
+        if (!confirm("Arrêter complètement Néo ?\nIl ne t'écoutera plus et les tâches automatiques s'arrêteront.")) return;
+        await envoyer("/arreter");
+        setTimeout(() => window.close(), 600);
+      });
+      zone.append(quitter);
+    }).catch(() => {});
+
     function afficher(etat) {
       panneau.replaceChildren();
       panneau.append(el("h3", "ACCÈS À DISTANCE"));

@@ -15,7 +15,7 @@ from pathlib import Path
 import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory
 
-from neo import acces, apprentissage_voix, conteur, ecoute_appareil, developpeur, mode_vocal, sortie_audio
+from neo import acces, agent_relais, apprentissage_voix, conteur, ecoute_appareil, developpeur, mode_vocal, sortie_audio
 from neo import (agenda, agents, assistant, cerveau, chrono, config, orchestrateur, consommation, deepgram, discussions, elevenlabs, evenements, fiches,
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
@@ -965,6 +965,38 @@ def _phrase_appareil(page, texte, confiance):
 
 
 ecoute_appareil.sur_phrase = _phrase_appareil
+
+
+# --- L'agent du PC (quand Néo est en ligne) : il vient chercher les actions « pc » / « fichiers » ---
+
+def _par_cle():
+    return request.headers.get("Authorization", "").startswith("Bearer ") and request.neo_appareil is not None
+
+
+@app.get("/agent/attente")
+def agent_attente():
+    if not _par_cle():
+        return jsonify(erreur="Réservé à l'agent du PC (clé Bearer)."), 403
+    return jsonify(taches=agent_relais.attendre_taches())
+
+
+@app.post("/agent/resultat")
+def agent_resultat():
+    if not _par_cle():
+        return jsonify(erreur="Réservé à l'agent du PC (clé Bearer)."), 403
+    d = request.get_json(silent=True) or {}
+    agent_relais.rendre(d.get("id"), d.get("texte"), d.get("erreur"))
+    return jsonify(ok=True)
+
+
+@app.post("/arreter")
+def arreter_neo():
+    """Bouton ⏻ : arrête Néo (seulement depuis le PC lui-même ; utile quand il tourne sans console)."""
+    if not _depuis_le_pc():
+        abort(403)
+    evenements.emettre("avertissement", message="⏻ Néo s'arrête.")
+    threading.Timer(0.8, lambda: __import__("os")._exit(0)).start()
+    return jsonify(ok=True)
 
 
 # --- Le réveil : Néo te salue, micro coupé ---
@@ -2085,7 +2117,7 @@ def _ouvrir_fenetre():
         webbrowser.open(ADRESSE)
 
 
-def lancer():
+def lancer(ouvrir_fenetre=True):
     print(f"Interface de Néo : {ADRESSE if config.MODE == 'pc' else f'http://{HOTE}:{PORT}'}"
           f"   (mode {config.MODE} ; Ctrl+C ici pour arrêter)")
     if config.MODE != "pc" and not acces.mot_de_passe_defini():
@@ -2097,7 +2129,8 @@ def lancer():
         fichiers_pc.indexer_en_fond()               # lit les documents en arrière-plan (recherche rapide)
         if config.RACCOURCI_APPEL:
             threading.Thread(target=_surveiller_raccourci, daemon=True).start()   # Ctrl+Alt+N
-        threading.Timer(1.0, _ouvrir_fenetre).start()   # on laisse 1 seconde au serveur pour démarrer
+        if ouvrir_fenetre:
+            threading.Timer(1.0, _ouvrir_fenetre).start()   # on laisse 1 seconde au serveur pour démarrer
         voix.prechauffer()                    # la sortie audio de la voix en flux, ouverte à l'avance
         sortie_audio.demarrer_surveillance()  # l'enceinte se connecte / se déconnecte : la voix suit
     # La surveillance des rappels de l'agenda tourne en arrière-plan
