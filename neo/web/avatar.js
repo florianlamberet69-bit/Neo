@@ -424,7 +424,7 @@
       marquer(trace);
       traces.push(trace);
     }
-    const departs = traces.map(() => hasard());
+    const departs = traces.map(() => hasard() + 2 * Math.floor(hasard() * 4));   // (+ 2 × la couleur de son impulsion)
     for (const cote of [-1, 1]) traces.forEach((trace, i) => dessinerCircuit(trace, cote, departs[i]));
   }
   // ---------- 4. La fabrication (petit à petit : la tête se matérialise) ----------
@@ -731,6 +731,13 @@
     const vec3 PEAU_LUMIERE = vec3(0.58, 0.78, 1.0);   // … bleu lavande là où la lumière la touche
     const vec3 LAVANDE = vec3(0.80, 0.70, 1.0);
     float hasard(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+    vec3 couleurCircuit(float k) {                    // cyan, lilas, rose, or (les couleurs du cerveau et de l'anneau)
+      k = mod(k, 4.0);
+      vec3 c0 = vec3(0.4, 0.95, 1.0), c1 = vec3(0.78, 0.5, 1.0), c2 = vec3(1.0, 0.42, 0.8), c3 = vec3(1.0, 0.82, 0.5);
+      vec3 a = k < 1.0 ? c0 : k < 2.0 ? c1 : k < 3.0 ? c2 : c3;
+      vec3 b = k < 1.0 ? c1 : k < 2.0 ? c2 : k < 3.0 ? c3 : c0;
+      return mix(a, b, smoothstep(0.0, 1.0, fract(k)));
+    }
     void main() {
       float type = aInfo.x, g = aInfo.y;
       vec3 p = aPos, n = aNorm;
@@ -738,6 +745,16 @@
       vec3 couleur = vec3(0.52, 0.48, 1.0);
       float corps = 0.0;                                                // 0 la tête … 1 le buste (épaules, poitrine)
       float foyer = 0.0, onde = 0.0;                                    // (souvenirs qui s'allument)
+      float tete = 0.0, traine = 0.0;                                   // (l'impulsion électrique des circuits)
+      if (type > 6.05 && type < 6.15) {
+        float vitesse = 0.32 + 0.6 * uActivite + 0.3 * uVoix;
+        float ph = fract(g + (type > 6.12 ? 0.6 : 0.0) - uTemps * vitesse);   // (les nœuds : à l'arrivée de l'impulsion)
+        tete = smoothstep(0.955, 0.993, ph) * (1.0 - smoothstep(0.993, 1.0, ph));
+        traine = pow(smoothstep(0.62, 0.993, ph), 3.0) * (1.0 - smoothstep(0.993, 1.0, ph));
+        // l'électricité crépite : le tracé tremble un instant au passage de l'impulsion
+        float instantC = floor(uTemps * 38.0);
+        p += (vec3(hasard(vec3(instantC, g * 517.0, 1.0)), hasard(vec3(instantC, g * 517.0, 2.0)), 0.0) - vec3(0.5, 0.5, 0.0)) * 0.006 * tete;
+      }
       if (type < 2.5) {
         corps = smoothstep(-0.98, -1.3, aPos.y);
         // la respiration : les épaules montent un peu, la poitrine s'ouvre
@@ -904,6 +921,7 @@
         couleur = mix(vec3(0.4, 0.8, 1.0), vec3(0.72, 0.42, 1.0), 0.5 + 0.5 * sin(g * 2.0));
         float tiret = step(0.3, fract(g * 9.0 / 6.2832 * (aPos.x > 1.18 ? 3.0 : 1.0)));
         alpha = (aPos.z > 0.5 ? 0.9 : 0.28 * tiret) * (ndv > 0.0 ? 1.0 : 0.3);
+        alpha *= 1.0 - smoothstep(-0.25, 0.05, w.z) * (1.0 - smoothstep(0.62, 0.95, abs(w.x)));   // devant la tête : caché
       } else if (type > 9.95 && type < 10.5) {             // l'intérieur de la bouche : visible seulement ouverte
         float ouvert = smoothstep(0.08, 0.45, uBouche);
         float milieu = 1.0 - smoothstep(0.05, 0.12, abs(aPos.x));         // (plus sombre vers le fond des joues)
@@ -1019,11 +1037,16 @@
         couleur = mix(vec3(0.46, 0.34, 0.95), vec3(0.6, 0.62, 1.0), g);
         alpha = (ndv > 0.0 ? 0.013 : 0.002) * (1.0 - 0.5 * g);
       } else if (type > 6.05 && type < 6.15) {           // les circuits des tempes : une impulsion qui court
-        float impulsion = smoothstep(0.8, 1.0, fract(g - uTemps * (0.18 + 0.3 * uActivite)));
-        float eveil = 0.25 + 0.75 * max(uActivite, uVoix);
-        couleur = mix(vec3(0.5, 0.42, 1.0), vec3(0.62, 0.95, 1.0), impulsion);
-        alpha = (ndv > 0.0 ? 1.0 : 0.04) * (fract(type) > 0.12 ? 0.1 + 0.3 * eveil * (0.5 + 0.5 * sin(uTemps * 2.0 + g * 20.0))
-                                                               : 0.1 + 0.6 * impulsion * eveil) + 0.3 * scan;
+        float eveil = 0.35 + 0.65 * max(uActivite, uVoix);
+        float teinte = floor(g * 0.5) + 0.5 + 0.5 * sin(uTemps * 0.25 + floor(g * 0.5) * 1.7);   // (elle glisse vers la suivante)
+        vec3 vive = couleurCircuit(teinte);
+        float crepite = 0.6 + 0.4 * hasard(vec3(floor(uTemps * 26.0), g * 311.0, 4.0));
+        float etincelle = step(0.997, hasard(vec3(floor(uTemps * 9.0), floor(g * 45.0), 3.0)));   // un arc, de temps en temps
+        couleur = mix(mix(vec3(0.5, 0.42, 1.0), vive, 0.4), vive, min(1.0, traine * 1.6 + etincelle));   // (chaque tracé a sa teinte)
+        couleur = mix(couleur, vec3(0.95, 0.98, 1.0), 0.45 * tete);           // (la tête de l'impulsion : presque blanche)
+        if (type > 6.12) alpha = 0.1 + 0.22 * eveil * (0.5 + 0.5 * sin(uTemps * 2.0 + g * 20.0)) + 1.8 * tete * eveil;   // le nœud s'allume à l'arrivée
+        else alpha = 0.11 + ((0.75 * traine + 1.9 * tete) * crepite + 0.9 * etincelle) * eveil;
+        alpha = alpha * (ndv > 0.0 ? 1.0 : 0.04) + 0.3 * scan;
       } else if (type > 6.42 && type < 6.48) {           // le relief des oreilles : l'ourlet net, le pli intérieur discret
         couleur = mix(vec3(0.72, 0.62, 1.0), vec3(0.55, 0.45, 0.95), g);
         alpha = (ndv > -0.15 ? 1.0 : 0.08) * (g < 0.5 ? 0.16 : 0.09) * (0.55 + 0.45 * cle + 0.6 * pow(bord, 2.0)) + 0.3 * scan;
