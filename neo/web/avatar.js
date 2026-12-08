@@ -384,6 +384,7 @@
     if (a < 0.25 && y > -0.42 && y < 0.05) return false;                          // le nez
     if (a < 0.46 && y > -0.7 && y < -0.37) return false;                          // la bouche
     if (a < 0.1 && y > -0.86 && y < -0.7) return false;                           // (le creux du menton : dégagé)
+    if (a < 0.98 && y > -0.88) return false;                                       // (le visage : c'est le maillage)
     return true;
   }
   // Les circuits : sur les tempes (dessinés à la main) et sur tout le visage (tirés au hasard, mais toujours les
@@ -400,7 +401,7 @@
     };
     const traces = CIRCUITS.map((t) => t.map(([a, y]) => [a, y]));
     traces.forEach(marquer);
-    for (let essais = 0; essais < 4000 && traces.length < CIRCUITS.length + 50; essais++) {
+    for (let essais = 0; essais < 4000 && traces.length < CIRCUITS.length; essais++) {
       let a = 0.04 + hasard() ** 1.5 * 1.36, y = -1.0 + hasard() * 1.38;   // (plus de tracés vers l'avant du visage)
       if (!circuitLibre(a, y) || occupe.has(caseDe(a, y))) continue;
       if (y > 0.12 && hasard() < 0.6) continue;                            // (le front en a moins que les joues)
@@ -426,6 +427,162 @@
     }
     const departs = traces.map(() => hasard() + 2 * Math.floor(hasard() * 4));   // (+ 2 × la couleur de son impulsion)
     for (const cote of [-1, 1]) traces.forEach((trace, i) => dessinerCircuit(trace, cote, departs[i]));
+  }
+  // ---------- Le réseau de traits qui forme le visage (un maillage holographique) ----------
+  // Des repères posés sur les traits du visage (yeux, sourcils, nez, lèvres, pommettes, mâchoire, menton, front),
+  // reliés par une triangulation ; chaque trait suit la peau. Ni les yeux ni la bouche ne sont traversés.
+  // Type 6.08 (même lumière que les circuits : une impulsion électrique les parcourt), 6.14 pour les sommets.
+  const REPERES_VISAGE = [
+    // la ligne du milieu (x = 0)
+    [0, 0.36], [0, 0.22], [0, 0.1], [0, 0.015], [0, -0.09], [0, -0.18], [0, -0.265], [0, -0.335], [0, -0.395],
+    [0, -0.655], [0, -0.74], [0, -0.82],
+    // le front et les tempes
+    [0.12, 0.3], [0.27, 0.27], [0.4, 0.2], [0.13, 0.17], [0.27, 0.15], [0.4, 0.09], [0.49, -0.02], [0.53, -0.17],
+    // le sourcil
+    [0.13, 0.035], [0.21, 0.06], [0.29, 0.068], [0.36, 0.05], [0.41, 0.015],
+    // le contour de l'œil (autour de l'ouverture)
+    [0.12, -0.065], [0.15, -0.025], [0.2, -0.005], [0.26, -0.003], [0.31, -0.02], [0.345, -0.055],
+    [0.31, -0.095], [0.26, -0.108], [0.2, -0.106], [0.15, -0.093],
+    // le nez : l'arête, les ailes, la narine
+    [0.045, -0.06], [0.055, -0.16], [0.085, -0.265], [0.1, -0.31], [0.05, -0.34],
+    // les pommettes et les joues
+    [0.3, -0.17], [0.4, -0.12], [0.46, -0.28], [0.36, -0.3], [0.24, -0.24], [0.17, -0.37], [0.27, -0.42],
+    // les lèvres (le contour extérieur)
+    [0.045, -0.43], [0.11, -0.445], [0.175, -0.495], [0.11, -0.555], [0.045, -0.575],
+    // la mâchoire et le menton
+    [0.46, -0.46], [0.42, -0.6], [0.35, -0.71], [0.25, -0.78], [0.13, -0.81], [0.26, -0.58], [0.12, -0.68],
+  ];
+  function surfaceLisse(y, a) {                      // la surface, interpolée entre les cases de la carte (plus lisse)
+    const fy = (y - Y0) / PAS_Y - 0.5, fa = ((a + Math.PI) / (2 * Math.PI)) * NA - 0.5;
+    const y0 = Math.floor(fy), a0 = Math.floor(fa), ty = fy - y0, ta = fa - a0;
+    const r = (iy, ia) => rayon(Y0 + (iy + 0.5) * PAS_Y, ((ia + 0.5) / NA) * 2 * Math.PI - Math.PI);
+    const v = [r(y0, a0), r(y0 + 1, a0), r(y0, a0 + 1), r(y0 + 1, a0 + 1)];
+    if (v.some((x) => !(x > 0))) return surface(y, a);
+    const rr = (v[0] * (1 - ty) + v[1] * ty) * (1 - ta) + (v[2] * (1 - ty) + v[3] * ty) * ta;
+    return [Math.sin(a) * rr, y, AXE_Z + Math.cos(a) * rr];
+  }
+  function surFace(x, y, decalage = -0.006) {         // le point de la peau devant (x, y), et sa normale
+    let lo = 0, hi = 1.45;
+    for (let k = 0; k < 22; k++) {
+      const m = (lo + hi) / 2, q = surfaceLisse(y, m);
+      if (!q) return null;
+      if (q[0] < Math.abs(x)) lo = m; else hi = m;
+    }
+    const a = Math.sign(x || 1) * (lo + hi) / 2, q = surfaceLisse(y, a);
+    if (!q) return null;
+    const n = normaleCarte(y, a), e = EPAISSEUR + decalage;
+    return [[q[0] + n[0] * e, q[1] + n[1] * e, q[2] + n[2] * e], n];
+  }
+  function trianguler(pts) {                          // triangulation de Delaunay (Bowyer-Watson)
+    const tous = pts.concat([[-20, -20], [20, -20], [0, 20]]), n = pts.length;
+    const cercle = (t) => {
+      const [ax, ay] = tous[t[0]], [bx, by] = tous[t[1]], [cx, cy] = tous[t[2]];
+      const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+      const ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d;
+      const uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d;
+      return [ux, uy, (ax - ux) ** 2 + (ay - uy) ** 2];
+    };
+    let tris = [[n, n + 1, n + 2]].map((t) => ({ t, c: cercle(t) }));
+    pts.forEach(([px, py], i) => {
+      const mauvais = tris.filter(({ c }) => (px - c[0]) ** 2 + (py - c[1]) ** 2 < c[2]);
+      const aretes = new Map();
+      for (const { t } of mauvais) {
+        for (const [u, v] of [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]) {
+          const cle = u < v ? `${u},${v}` : `${v},${u}`;
+          aretes.set(cle, aretes.has(cle) ? null : [u, v]);
+        }
+      }
+      tris = tris.filter((x) => !mauvais.includes(x));
+      for (const e of aretes.values()) if (e) { const t = [e[0], e[1], i]; tris.push({ t, c: cercle(t) }); }
+    });
+    return tris.map((x) => x.t).filter((t) => t.every((k) => k < n));
+  }
+  // Le réseau couvre tout l'avatar (visage, crâne, oreilles, cou, épaules) : les repères du visage, puis des
+  // points répartis sur le reste de la peau (en « angle autour de la tête × hauteur »), triangulés ensemble —
+  // en raccordant l'arrière de la tête (là où l'angle passe de +π à -π). Ni les yeux, ni la bouche, ni le trou
+  // du crâne ne sont traversés.
+  const R_RESEAU = 0.6, U_MAX = Math.PI * R_RESEAU;     // (u = angle × 0,6 : une distance à peu près réelle)
+  function surFaceA(a, y, decalage = -0.006) {           // le point de la peau à l'angle a, hauteur y (+ normale)
+    const q = surfaceLisse(y, a);
+    if (!q) return null;
+    const n = normaleCarte(y, a), e = EPAISSEUR + decalage;
+    return [[q[0] + n[0] * e, q[1] + n[1] * e, q[2] + n[2] * e], n, q];
+  }
+  function angleDevant(x, y) {                           // l'angle où la peau (devant) passe par x
+    let lo = 0, hi = 1.45;
+    for (let k = 0; k < 22; k++) {
+      const m = (lo + hi) / 2, q = surfaceLisse(y, m);
+      if (!q) return null;
+      if (q[0] < Math.abs(x)) lo = m; else hi = m;
+    }
+    return Math.sign(x || 1) * (lo + hi) / 2;
+  }
+  function pointReseauValide(a, y) {                     // ce point de la peau peut-il porter le réseau ?
+    const q = surfaceLisse(y, a);
+    if (!q) return false;
+    const [x, , z] = q;
+    if (y > hauteurCoupe(z, a) - 0.025) return false;                                  // le crâne ouvert
+    if (y < -1.24) return false;                                                      // (plus bas : le buste s'efface)
+    if (z > 0.3 && ((Math.abs(x) - OEIL_X) / 0.1) ** 2 + ((y - OEIL_Y) / 0.045) ** 2 < 1) return false;   // l'œil
+    if (z > 0.3 && (x / 0.2) ** 2 + ((y + 0.505) / 0.088) ** 2 < 1) return false;       // la bouche
+    return true;
+  }
+  function reseauVisage() {
+    const hasard = hasardFixe(77);
+    const pts = [];                                        // [u, y]
+    // a) les repères du visage (sans le contour des lèvres : la bouche bouge, son contour la suit déjà)
+    for (const [x, y] of REPERES_VISAGE) {
+      if (y < -0.42 && y > -0.6 && Math.abs(x) < 0.2) continue;
+      for (const sx of x > 0 ? [x, -x] : [x]) {
+        const a = angleDevant(sx, y);
+        if (a !== null && pointReseauValide(a, y)) pts.push([a * R_RESEAU, y]);
+      }
+    }
+    // b) le reste de la peau : des points écartés d'au moins ECART (un peu moins serrés sur le buste)
+    const ecartDe = (y) => (y < -1.15 ? 0.13 : 0.1);
+    const loin = (u, y, e) => pts.every(([pu, py]) => {
+      let du = Math.abs(pu - u);
+      du = Math.min(du, 2 * U_MAX - du);                   // (l'arrière de la tête se raccorde)
+      return du * du + (py - y) ** 2 >= e * e;
+    });
+    for (let k = 0; k < 14000; k++) {
+      const u = (hasard() * 2 - 1) * U_MAX, y = -1.24 + hasard() * 2.1, a = u / R_RESEAU;
+      if (!pointReseauValide(a, y) || !loin(u, y, ecartDe(y))) continue;
+      pts.push([u, y]);
+    }
+    // c) la triangulation, avec les points de l'arrière recopiés de l'autre côté pour raccorder
+    const etendu = pts.map((q, i) => [q[0], q[1], i]);
+    for (const [i, [u, y]] of pts.entries()) {
+      if (u > U_MAX - 0.35) etendu.push([u - 2 * U_MAX, y, i]);
+      if (u < -U_MAX + 0.35) etendu.push([u + 2 * U_MAX, y, i]);
+    }
+    const aretes = new Map();
+    for (const t of trianguler(etendu.map(([u, y]) => [u, y]))) {
+      for (const [m, n] of [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]) {
+        const [i, j] = [etendu[m][2], etendu[n][2]];
+        if (i === j) continue;
+        const cle = i < j ? `${i},${j}` : `${j},${i}`;
+        if (!aretes.has(cle)) aretes.set(cle, [etendu[m], etendu[n]]);
+      }
+    }
+    // d) les traits : chacun suit la peau ; une impulsion le parcourt (sens, départ et couleur au hasard)
+    for (const [[u1, y1], [u2, y2]] of aretes.values()) {
+      const l = Math.hypot(u2 - u1, y2 - y1);
+      if (l > 0.24) continue;
+      let bon = true;
+      for (let t = 0.1; t < 0.95 && bon; t += 0.1) bon = pointReseauValide((u1 + (u2 - u1) * t) / R_RESEAU, y1 + (y2 - y1) * t);
+      if (!bon) continue;
+      const g0 = hasard() + 2 * Math.floor(hasard() * 4), sens = hasard() < 0.5;
+      const n = Math.max(3, Math.ceil(l / 0.0026));
+      for (let k = 0; k <= n; k++) {
+        const t = k / n, c = surFaceA((u1 + (u2 - u1) * t) / R_RESEAU, y1 + (y2 - y1) * t);
+        if (c) ajouter(c[0], c[1], 6.08, g0 + (sens ? t : 1 - t) * 0.35);
+      }
+    }
+    for (const [u, y] of pts) {                                         // les sommets : un petit point lumineux
+      const c = surFaceA(u / R_RESEAU, y, -0.005);
+      if (c) for (let k = 0; k < 3; k++) ajouter(c[0], c[1], 6.14, hasard() + 2 * Math.floor(hasard() * 4));
+    }
   }
   // ---------- 4. La fabrication (petit à petit : la tête se matérialise) ----------
   function* fabriquer(scan) {
@@ -464,6 +621,7 @@
     interieurBouche(autourBouche);
     reliefOreilles(autourOreilles);
     circuitsTempes();
+    reseauVisage();
     yield;
     // b) Le cerveau, l'anneau
     yield* cortex();
@@ -747,10 +905,10 @@
       float foyer = 0.0, onde = 0.0;                                    // (souvenirs qui s'allument)
       float tete = 0.0, traine = 0.0;                                   // (l'impulsion électrique des circuits)
       if (type > 6.05 && type < 6.15) {
-        float vitesse = 0.32 + 0.6 * uActivite + 0.3 * uVoix;
+        float vitesse = 0.16 + 0.3 * uActivite + 0.15 * uVoix;            // (moitié moins vite : demandé par Florian)
         float ph = fract(g + (type > 6.12 ? 0.6 : 0.0) - uTemps * vitesse);   // (les nœuds : à l'arrivée de l'impulsion)
         tete = smoothstep(0.955, 0.993, ph) * (1.0 - smoothstep(0.993, 1.0, ph));
-        traine = pow(smoothstep(0.62, 0.993, ph), 3.0) * (1.0 - smoothstep(0.993, 1.0, ph));
+        traine = pow(smoothstep(type < 6.09 ? 0.84 : 0.62, 0.993, ph), 3.0) * (1.0 - smoothstep(0.993, 1.0, ph));   // (le maillage : des étincelles courtes)
         // l'électricité crépite : le tracé tremble un instant au passage de l'impulsion
         float instantC = floor(uTemps * 38.0);
         p += (vec3(hasard(vec3(instantC, g * 517.0, 1.0)), hasard(vec3(instantC, g * 517.0, 2.0)), 0.0) - vec3(0.5, 0.5, 0.0)) * 0.006 * tete;
@@ -996,7 +1154,7 @@
         couleur = mix(couleur, LAVANDE, 0.5 * (arete + front + menton) + 0.8 * gloss);
         float narines = smoothstep(0.2, 0.1, abs(aPos.x)) * smoothstep(0.1, 0.03, abs(aPos.y + 0.3)) * step(0.4, aPos.z);
         float sousOeil = exp(-pow((abs(aPos.x) - 0.234) / 0.1, 2.0) - pow((aPos.y + 0.1) / 0.035, 2.0)) * step(0.35, aPos.z);
-        float lum = 0.035 + 0.26 * cle + (0.75 * pow(bord, 2.4) + 0.9 * smoothstep(0.8, 0.97, bord)) * (1.0 - 0.45 * narines) * (1.0 - 0.6 * sousOeil);   // intérieur sombre, contour net
+        float lum = 0.03 + 0.24 * cle + (0.6 * pow(bord, 3.0) + 1.1 * smoothstep(0.85, 0.97, bord)) * (1.0 - 0.45 * narines) * (1.0 - 0.6 * sousOeil);   // intérieur sombre, contour net
         lum += 0.07 * narines;                                            // (les narines : une ombre douce, pas deux trous)
         lum *= 1.0 + 0.3 * teinteLevres;
         lum *= (1.0 + 0.45 * pommette + 0.5 * arete + 0.25 * front + 0.35 * menton + 1.2 * gloss) * (1.0 - 0.45 * sillonNez) * (1.0 - 0.3 * orbite) * (1.0 - 0.25 * tempe);
@@ -1016,7 +1174,7 @@
           lum *= (1.0 - 0.8 * jonction) * (1.0 - 0.35 * sousLevre) * (1.0 + 0.35 * philtrum);
         }
         if (type > 0.5 && type < 1.5 && !traitLevres) lum *= 0.55;       // méridiens plus discrets
-        if (type > 1.5) lum *= 0.45 + 0.55 * step(0.93, fract(hasard(p) + uTemps * 0.15));   // poussière qui scintille
+        if (type > 1.5) lum *= 0.25 + 0.55 * step(0.93, fract(hasard(p) + uTemps * 0.15));   // poussière qui scintille (discrète)
         float flux = smoothstep(0.82, 1.0, fract(p.y * 2.2 - uTemps * 0.35)); // une onde de lumière qui parcourt la tête
         lum *= 1.0 + 0.45 * flux;
         if (ndv < 0.0) lum *= 0.22;                                       // l'arrière, vu à travers
@@ -1027,8 +1185,9 @@
           if (type > 0.655) { couleur = vec3(0.5, 0.3, 0.85); lum *= 0.5 + 0.8 * min(1.0, uBouche * 3.0); }   // la fente : discrète fermée, plus nette ouverte
         }
         lum += 0.7 * scan;
-        alpha *= lum * smoothstep(-1.8, -1.25, p.y - uFlotte)            // le buste s'efface vers le bas…
+        alpha *= 1.3 * lum * smoothstep(-1.8, -1.25, p.y - uFlotte)      // le buste s'efface vers le bas… (×1,3 : des points plus fins)
                * (1.0 - corps * smoothstep(0.55, 1.05, abs(p.x)));             // … et vers le bout des épaules
+        alpha *= max(smoothstep(0.05, 0.4, teinteLevres), traitLevres ? 1.0 : 0.0);   // seules les lèvres gardent leur peau
       } else if (type > 4.5 && type < 5.5) {             // le sol
         float onde = uVoix * smoothstep(0.6, 1.0, sin(length(p.xz) * 4.0 - uTemps * 1.6));   // peu d'ondes, lentes, au rythme de sa voix
         alpha = (0.2 + 0.9 * onde) * smoothstep(3.6, 0.7, length(p.xz));
@@ -1044,12 +1203,14 @@
         float etincelle = step(0.997, hasard(vec3(floor(uTemps * 9.0), floor(g * 45.0), 3.0)));   // un arc, de temps en temps
         couleur = mix(mix(vec3(0.5, 0.42, 1.0), vive, 0.4), vive, min(1.0, traine * 1.6 + etincelle));   // (chaque tracé a sa teinte)
         couleur = mix(couleur, vec3(0.95, 0.98, 1.0), 0.45 * tete);           // (la tête de l'impulsion : presque blanche)
-        if (type > 6.12) alpha = 0.1 + 0.22 * eveil * (0.5 + 0.5 * sin(uTemps * 2.0 + g * 20.0)) + 1.8 * tete * eveil;   // le nœud s'allume à l'arrivée
+        if (type < 6.09) alpha = (0.045 + 0.1 * cle + 0.24 * pow(bord, 2.0) + ((0.6 * traine + 1.5 * tete) * crepite + 0.6 * etincelle) * eveil)
+                               * smoothstep(-1.26, -0.98, aPos.y);   // (il s'efface vers le bas du cou)   // le maillage du visage
+        else if (type > 6.12) alpha = 0.1 + 0.22 * eveil * (0.5 + 0.5 * sin(uTemps * 2.0 + g * 20.0)) + 1.8 * tete * eveil;   // le nœud s'allume à l'arrivée
         else alpha = 0.11 + ((0.75 * traine + 1.9 * tete) * crepite + 0.9 * etincelle) * eveil;
         alpha = alpha * (ndv > 0.0 ? 1.0 : 0.04) + 0.3 * scan;
       } else if (type > 6.42 && type < 6.48) {           // le relief des oreilles : l'ourlet net, le pli intérieur discret
         couleur = mix(vec3(0.72, 0.62, 1.0), vec3(0.55, 0.45, 0.95), g);
-        alpha = (ndv > -0.15 ? 1.0 : 0.08) * (g < 0.5 ? 0.16 : 0.09) * (0.55 + 0.45 * cle + 0.6 * pow(bord, 2.0)) + 0.3 * scan;
+        alpha = (ndv > -0.15 ? 1.0 : 0.08) * (g < 0.5 ? 0.34 : 0.2) * (0.55 + 0.45 * cle + 0.6 * pow(bord, 2.0)) + 0.3 * scan;
       } else if (type > 5.5 && type < 6.5) {             // lumières cyan (circuits, anneaux)
         couleur = vec3(0.5, 0.75, 1.0);
         alpha = ndv > 0.0 ? 1.15 : 0.12;
@@ -1068,7 +1229,8 @@
       if (parasite != 0.0) couleur = parasite > 0.0 ? vec3(1.0, 0.25, 0.7) : vec3(0.2, 0.7, 1.0);   // (bande parasitée)
       if (uGlitch > 0.001) alpha *= 1.0 - 0.5 * uGlitch * step(0.8, hasard(vec3(instant, bandeG, 3.0)));
       vCouleur = mix(couleur, uTeinte, uMelange) * alpha * uLumiere * uAmbiance;
-      gl_PointSize = uTaille * (type > 15.5 ? 1.0 : type > 14.5 ? 1.3 : type > 3.5 && type < 4.5 ? 1.8 : type > 5.5 && type < 7.5 ? 1.35 : type > 13.5 ? 1.15 : type > 12.5 ? (aNorm.z > 0.5 ? 3.2 : 2.0) * (1.0 + 1.6 * min(1.0, foyer)) : type > 11.5 ? 0.85 : type > 10.5 ? (aPos.z > 0.5 ? 1.6 : 1.0) : type > 8.5 ? 0.8 : 1.0) * (4.5 / clip.w);
+      gl_PointSize = uTaille * (type > 15.5 ? 1.0 : type > 14.5 ? 1.3 : type > 3.5 && type < 4.5 ? 1.8 : type > 5.5 && type < 7.5 ? 1.35 : type > 13.5 ? 1.15 : type > 12.5 ? (aNorm.z > 0.5 ? 3.2 : 2.0) * (1.0 + 1.6 * min(1.0, foyer)) : type > 11.5 ? 0.85 : type > 10.5 ? (aPos.z > 0.5 ? 1.6 : 1.0) : type > 8.5 ? 0.8 : type < 2.5 ? 0.82 : 1.0) * (4.5 / clip.w);   // (la peau : des lignes fines et nettes)
+      if (uPasse < 0.5 && type < 2.5 && alpha < 0.0005) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; }   // (peau invisible : rien à dessiner)
       if (uPasse > 0.5) {                                 // passe de profondeur : seule la peau, en gros points, un peu reculée
         if (type > 2.5 || abs(type - 0.655) < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; }
         else { gl_Position = uPV * vec4(w + normalize(w - uOeil) * 0.07, 1.0); gl_PointSize *= 2.6; }
@@ -1081,8 +1243,8 @@
       vec2 d = gl_PointCoord - 0.5;
       float r = dot(d, d);
       if (r > 0.25) discard;
-      float coeur = exp(-r * 22.0), halo = 1.0 - r * 4.0;
-      vec3 c = vCouleur * (0.5 * coeur + 0.95 * halo) * 1.25;
+      float coeur = exp(-r * 30.0), disque = smoothstep(0.25, 0.13, r);   // (un bord franc : des traits nets)
+      vec3 c = vCouleur * (0.6 * coeur + 0.85 * disque) * 1.3;
       gl_FragColor = vec4(c, max(c.r, max(c.g, c.b)));
     }`;
   function shader(type, source) {
@@ -1592,14 +1754,26 @@
   new MutationObserver(couleurEtat).observe(noyauAvatar, { attributes: true, attributeFilter: ["class"] });
 
   function dimensionner() {
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const ratio = Math.min((window.devicePixelRatio || 1) * surechantillon, 2.5);   // (suréchantillonnage : un rendu plus net)
     const l = Math.round(toile.clientWidth * ratio), h = Math.round(toile.clientHeight * ratio);
     if (toile.width !== l || toile.height !== h) { toile.width = l; toile.height = h; }
     gl.viewport(0, 0, toile.width, toile.height);
     return ratio;
   }
 
+  // Le suréchantillonnage (image calculée 1,5 fois plus fine) : abandonné si l'ordinateur peine (images trop lentes)
+  let surechantillon = 1.5, lentes = 0, mesurees = 0;
+  function surveillerVitesse(ecart) {
+    if (surechantillon === 1 || !fabricationFinie || document.hidden) return;
+    mesurees++;
+    if (ecart > 45) lentes++;                                 // (moins de ~22 images par seconde)
+    if (mesurees >= 120) {
+      if (lentes > 60) surechantillon = 1;                    // plus de la moitié trop lentes : rendu normal
+      lentes = mesurees = 0;
+    }
+  }
   function image(maintenant) {
+    surveillerVitesse(maintenant - dernier);
     const dt = Math.min(0.05, (maintenant - dernier) / 1000);
     dernier = maintenant;
     const t = maintenant / 1000;
