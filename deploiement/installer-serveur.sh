@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Installe (ou met à jour) Néo sur un serveur Linux (Ubuntu 24.04 / Debian 12), lancé en root.
+# Il est appelé par envoyer-vers-serveur.ps1 depuis le PC, avec l'archive envoyée :
+#     bash installer-serveur.sh /tmp/neo-envoi.tar.gz
+# Variables possibles (mises par envoyer-vers-serveur.ps1) :
+#     DOMAINE=neo.mondomaine.fr  → HTTPS public avec Caddy (sinon : Tailscale, accès privé, recommandé)
+#     TRADING=1                  → installe Docker et lance Freqtrade (Néo Trading)
+set -euo pipefail
+
+ARCHIVE="${1:?Donne le chemin de l archive envoyée par le PC}"
+DOSSIER=/opt/neo
+PYTHON_VERSION=3.15
+PORT=5000
+DOMAINE="${DOMAINE:-}"
+TRADING="${TRADING:-0}"
+
+etape() { echo; echo "=== $* ==="; }
+[ "$(id -u)" = 0 ] || { echo "À lancer en root (ou avec sudo)."; exit 1; }
+
+etape "Paquets du système"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -q
+apt-get install -y -q curl ca-certificates tar build-essential libffi-dev ufw cron
+
+etape "Utilisateur « neo » et dossier $DOSSIER"
+id neo >/dev/null 2>&1 || useradd --system --create-home --home-dir "$DOSSIER" --shell /usr/sbin/nologin neo
+mkdir -p "$DOSSIER"
+systemctl stop neo 2>/dev/null || true
+# Le code est remplacé ; data/ et .env ne sont remplacés que s'ils sont dans l'archive (premier envoi)
+tar -xzf "$ARCHIVE" -C "$DOSSIER"
+chown -R neo:neo "$DOSSIER"
+[ -f "$DOSSIER/.env" ] && chmod 600 "$DOSSIER/.env"
+rm -f "$ARCHIVE"
+
+etape "Python $PYTHON_VERSION (le même que sur le PC) et les modules de Néo"
+if ! command -v uv >/dev/null; then
+  curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+fi
+sudo -u neo -H bash -c "cd $DOSSIER && uv python install $PYTHON_VERSION && \
+  { [ -x .venv/bin/python ] || uv venv --python $PYTHON_VERSION .venv; } && \
+  uv pip install --python .venv/bin/python -r requirements.txt"
+
+etape "Service Néo (démarre tout seul, redémarre s'il plante)"
+cat > /etc/systemd/system/neo.service <<EOF
+[Unit]
+Description=Néo, assistant personnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=neo
+WorkingDirectory=$DOSSIER
+Environment=NEO_MODE=serveur
+Environment=NEO_HOTE=127.0.0.1
+Environment=NEO_PORT=$PORT
+Environment=NEO_ADRESSE_PUBLIQUE=$DOMAINE
+Environment=PYTHONUNBUFFERED=1
+ExecStart=$DOSSIER/.venv/bin/python main.py interface
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now neo
+systemctl restart neo
+
+etape "Pare-feu : seulement SSH$( [ -n "$DOMAINE" ] && echo ' et HTTPS' )"
+ufw allow OpenSSH >/dev/null
+if [ -n "$DOMAINE" ]; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
+ufw --force enable >/dev/null
+
+if [ -n "$DOMAINE" ]; then
+  etape "HTTPS public avec Caddy pour $DOMAINE"
+  if ! command -v caddy >/dev/null; then
+    apt-get install -y -q debian-keyring debian-archive-keyring apt-transport-https gnupg
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
+    apt-get update -q && apt-get install -y -q caddy
+  fi
+  cat > /etc/caddy/Caddyfile <<EOF
+$DOMAINE {
+	encode gzip
+	reverse_proxy 127.0.0.1:$PORT {
+		flush_interval -1
+	}
+}
+EOF
+  systemctl reload caddy || systemctl restart caddy
+  ADRESSE="https://$DOMAINE"
+else
+  etape "Accès privé avec Tailscale (comme ton PC et ton téléphone)"
+  command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh
+  if ! tailscale status >/dev/null 2>&1; then
+    echo "Ouvre le lien qui va s'afficher pour ajouter ce serveur à ton réseau Tailscale :"
+    tailscale up --hostname=neo-serveur
+  fi
+  tailscale serve --bg "$PORT" >/dev/null
+  ADRESSE="https://$(tailscale status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')"
+fi
+
+if [ "$TRADING" = 1 ]; then
+  etape "Néo Trading : Docker et Freqtrade"
+  command -v docker >/dev/null || curl -fsSL https://get.docker.com | sh
+  usermod -aG docker neo
+  (cd "$DOSSIER/trading-moteurs" && docker compose --env-file ../.env up -d)
+  systemctl restart neo
+fi
+
+etape "Sauvegarde automatique chaque nuit (14 jours gardés, dans /var/backups/neo)"
+cat > /etc/cron.daily/neo-sauvegarde <<EOF
+#!/bin/sh
+mkdir -p /var/backups/neo
+tar -czf /var/backups/neo/neo-\$(date +%Y-%m-%d).tar.gz -C $DOSSIER data .env 2>/dev/null
+find /var/backups/neo -name 'neo-*.tar.gz' -mtime +14 -delete
+EOF
+chmod 755 /etc/cron.daily/neo-sauvegarde
+
+etape "Mot de passe"
+if sudo -u neo -H bash -c "cd $DOSSIER && .venv/bin/python -c 'from neo import acces; exit(0 if acces.mot_de_passe_defini() else 1)'"; then
+  echo "Le mot de passe de ton PC a été repris (data/acces.json)."
+elif [ -t 0 ]; then
+  sudo -u neo -H bash -c "cd $DOSSIER && .venv/bin/python main.py acces"
+  systemctl restart neo
+else
+  echo "Choisis-le : sudo -u neo -H bash -c 'cd $DOSSIER && .venv/bin/python main.py acces'"
+fi
+
+sleep 3
+if systemctl is-active --quiet neo; then
+  echo; echo "✅ Néo est en ligne : $ADRESSE"
+else
+  echo; echo "⚠ Néo ne tourne pas. Journal : journalctl -u neo -n 50"
+  exit 1
+fi

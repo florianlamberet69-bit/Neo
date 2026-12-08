@@ -4,7 +4,12 @@ import os
 import shutil
 import subprocess
 import time
-from ctypes import wintypes
+try:
+    from ctypes import wintypes
+except (ImportError, ValueError):     # Linux (serveur en ligne) : ce module n'y sert pas, mais doit pouvoir être importé
+    import types
+    wintypes = types.SimpleNamespace(BOOL=ctypes.c_int, DWORD=ctypes.c_uint32, HANDLE=ctypes.c_void_p, LONG=ctypes.c_int32,
+                                     UINT=ctypes.c_uint, WCHAR=ctypes.c_wchar, WORD=ctypes.c_uint16)
 
 # Ce que Néo peut ouvrir (tu peux en ajouter : "nom affiché": "programme ou adresse")
 OUVRABLES = {
