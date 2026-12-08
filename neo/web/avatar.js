@@ -345,28 +345,87 @@
     [[1.08, 0.25], [1.21, 0.25], [1.3, 0.3]],
     [[1.12, -0.03], [1.27, -0.03], [1.33, 0.02]],
   ];
-  function circuitsTempes() {
-    for (const cote of [-1, 1]) {
-      for (const [i, trace] of CIRCUITS.entries()) {
-        const longueurs = trace.slice(1).map((q, k) => Math.hypot((q[0] - trace[k][0]) * 0.62, q[1] - trace[k][1]));
-        const total = longueurs.reduce((s, l) => s + l, 0);
-        let fait = 0;
-        for (let k = 0; k + 1 < trace.length; k++) {
-          const [a1, y1] = trace[k], [a2, y2] = trace[k + 1], n = Math.ceil(longueurs[k] / 0.0025);
-          for (let j = 0; j < n; j++) {
-            const t = j / n, c = surCasque(y1 + (y2 - y1) * t, cote * (a1 + (a2 - a1) * t), -0.008);
-            if (c) ajouter(c[0], c[1], 6.1, (fait + longueurs[k] * t) / total * 0.6 + i * 0.1);
-          }
-          fait += longueurs[k];
-        }
-        const [af, yf] = trace[trace.length - 1];                          // le nœud au bout : un petit anneau
-        for (let k = 0; k < 18; k++) {
-          const th = (k / 18) * 2 * Math.PI;
-          const c = surCasque(yf + 0.008 * Math.sin(th), cote * (af + 0.013 * Math.cos(th)), -0.008);
-          if (c) ajouter(c[0], c[1], 6.13, i * 0.1);
-        }
+  // Un tracé : des points tout le long (valeur = avancée, pour l'impulsion) et un petit anneau au bout
+  function dessinerCircuit(trace, cote, depart) {
+    const longueurs = trace.slice(1).map((q, k) => Math.hypot((q[0] - trace[k][0]) * 0.62, q[1] - trace[k][1]));
+    const total = longueurs.reduce((s, l) => s + l, 0);
+    let fait = 0;
+    for (let k = 0; k + 1 < trace.length; k++) {
+      const [a1, y1] = trace[k], [a2, y2] = trace[k + 1], n = Math.ceil(longueurs[k] / 0.0025);
+      for (let j = 0; j < n; j++) {
+        const t = j / n, c = surCasque(y1 + (y2 - y1) * t, cote * (a1 + (a2 - a1) * t), -0.008);
+        if (c) ajouter(c[0], c[1], 6.1, depart + ((fait + longueurs[k] * t) / total) * 0.6);
       }
+      fait += longueurs[k];
     }
+    const [af, yf] = trace[trace.length - 1];
+    for (let k = 0; k < 16; k++) {
+      const th = (k / 16) * 2 * Math.PI;
+      const c = surCasque(yf + 0.0055 * Math.sin(th), cote * (af + 0.0088 * Math.cos(th)), -0.008);
+      if (c) ajouter(c[0], c[1], 6.13, depart);
+    }
+  }
+  // Un hasard qui donne toujours les mêmes tirages : les circuits sont les mêmes à chaque fois
+  function hasardFixe(graine) {
+    let s = graine >>> 0;
+    return () => {
+      s = (s + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(s ^ (s >>> 15), s | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  // Là où un circuit peut passer (a = angle autour de la tête, côté droit ; y = hauteur) : pas sur les yeux, les
+  // sourcils, le nez, la bouche ni le crâne ouvert
+  function circuitLibre(a, y) {
+    if (y > (a > 0.95 ? 0.3 : 0.4) || y < -1.02 || a > 1.42 || a < 0.03) return false;
+    if (((a - 0.4) / 0.28) ** 2 + ((y + 0.06) / 0.125) ** 2 < 1) return false;     // l'œil
+    if (y > -0.02 && y < 0.15 && a > 0.1 && a < 0.84) return false;               // le sourcil
+    if (a < 0.25 && y > -0.42 && y < 0.05) return false;                          // le nez
+    if (a < 0.46 && y > -0.7 && y < -0.37) return false;                          // la bouche
+    if (a < 0.1 && y > -0.86 && y < -0.7) return false;                           // (le creux du menton : dégagé)
+    return true;
+  }
+  // Les circuits : sur les tempes (dessinés à la main) et sur tout le visage (tirés au hasard, mais toujours les
+  // mêmes) — des tracés à angles de 45° qui ne se croisent pas, avec un nœud au bout ; les deux côtés sont
+  // identiques. Une impulsion les parcourt (plus vive quand Néo réfléchit ou parle), décalée d'un tracé à l'autre.
+  function circuitsTempes() {
+    const hasard = hasardFixe(2026);
+    const occupe = new Set();
+    const caseDe = (a, y) => `${Math.round(a * 0.62 / 0.022)},${Math.round(y / 0.022)}`;
+    const marquer = (trace) => {
+      for (let k = 0; k + 1 < trace.length; k++) {
+        for (let t = 0; t <= 1; t += 0.1) occupe.add(caseDe(trace[k][0] + (trace[k + 1][0] - trace[k][0]) * t, trace[k][1] + (trace[k + 1][1] - trace[k][1]) * t));
+      }
+    };
+    const traces = CIRCUITS.map((t) => t.map(([a, y]) => [a, y]));
+    traces.forEach(marquer);
+    for (let essais = 0; essais < 4000 && traces.length < CIRCUITS.length + 50; essais++) {
+      let a = 0.04 + hasard() ** 1.5 * 1.36, y = -1.0 + hasard() * 1.38;   // (plus de tracés vers l'avant du visage)
+      if (!circuitLibre(a, y) || occupe.has(caseDe(a, y))) continue;
+      if (y > 0.12 && hasard() < 0.6) continue;                            // (le front en a moins que les joues)
+      const trace = [[a, y]];
+      let dir = Math.floor(hasard() * 8);
+      const nb = 2 + Math.floor(hasard() * 3);
+      for (let k = 0; k < nb; k++) {
+        const L = 0.03 + hasard() * 0.055, ang = (dir * Math.PI) / 4;
+        const na = a + (Math.cos(ang) * L) / 0.62, ny = y + Math.sin(ang) * L;
+        let bon = true;
+        for (let t = 0.2; t <= 1.001 && bon; t += 0.1) {
+          const ta = a + (na - a) * t, ty = y + (ny - y) * t;
+          if (!circuitLibre(ta, ty) || occupe.has(caseDe(ta, ty))) bon = false;
+        }
+        if (!bon) break;
+        a = na; y = ny;
+        trace.push([a, y]);
+        dir = (dir + (hasard() < 0.5 ? 1 : 7)) % 8;                          // un virage à 45°
+      }
+      if (trace.length < 2) continue;
+      marquer(trace);
+      traces.push(trace);
+    }
+    const departs = traces.map(() => hasard());
+    for (const cote of [-1, 1]) traces.forEach((trace, i) => dessinerCircuit(trace, cote, departs[i]));
   }
   // ---------- 4. La fabrication (petit à petit : la tête se matérialise) ----------
   function* fabriquer(scan) {
@@ -963,8 +1022,8 @@
         float impulsion = smoothstep(0.8, 1.0, fract(g - uTemps * (0.18 + 0.3 * uActivite)));
         float eveil = 0.25 + 0.75 * max(uActivite, uVoix);
         couleur = mix(vec3(0.5, 0.42, 1.0), vec3(0.62, 0.95, 1.0), impulsion);
-        alpha = (ndv > 0.0 ? 1.0 : 0.04) * (fract(type) > 0.12 ? 0.22 + 0.5 * eveil * (0.5 + 0.5 * sin(uTemps * 2.0 + g * 20.0))
-                                                               : 0.07 + 0.6 * impulsion * eveil) + 0.3 * scan;
+        alpha = (ndv > 0.0 ? 1.0 : 0.04) * (fract(type) > 0.12 ? 0.1 + 0.3 * eveil * (0.5 + 0.5 * sin(uTemps * 2.0 + g * 20.0))
+                                                               : 0.1 + 0.6 * impulsion * eveil) + 0.3 * scan;
       } else if (type > 6.42 && type < 6.48) {           // le relief des oreilles : l'ourlet net, le pli intérieur discret
         couleur = mix(vec3(0.72, 0.62, 1.0), vec3(0.55, 0.45, 0.95), g);
         alpha = (ndv > -0.15 ? 1.0 : 0.08) * (g < 0.5 ? 0.16 : 0.09) * (0.55 + 0.45 * cle + 0.6 * pow(bord, 2.0)) + 0.3 * scan;
