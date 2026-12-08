@@ -279,6 +279,95 @@
       }
     }
   }
+  // Le relief des oreilles : l'ourlet (le bord le plus éloigné du centre de l'oreille, sauf côté visage où
+  // elle s'attache) et le pli intérieur qui suit l'ourlet un peu plus à l'intérieur. Type 6.45 ; valeur 0 = ourlet,
+  // 1 = pli intérieur.
+  function reliefOreilles(pts) {
+    for (const cote of [-1, 1]) {
+      const ici = pts.filter((q) => Math.sign(q[0][0]) === cote);
+      if (ici.length < 80) continue;
+      let sy = 0, sz = 0, sp = 0;
+      for (const [p] of ici) {
+        const w = Math.max(0, Math.abs(p[0]) - 0.56) ** 2;
+        sy += p[1] * w; sz += p[2] * w; sp += w;
+      }
+      if (!sp) continue;
+      const cy = sy / sp, cz = sz / sp, N = 64, bord = new Array(N).fill(null);
+      const caseDe = (p) => Math.floor(((Math.atan2(p[1] - cy, p[2] - cz) + Math.PI) / (2 * Math.PI)) * N) % N;
+      for (const [p, n] of ici) {
+        if (Math.abs(p[0]) < 0.6) continue;                              // seulement ce qui dépasse de la tête
+        const k = caseDe(p), d = Math.hypot(p[1] - cy, p[2] - cz);
+        if (!bord[k] || d > bord[k].d) bord[k] = { p, n, d };
+      }
+      for (let k = 0; k < N; k++) {                                       // (le bord de la zone découpée n'est pas l'oreille)
+        const b = bord[k];
+        if (b && (Math.abs(b.p[1] + 0.15) > 0.26 || Math.abs(b.p[2] + 0.2) > 0.28)) bord[k] = null;
+      }
+      // l'ourlet est lissé (moyenne avec les voisins) pour un trait régulier
+      const lisseBord = bord.map((b, k) => {
+        const v = [bord[(k + N - 1) % N], b, bord[(k + 1) % N]].filter(Boolean);
+        return b && v.length ? { p: [0, 1, 2].map((i) => v.reduce((s, q) => s + q.p[i], 0) / v.length), n: b.n, d: b.d } : null;
+      });
+      const devant = (k) => Math.abs(((k + 0.5) / N) * 2 * Math.PI - Math.PI) < 0.75;   // côté visage : l'oreille s'attache
+      const plis = new Array(N).fill(null);
+      for (let k = 0; k < N; k++) {
+        const b = lisseBord[k];
+        if (!b || devant(k)) continue;
+        // le pli intérieur : au 2/3 du rayon, le point de la peau qui ressort le plus
+        const ty = cy + 0.66 * (b.p[1] - cy), tz = cz + 0.66 * (b.p[2] - cz);
+        let mieux = null;
+        for (const [p, n] of ici) {
+          if (Math.hypot(p[1] - ty, p[2] - tz) < 0.014 && (!mieux || Math.abs(p[0]) > Math.abs(mieux.p[0]))) mieux = { p, n };
+        }
+        const a = ((k + 0.5) / N) * 2 * Math.PI - Math.PI;                  // (angle : 0 = vers le visage, π/2 = en haut)
+        if (mieux && (a > 0.9 || a < -2.3)) plis[k] = mieux;
+      }
+      for (const [liste, valeur, pas] of [[lisseBord, 0, 0.0028], [plis, 1, 0.0035]]) {
+        for (let k = 0; k < N; k++) {
+          const a = liste[k], b = liste[(k + 1) % N];
+          if (!a || !b || devant(k) || devant((k + 1) % N)) continue;
+          const l = Math.hypot(...a.p.map((c, i) => c - b.p[i]));
+          if (l > 0.06) continue;                                            // (un trou dans le scan : on ne relie pas)
+          for (let t = 0; t < 1; t += pas / Math.max(l, pas)) {
+            const q = a.p.map((c, i) => c + (b.p[i] - c) * t + a.n[i] * 0.004);
+            ajouter(q, a.n, 6.45, valeur);
+          }
+        }
+      }
+    }
+  }
+  // Les circuits des tempes : de fins tracés à angles droits, de la tempe vers l'oreille, avec un petit nœud au
+  // bout ; une impulsion les parcourt quand Néo réfléchit ou parle. Type 6.1 (valeur = avancée le long du tracé),
+  // 6.13 pour les nœuds. Tracés en (angle autour de la tête, hauteur).
+  const CIRCUITS = [
+    [[0.98, 0.13], [1.16, 0.13], [1.26, 0.2], [1.47, 0.2]],
+    [[1.03, 0.045], [1.2, 0.045], [1.29, 0.1], [1.45, 0.1]],
+    [[1.08, 0.25], [1.21, 0.25], [1.3, 0.3]],
+    [[1.12, -0.03], [1.27, -0.03], [1.33, 0.02]],
+  ];
+  function circuitsTempes() {
+    for (const cote of [-1, 1]) {
+      for (const [i, trace] of CIRCUITS.entries()) {
+        const longueurs = trace.slice(1).map((q, k) => Math.hypot((q[0] - trace[k][0]) * 0.62, q[1] - trace[k][1]));
+        const total = longueurs.reduce((s, l) => s + l, 0);
+        let fait = 0;
+        for (let k = 0; k + 1 < trace.length; k++) {
+          const [a1, y1] = trace[k], [a2, y2] = trace[k + 1], n = Math.ceil(longueurs[k] / 0.0025);
+          for (let j = 0; j < n; j++) {
+            const t = j / n, c = surCasque(y1 + (y2 - y1) * t, cote * (a1 + (a2 - a1) * t), -0.008);
+            if (c) ajouter(c[0], c[1], 6.1, (fait + longueurs[k] * t) / total * 0.6 + i * 0.1);
+          }
+          fait += longueurs[k];
+        }
+        const [af, yf] = trace[trace.length - 1];                          // le nœud au bout : un petit anneau
+        for (let k = 0; k < 18; k++) {
+          const th = (k / 18) * 2 * Math.PI;
+          const c = surCasque(yf + 0.008 * Math.sin(th), cote * (af + 0.013 * Math.cos(th)), -0.008);
+          if (c) ajouter(c[0], c[1], 6.13, i * 0.1);
+        }
+      }
+    }
+  }
   // ---------- 4. La fabrication (petit à petit : la tête se matérialise) ----------
   function* fabriquer(scan) {
     construireCarte(scan);
@@ -286,6 +375,7 @@
     // a) La peau : lignes de scan et poussière
     let i = 0;
     const autourBouche = [];                                         // (pour poser le contour des lèvres sur la peau)
+    const autourOreilles = [];                                       // (pour dessiner l'ourlet des oreilles)
     for (const s of scan) {
       const [x, y, z] = s.p;
       const morceau = eclat(s.p);                                     // le crâne qui part en morceaux
@@ -305,6 +395,7 @@
       const levre = Math.hypot(bx / 0.2, (by + 0.555) / 0.07) < 1 && bz > 0.6 ? 0.3 : 0;   // les lèvres
       ajouter(s.p, s.n, s.genre + levre, machoire);
       if (z > 0.5 && Math.abs(x) < 0.27 && y < -0.33 && y > -0.68) autourBouche.push([s.p, s.n, machoire]);
+      if (Math.abs(x) > 0.56 && Math.abs(y + 0.15) < 0.3 && Math.abs(z + 0.2) < 0.32) autourOreilles.push([s.p, s.n]);
       if (z < -0.35 && x < 0.25 && y > -0.7 && y < 0.5 && Math.random() < 0.05) ajouter(s.p, s.n, 3, Math.random());
       if (++i % 6000 === 0) yield;
     }
@@ -312,6 +403,8 @@
     sourcils();
     contourLevres(autourBouche);
     interieurBouche(autourBouche);
+    reliefOreilles(autourOreilles);
+    circuitsTempes();
     yield;
     // b) Le cerveau, l'anneau
     yield* cortex();
@@ -322,11 +415,11 @@
       const p = [(Math.random() - 0.5) * 3.4, Math.random() * 3.4 - 1.8, (Math.random() - 0.5) * 2.6];
       if (!dedans(p[0], p[1], p[2], 0.15)) ajouter(p, [0, 0, 1], 4, Math.random());
     }
-    const R = 0.21, SOL = -1.75;
-    for (let q = -9; q <= 9; q++) {
-      for (let r = -9; r <= 9; r++) {
+    const R = 0.21, SOL = -1.62;
+    for (let q = -14; q <= 14; q++) {
+      for (let r = -14; r <= 14; r++) {
         const cx = R * 1.5 * q, cz = R * Math.sqrt(3) * (r + q / 2);
-        if (Math.hypot(cx, cz) > 2.5) continue;
+        if (Math.hypot(cx, cz) > 3.6) continue;
         for (let c = 0; c < 6; c++) {
           const a1 = (Math.PI / 3) * c, a2 = (Math.PI / 3) * (c + 1);
           const x1 = cx + R * Math.cos(a1), z1 = cz + R * Math.sin(a1), x2 = cx + R * Math.cos(a2), z2 = cz + R * Math.sin(a2);
@@ -507,8 +600,8 @@
         const q = point(0.3 + Math.random() * 0.02, -0.8 + Math.random() * 0.2);
         ajouter([q[0], q[1], q[2] + 0.003], [0, 0, 1], 9.6, 0.5);
       }
-      for (let k = 0; k < 4; k++) {                                          // le reflet (il ne tourne pas avec l'œil)
-        const q = point(0.16 + Math.random() * 0.05, 2.3 + Math.random() * 0.3);
+      for (let k = 0; k < 40; k++) {                                         // le reflet (il ne tourne pas avec l'œil)
+        const q = point(0.2 + Math.sqrt(Math.random()) * 0.09, 2.2 + Math.random() * 0.5);
         ajouter([q[0], q[1], q[2] + 0.003], [0, 0, 1], 9.6, 1);
       }
     }
@@ -621,7 +714,7 @@
         p.x += sign(p.x) * min(uSourcil, 0.0) * 0.014 * interieur;
       }
       if (type > 4.5 && type < 5.5)                                     // le sol ondule avec la voix
-        p.y += uVoix * 0.03 * smoothstep(0.6, 1.0, sin(length(p.xz) * 4.0 - uTemps * 1.6)) * smoothstep(2.5, 0.3, length(p.xz));
+        p.y += uVoix * 0.03 * smoothstep(0.6, 1.0, sin(length(p.xz) * 4.0 - uTemps * 1.6)) * smoothstep(3.6, 0.3, length(p.xz));
       if (type > 15.5) {                                                // le halo derrière la tête : il vibre avec la voix
         float ang = atan(n.y, n.x);
         float spectre = 0.5 + 0.5 * sin(ang * 3.0 + uTemps * 2.0) * sin(ang * 2.0 - uTemps * 1.4);
@@ -640,7 +733,7 @@
         vec3 e1 = vec3(1.0, 0.0, 0.0), e2 = vec3(0.0, -0.17, 0.985);
         n = cos(th) * e1 + sin(th) * e2;
         p = vec3(0.0, 0.86, -0.12) + aPos.x * n + vec3(0.0, aPos.y, 0.0);
-      } else if (type > 9.5 && type < 10.5) {                           // l'intérieur de la bouche suit la mâchoire
+      } else if (type > 9.95 && type < 10.5) {                           // l'intérieur de la bouche suit la mâchoire
         p.y -= uBouche * g * 0.06;
       } else if (type > 8.5) {                                          // les yeux : le globe tourne pour regarder
         vec3 c = vec3(sign(p.x) * uGlobe.x, uGlobe.y, uGlobe.z);
@@ -752,7 +845,7 @@
         couleur = mix(vec3(0.4, 0.8, 1.0), vec3(0.72, 0.42, 1.0), 0.5 + 0.5 * sin(g * 2.0));
         float tiret = step(0.3, fract(g * 9.0 / 6.2832 * (aPos.x > 1.18 ? 3.0 : 1.0)));
         alpha = (aPos.z > 0.5 ? 0.9 : 0.28 * tiret) * (ndv > 0.0 ? 1.0 : 0.3);
-      } else if (type > 9.5 && type < 10.5) {             // l'intérieur de la bouche : visible seulement ouverte
+      } else if (type > 9.95 && type < 10.5) {             // l'intérieur de la bouche : visible seulement ouverte
         float ouvert = smoothstep(0.08, 0.45, uBouche);
         float milieu = 1.0 - smoothstep(0.05, 0.12, abs(aPos.x));         // (plus sombre vers le fond des joues)
         if (fract(type) > 0.6) { couleur = vec3(0.85, 0.35, 0.7); alpha = 0.18 * ouvert * milieu; }
@@ -767,16 +860,17 @@
           float pupille = 0.19 * uPupille;                // (elle s'élargit quand il est attentif, se serre au repos)
           if (th < pupille) {                             // … la pupille, sombre
             lum *= 0.12;
-          } else if (th < 0.49) {                         // … l'iris : des fibres en rayons, un anneau clair autour de la pupille
-            float r = (th - pupille) / (0.49 - pupille);
+          } else if (th < 0.52) {                         // … l'iris : des fibres en rayons, un anneau clair autour de la pupille
+            float r = (th - pupille) / (0.52 - pupille);
             float fibres = 0.75 + 0.25 * sin(azimut * 23.0 + 3.0 * sin(azimut * 7.0)) * sin(azimut * 41.0 + r * 4.0);
             couleur = mix(vec3(0.30, 0.22, 0.85), vec3(0.55, 0.85, 1.0), smoothstep(0.55, 0.0, r));   // violet au bord, bleu clair au centre
             couleur = mix(couleur, vec3(0.9, 0.95, 1.0), 0.3 * smoothstep(0.15, 0.0, r));
             couleur = mix(couleur, vec3(0.75, 0.5, 1.0), 0.35 * smoothstep(0.45, 0.6, fibres) * r);   // quelques fibres lilas
-            lum = (0.5 + 0.3 * cle) * uYeux * fibres * (1.0 - 0.35 * smoothstep(0.7, 1.0, r));
-          } else if (th < 0.55) {                         // … son bord, bleu-vert profond
-            couleur = vec3(0.28, 0.14, 0.62);
-            lum = 0.6 * uYeux;
+            lum = (0.62 + 0.3 * cle) * uYeux * fibres * (1.0 - 0.3 * smoothstep(0.7, 1.0, r));
+            lum *= 1.0 + 0.5 * smoothstep(0.25, 0.0, abs(r - 0.18));     // (une couronne lumineuse autour de la pupille)
+          } else if (th < 0.58) {                         // … son bord : un anneau sombre et net (le regard plus profond)
+            couleur = vec3(0.22, 0.1, 0.55);
+            lum = 0.45 * uYeux;
           }
           alpha *= lum;
         } else if (fract(type) > 0.65) {                  // les paupières et les cils
@@ -860,11 +954,20 @@
                * (1.0 - corps * smoothstep(0.55, 1.05, abs(p.x)));             // … et vers le bout des épaules
       } else if (type > 4.5 && type < 5.5) {             // le sol
         float onde = uVoix * smoothstep(0.6, 1.0, sin(length(p.xz) * 4.0 - uTemps * 1.6));   // peu d'ondes, lentes, au rythme de sa voix
-        alpha = (0.2 + 0.9 * onde) * smoothstep(2.5, 0.5, length(p.xz));
+        alpha = (0.2 + 0.9 * onde) * smoothstep(3.6, 0.7, length(p.xz));
         couleur = mix(vec3(0.38, 0.38, 0.9), vec3(0.85, 0.5, 1.0), onde);
       } else if (type > 6.32 && type < 6.4) {            // les poils des sourcils : fins, plus clairs vers la pointe
-        couleur = mix(vec3(0.5, 0.4, 1.0), vec3(0.65, 0.75, 1.0), g);
-        alpha = (ndv > 0.0 ? 0.024 : 0.003) * (1.0 - 0.55 * g);
+        couleur = mix(vec3(0.46, 0.34, 0.95), vec3(0.6, 0.62, 1.0), g);
+        alpha = (ndv > 0.0 ? 0.013 : 0.002) * (1.0 - 0.5 * g);
+      } else if (type > 6.05 && type < 6.15) {           // les circuits des tempes : une impulsion qui court
+        float impulsion = smoothstep(0.8, 1.0, fract(g - uTemps * (0.18 + 0.3 * uActivite)));
+        float eveil = 0.25 + 0.75 * max(uActivite, uVoix);
+        couleur = mix(vec3(0.5, 0.42, 1.0), vec3(0.62, 0.95, 1.0), impulsion);
+        alpha = (ndv > 0.0 ? 1.0 : 0.04) * (fract(type) > 0.12 ? 0.22 + 0.5 * eveil * (0.5 + 0.5 * sin(uTemps * 2.0 + g * 20.0))
+                                                               : 0.07 + 0.6 * impulsion * eveil) + 0.3 * scan;
+      } else if (type > 6.42 && type < 6.48) {           // le relief des oreilles : l'ourlet net, le pli intérieur discret
+        couleur = mix(vec3(0.72, 0.62, 1.0), vec3(0.55, 0.45, 0.95), g);
+        alpha = (ndv > -0.15 ? 1.0 : 0.08) * (g < 0.5 ? 0.16 : 0.09) * (0.55 + 0.45 * cle + 0.6 * pow(bord, 2.0)) + 0.3 * scan;
       } else if (type > 5.5 && type < 6.5) {             // lumières cyan (circuits, anneaux)
         couleur = vec3(0.5, 0.75, 1.0);
         alpha = ndv > 0.0 ? 1.15 : 0.12;
