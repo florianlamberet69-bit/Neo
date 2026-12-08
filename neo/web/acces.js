@@ -1,9 +1,13 @@
 // Accès à distance : mot de passe et appareils connectés (bouton 🔐 de l'en-tête).
 // Chargé en premier : si la connexion d'un appareil a été retirée, toute la page repart vers /connexion.
 (() => {
+  // Chaque page ouverte a son identifiant : Néo sait ainsi où jouer sa voix (cet appareil ou le PC)
+  window.NEO_PAGE = (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
   const fetchOrigine = window.fetch.bind(window);
-  window.fetch = async (...args) => {
-    const r = await fetchOrigine(...args);
+  window.fetch = async (ressource, options = {}) => {
+    const entetes = new Headers(options.headers || {});
+    entetes.set("X-Neo-Page", window.NEO_PAGE);
+    const r = await fetchOrigine(ressource, { ...options, headers: entetes });
     if (r.status === 401 && !location.pathname.startsWith("/connexion")) location.replace("/connexion");
     return r;
   };

@@ -15,7 +15,7 @@ from pathlib import Path
 import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory
 
-from neo import acces, apprentissage_voix, conteur, developpeur, mode_vocal, sortie_audio
+from neo import acces, apprentissage_voix, conteur, ecoute_appareil, developpeur, mode_vocal, sortie_audio
 from neo import (agenda, agents, assistant, cerveau, chrono, config, orchestrateur, consommation, deepgram, discussions, elevenlabs, evenements, fiches,
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
@@ -34,6 +34,7 @@ app = Flask(__name__, static_folder=None)
 app.json.sort_keys = False               # garde l'ordre des sous-onglets et des totaux
 app.config["MAX_CONTENT_LENGTH"] = 21 * 1024 * 1024   # un fichier de 15 Mo fait ~20 Mo une fois encodé
 _pages = []                              # une "boîte aux lettres" par fenêtre ouverte
+_pages_ouvertes = collections.Counter()  # identifiant de page → nombre de canaux /flux ouverts
 _pages_verrou = threading.Lock()
 _occupe = threading.Lock()               # Néo ne traite qu'une demande à la fois
 _historique = memoire.charger_historique()
@@ -798,8 +799,11 @@ def historique():
 def flux():
     """Canal ouvert en permanence : le serveur y envoie les annonces dès qu'elles arrivent."""
     boite = queue.Queue()
+    page = _page(request.args.get("page"))
     with _pages_verrou:
         _pages.append(boite)
+        if page:
+            _pages_ouvertes[page] += 1
 
     def envoyer():
         try:
@@ -811,6 +815,12 @@ def flux():
         finally:
             with _pages_verrou:
                 _pages.remove(boite)
+                if page:
+                    _pages_ouvertes[page] -= 1
+                    if _pages_ouvertes[page] <= 0:
+                        del _pages_ouvertes[page]
+            if page:
+                ecoute_appareil.fermer(page)
 
     return Response(envoyer(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache"})
 
@@ -824,8 +834,136 @@ def message():
         return jsonify(erreur="Néo réfléchit déjà, patiente un instant."), 409
     # Il répond à voix haute même si tu écris (config.REPONDRE_A_VOIX_ECRIT), sauf en mode discret
     vocal = (_micro_actif.is_set() or config.REPONDRE_A_VOIX_ECRIT) and not _discret.is_set()
-    threading.Thread(target=_traiter, args=(texte.strip(), vocal), daemon=True).start()
+    threading.Thread(target=_traiter_pour, args=(_cible_demande(), texte.strip(), vocal), daemon=True).start()
     return jsonify(ok=True)
+
+
+# --- La voix et le micro des appareils (téléphone, tablette, ou le PC quand Néo est en ligne) ---
+
+_FORMAT_PAGE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+_derniere_page = None                # serveur en ligne : la dernière page qui a parlé à Néo (pour ses annonces)
+
+
+def _page(valeur=None):
+    """L'identifiant de la page qui fait la demande (en-tête X-Neo-Page), s'il est valable."""
+    valeur = valeur if valeur is not None else request.headers.get("X-Neo-Page", "")
+    return valeur if _FORMAT_PAGE.match(valeur or "") else None
+
+
+def _page_ouverte(page):
+    with _pages_verrou:
+        return page in _pages_ouvertes
+
+
+voix.page_vivante = _page_ouverte
+
+
+def _cible_demande():
+    """Où répondre à voix haute : le haut-parleur du PC si la demande vient du PC lui-même, sinon l'appareil."""
+    global _derniere_page
+    if _depuis_le_pc():
+        return None
+    page = _page()
+    if page:
+        _derniere_page = page
+    return page
+
+
+def _cible_par_defaut():
+    """Entre deux demandes (rappels, alertes, histoires…) : le PC, ou en ligne la dernière page encore ouverte."""
+    if config.SUR_PC:
+        return None
+    return _derniere_page if _derniere_page and _page_ouverte(_derniere_page) else None
+
+
+def _traiter_pour(page, *args, **kwargs):
+    """_traiter, avec la voix jouée sur la page qui a fait la demande (None = haut-parleur du PC)."""
+    voix.choisir_cible(page)
+    try:
+        _traiter(*args, **kwargs)
+    finally:
+        voix.choisir_cible(_cible_par_defaut())
+
+
+@app.post("/ecoute/son")
+def ecoute_son():
+    """Un paquet de son du micro de l'appareil (µ-law 16 kHz, en base64), environ toutes les 250 ms."""
+    global _derniere_page
+    page = _page()
+    son = (request.get_json(silent=True) or {}).get("son")
+    if not page or not isinstance(son, str) or len(son) > 200_000:
+        return jsonify(erreur="Paquet invalide."), 400
+    try:
+        donnees = base64.b64decode(son, validate=True)
+    except (binascii.Error, ValueError):
+        return jsonify(erreur="Paquet invalide."), 400
+    _derniere_page = page
+    try:
+        ecoute_appareil.recevoir(page, donnees)
+    except Exception as e:
+        return jsonify(erreur=f"Écoute impossible : {str(e)[:150]}"), 503
+    return jsonify(ok=True)
+
+
+@app.post("/ecoute/fin")
+def ecoute_fin():
+    page = _page()
+    if page:
+        ecoute_appareil.fermer(page)
+    return jsonify(ok=True)
+
+
+@app.post("/voix/fini")
+def voix_fini():
+    identifiant = (request.get_json(silent=True) or {}).get("id")
+    if isinstance(identifiant, str):
+        voix.lecture_finie(identifiant)
+    return jsonify(ok=True)
+
+
+def _phrase_appareil(page, texte, confiance):
+    """Une phrase entendue par le micro d'un appareil. Pendant que Néo parle, seul « stop » (ou une vraie
+    phrase à toi, pas l'écho de sa voix) le coupe ; « c'est bon merci » coupe le micro de l'appareil."""
+    deja_dit = voix.texte_recent()
+    if voix.parle() or _occupe.locked():
+        if est_stop(texte, deja_dit):
+            interrompre()
+            texte = demande_apres_stop(texte, deja_dit)
+            if not texte:
+                return
+        elif paroles_par_dessus(texte, deja_dit):
+            interrompre()
+            evenements.emettre("avertissement", message="✋ Je t'écoute.")
+        else:
+            journal_vocal.noter(f"APPAREIL ignoré (écho probable) : {texte}")
+            return
+        fin = time.monotonic() + 4
+        while (voix.parle() or _occupe.locked()) and time.monotonic() < fin:
+            time.sleep(0.05)
+    if est_fin_conversation(texte):
+        evenements.emettre("ecoute_appareil_fin", page=page)
+        evenements.emettre("message_utilisateur", texte=texte, vocal=True)
+        if _occupe.acquire(timeout=3):
+            try:
+                voix.choisir_cible(page)
+                voix.dire(random.choice(["D'accord, à plus tard !", "Ça marche, à tout à l'heure !",
+                                         "Très bien, je reste dans le coin."]))
+                voix.attendre_fin()
+            finally:
+                voix.choisir_cible(_cible_par_defaut())
+                evenements.emettre("etat", etat="ecoute" if _micro_actif.is_set() else "veille")
+                _occupe.release()
+        return
+    if not _occupe.acquire(timeout=3):
+        evenements.emettre("avertissement", message="Néo réfléchit déjà, patiente un instant.")
+        return
+    note = None
+    if confiance is not None and confiance < config.CONFIANCE_MIN_CONVERSATION:
+        note = "[Transcription vocale peu sûre : si la demande semble bizarre, demande de reformuler.]"
+    _traiter_pour(page, texte, True, note)
+
+
+ecoute_appareil.sur_phrase = _phrase_appareil
 
 
 # --- Le réveil : Néo te salue, micro coupé ---
@@ -1100,7 +1238,8 @@ def _traiter(texte, vocal=None, note=None, feu_vert=None, annulation=None):
         if demarre.is_set():
             parole_directe.activer(False)
             voix.fin_reponse()              # la vitesse « pour cette réponse » revient à la normale
-            evenements.emettre("etat", etat="ecoute" if _micro_actif.is_set() else "veille")
+            evenements.emettre("etat", etat="ecoute" if (_micro_actif.is_set() or ecoute_appareil.actives())
+                               else "veille")
         _occupe.release()
 
 

@@ -132,6 +132,29 @@ _en_cours = ""                # la phrase que Néo est en train de dire (pour re
 _recents = collections.deque(maxlen=10)   # (moment, phrase) : ce qu'il vient de dire
 
 
+# --- Où Néo parle : le haut-parleur du PC (None) ou un appareil (identifiant de sa page) ---
+_cible = None
+_lectures_finies = {}          # identifiant de lecture → Event, posé quand l'appareil a fini de jouer
+page_vivante = lambda page: True   # branché par le serveur : la page est-elle encore ouverte ?
+
+
+def choisir_cible(page):
+    """Les prochaines phrases seront jouées sur cette page (None = haut-parleur du PC)."""
+    global _cible
+    _cible = page or None
+
+
+def cible():
+    return _cible
+
+
+def lecture_finie(identifiant):
+    """L'appareil prévient qu'il a fini (ou arrêté) de jouer ce son."""
+    fin = _lectures_finies.get(identifiant)
+    if fin:
+        fin.set()
+
+
 def interrompre():
     """Néo se tait tout de suite : la phrase en cours s'arrête et celles en attente sont jetées."""
     global _generation, _pause_depuis
@@ -391,7 +414,7 @@ PAS_FLUX = 240                     # 10 ms de son à 24 000 mesures/s : le pas d
 
 def _flux_possible(texte):
     """Jouer cette phrase en flux ? Seulement si elle doit partir tout de suite et qu'elle n'est pas en cache."""
-    if not config.SUR_PC:
+    if not config.SUR_PC or _cible:
         return False
     if not getattr(config, "VOIX_EN_FLUX", False) or not texte or _en_cours or not _a_jouer.empty():
         return False
@@ -610,6 +633,48 @@ def _jouer_mp3(chemin, generation):
         winmm.mciSendStringW(f"close {alias}", None, 0, None)
 
 
+def _jouer_sur_appareil(texte, chemin, temporaire, generation):
+    """Le son est envoyé à la page de l'appareil (événement « voix_jouer ») ; on attend qu'elle ait fini."""
+    global _en_cours
+    page = _cible
+    if chemin == FLUX or not chemin:
+        try:
+            chemin, temporaire = _fabriquer_mp3(texte)
+        except Exception as erreur:
+            print(f"   (voix indisponible pour l'appareil : {erreur})")
+            return
+    _en_cours = texte
+    try:
+        lecture = _annoncer_lecture(chemin)
+        if not lecture:
+            return
+        taille = len(audio_lecture(lecture) or b"")
+        fin = _lectures_finies[lecture] = threading.Event()
+        evenements.emettre("voix_jouer", id=lecture, page=page)
+        limite = time.monotonic() + 6 + taille / 6000      # mp3 64 kbit/s = 8 ko/s : large marge si la page se tait
+        en_pause_ici = False
+        while not fin.wait(0.05):
+            if _perime(generation) or time.monotonic() > limite or not page_vivante(page):
+                evenements.emettre("voix_stop", id=lecture, page=page)
+                break
+            if _pause_depuis is not None and not en_pause_ici:
+                en_pause_ici = True
+                evenements.emettre("voix_pause", id=lecture, page=page)
+            elif _pause_depuis is None and en_pause_ici:
+                en_pause_ici = False
+                evenements.emettre("voix_reprise", id=lecture, page=page)
+        _lectures_finies.pop(lecture, None)
+        evenements.emettre("voix_fin", id=lecture)
+    finally:
+        _en_cours = ""
+        _recents.append((time.monotonic(), texte))     # (pour reconnaître son propre écho dans le micro)
+        if temporaire:
+            try:
+                os.remove(chemin)
+            except OSError:
+                pass
+
+
 def _parler_windows(texte, generation):
     """Fait parler la voix intégrée à Windows (fonctionne sans internet)."""
     script = (
@@ -633,6 +698,9 @@ def _parler_windows(texte, generation):
 def _dire_maintenant(texte, chemin, temporaire, generation):
     """Joue une phrase déjà fabriquée (ou la voix Windows si chemin est None)."""
     global _en_cours
+    if _cible:                          # la demande vient d'un appareil : c'est lui qui joue le son
+        _jouer_sur_appareil(texte, chemin, temporaire, generation)
+        return
     if not config.SUR_PC:               # serveur en ligne : pas de haut-parleur ici
         return
     _en_cours = texte
@@ -672,7 +740,7 @@ def _dire_maintenant(texte, chemin, temporaire, generation):
 def parler(texte):
     """Dit le texte à voix haute tout de suite (et attend la fin) : voix Edge si possible, sinon Windows."""
     texte = _nettoyer(texte)
-    if not texte or not config.SUR_PC:
+    if not texte or not (config.SUR_PC or _cible):
         return
     generation = _generation
     try:
@@ -705,7 +773,7 @@ def _fabricant():
             if _flux_possible(texte):
                 _a_jouer.put((FLUX, False, texte, affiche, sous_titre, generation))   # joué pendant qu'il arrive
                 continue
-            if texte and config.SUR_PC:
+            if texte and (config.SUR_PC or _cible):
                 try:
                     chemin, temporaire = _fabriquer_mp3(texte)
                 except Exception as erreur:

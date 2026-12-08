@@ -117,7 +117,7 @@ boutonLatence.addEventListener("click", async () => {
 });
 
 // --- Le canal d'annonces en direct venant de Python ---
-const flux = new EventSource("/flux");
+const flux = new EventSource("/flux?page=" + encodeURIComponent(window.NEO_PAGE || ""));
 // Le point à côté du logo : vert = en ligne, rouge = connexion perdue
 flux.onopen = () => {
   statut.title = "Système en ligne"; statut.className = "";
