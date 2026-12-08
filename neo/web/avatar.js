@@ -389,6 +389,96 @@
   // Les circuits : sur les tempes (dessinés à la main) et sur tout le visage (tirés au hasard, mais toujours les
   // mêmes) — des tracés à angles de 45° qui ne se croisent pas, avec un nœud au bout ; les deux côtés sont
   // identiques. Une impulsion les parcourt (plus vive quand Néo réfléchit ou parle), décalée d'un tracé à l'autre.
+  // Les circuits du cou : ils partent sous la mâchoire, descendent le long du cou, puis s'écartent vers les épaules
+  // ou descendent sur le torse (angles de 45°, un nœud au bout). Posés directement sur les points du scan (sur le
+  // buste, la carte de la peau est trop irrégulière). Les deux côtés sont identiques.
+  function chercheurPeau(peau, portee = 0.025) {     // donne le point de la peau devant (x, y) : le plus en avant tout près
+    const grille = new Map(), C = 0.03;
+    for (const q of peau) {
+      const cle = Math.floor(q[0][0] / C) + "," + Math.floor(q[0][1] / C);
+      if (!grille.has(cle)) grille.set(cle, []);
+      grille.get(cle).push(q);
+    }
+    return (x, y) => {
+      let mieux = null, dm = 0;
+      const i = Math.floor(x / C), j = Math.floor(y / C);
+      for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+        for (const q of grille.get((i + di) + "," + (j + dj)) || []) {
+          const d = Math.hypot(q[0][0] - x, q[0][1] - y);
+          if (d < portee && (!mieux || q[0][2] - 3 * d > mieux[0][2] - 3 * dm)) { mieux = q; dm = d; }
+        }
+      }
+      return mieux;
+    };
+  }
+  // Le contour du nez : l'aile (de haut en bas, en s'arrondissant), la base jusqu'à la columelle, et un trait
+  // discret sur chaque flanc de l'arête. Type 6.46 (même lumière que le relief des oreilles) ; valeur 0 = trait
+  // net, 1 = trait discret.
+  function contourNez(peau) {
+    if (!peau.length) return;
+    const surPeau = chercheurPeau(peau, 0.018);
+    const lignes = [
+      [0, [[0.058, -0.215], [0.085, -0.24], [0.102, -0.27], [0.106, -0.3], [0.094, -0.322], [0.072, -0.334]]],
+      [1, [[0.036, -0.03], [0.042, -0.09], [0.048, -0.15], [0.054, -0.2]]],
+    ];
+    for (const cote of [-1, 1]) {
+      for (const [valeur, ligne] of lignes) {
+        for (let m = 0; m + 1 < ligne.length; m++) {
+          const [x1, y1] = ligne[m], [x2, y2] = ligne[m + 1], n = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 0.0022);
+          for (let j = 0; j < n; j++) {
+            const t = j / n, q = surPeau(cote * (x1 + (x2 - x1) * t), y1 + (y2 - y1) * t);
+            if (q) ajouter(q[0].map((c, d) => c + q[1][d] * 0.004), q[1], 6.46, valeur);
+          }
+        }
+      }
+    }
+  }
+  function circuitsCou(peau) {
+    if (!peau.length) return;
+    const surPeau = chercheurPeau(peau);
+    const hasard = hasardFixe(404);
+    const traces = [];
+    for (let i = 0; i < 7; i++) {
+      const x0 = 0.035 + i * 0.032, y0 = -0.8 - 0.012 * i;          // sous la mâchoire, côte à côte
+      const yCoude = -1.08 - i * 0.025;                              // ils descendent le cou, puis tournent
+      const t = [[x0, y0], [x0, yCoude]];
+      if (i % 2 === 0) {                                             // vers l'épaule
+        const ecart = 0.16 + i * 0.05;
+        t.push([x0 + ecart, yCoude - ecart * 0.55], [x0 + ecart + 0.18 + 0.03 * i, yCoude - ecart * 0.55 - 0.03]);
+      } else {                                                       // sur le torse
+        const ecart = 0.06 + i * 0.025;
+        t.push([x0 + ecart, yCoude - ecart], [x0 + ecart, -1.62 + 0.02 * i]);
+        if (i === 3) t.push([x0 + ecart + 0.07, -1.69]);
+      }
+      traces.push(t);
+    }
+    for (let i = 0; i < 4; i++) {                                    // de petites dérivations sur le torse
+      const x = 0.12 + i * 0.09, y = -1.3 - 0.06 * i;
+      traces.push([[x, y], [x + 0.05, y - 0.05], [x + 0.05, y - 0.16]]);
+    }
+    for (const cote of [-1, 1]) {
+      for (const [k, trace] of traces.entries()) {
+        const depart = ((k * 0.37) % 1) + 2 * (k % 4);               // (le départ de l'impulsion, et sa couleur)
+        const longueurs = trace.slice(1).map((q, m) => Math.hypot(q[0] - trace[m][0], q[1] - trace[m][1]));
+        const total = longueurs.reduce((a, b) => a + b, 0);
+        let fait = 0;
+        for (let m = 0; m + 1 < trace.length; m++) {
+          const [x1, y1] = trace[m], [x2, y2] = trace[m + 1], n = Math.ceil(longueurs[m] / 0.0025);
+          for (let j = 0; j < n; j++) {
+            const tt = j / n, q = surPeau(cote * (x1 + (x2 - x1) * tt), y1 + (y2 - y1) * tt);
+            if (q) ajouter(q[0].map((c, d) => c + q[1][d] * 0.007), q[1], 6.1, depart + ((fait + longueurs[m] * tt) / total) * 0.6);
+          }
+          fait += longueurs[m];
+        }
+        const [xf, yf] = trace[trace.length - 1];
+        for (let j = 0; j < 16; j++) {
+          const th = (j / 16) * 2 * Math.PI, q = surPeau(cote * (xf + 0.009 * Math.cos(th)), yf + 0.009 * Math.sin(th));
+          if (q) ajouter(q[0].map((c, d) => c + q[1][d] * 0.007), q[1], 6.13, depart);
+        }
+      }
+    }
+    hasard();
+  }
   function circuitsTempes() {
     const hasard = hasardFixe(2026);
     const occupe = new Set();
@@ -400,11 +490,13 @@
     };
     const traces = CIRCUITS.map((t) => t.map(([a, y]) => [a, y]));
     traces.forEach(marquer);
-    for (let essais = 0; essais < 12000 && traces.length < CIRCUITS.length + 95; essais++) {
-      // (4 fois sur 10 sur le front, sinon partout : le tour du visage, les joues, la mâchoire)
-      const surFront = hasard() < 0.4;
+    // (au hasard : pas au milieu du visage — sous les yeux, le long du nez, autour de la bouche — ni au milieu du front)
+    const libre = (a, y) => circuitLibre(a, y) && !(a < 0.5 && y < 0.02 && y > -0.78) && !(a < 0.32 && y > 0.14);
+    for (let essais = 0; essais < 12000 && traces.length < CIRCUITS.length + 72; essais++) {
+      // (1 fois sur 8 sur le front, sinon le tour du visage, les joues, la mâchoire)
+      const surFront = hasard() < 0.12;
       let a = surFront ? 0.03 + hasard() * 0.95 : 0.04 + hasard() * 1.36, y = surFront ? 0.14 + hasard() * 0.34 : -1.0 + hasard() * 1.38;
-      if (!circuitLibre(a, y) || occupe.has(caseDe(a, y))) continue;
+      if (!libre(a, y) || occupe.has(caseDe(a, y))) continue;
       const trace = [[a, y]];
       let dir = Math.floor(hasard() * 8);
       const nb = 2 + Math.floor(hasard() * 3);
@@ -414,7 +506,7 @@
         let bon = true;
         for (let t = 0.2; t <= 1.001 && bon; t += 0.1) {
           const ta = a + (na - a) * t, ty = y + (ny - y) * t;
-          if (!circuitLibre(ta, ty) || occupe.has(caseDe(ta, ty))) bon = false;
+          if (!libre(ta, ty) || occupe.has(caseDe(ta, ty))) bon = false;
         }
         if (!bon) break;
         a = na; y = ny;
@@ -436,6 +528,8 @@
     let i = 0;
     const autourBouche = [];                                         // (pour poser le contour des lèvres sur la peau)
     const autourOreilles = [];                                       // (pour dessiner l'ourlet des oreilles)
+    const autourCou = [];                                            // (pour poser les circuits du cou, des épaules et du torse)
+    const autourNez = [];                                            // (pour dessiner le contour du nez)
     for (const s of scan) {
       const [x, y, z] = s.p;
       const morceau = eclat(s.p);                                     // le crâne qui part en morceaux
@@ -456,6 +550,8 @@
       ajouter(s.p, s.n, s.genre + levre, machoire);
       if (z > 0.5 && Math.abs(x) < 0.27 && y < -0.33 && y > -0.68) autourBouche.push([s.p, s.n, machoire]);
       if (Math.abs(x) > 0.56 && Math.abs(y + 0.15) < 0.3 && Math.abs(z + 0.2) < 0.32) autourOreilles.push([s.p, s.n]);
+      if (y < -0.72 && s.n[2] > -0.25) autourCou.push([s.p, s.n]);
+      if (z > 0.4 && Math.abs(x) < 0.2 && y < 0.0 && y > -0.4) autourNez.push([s.p, s.n]);
       if (z < -0.35 && x < 0.25 && y > -0.7 && y < 0.5 && Math.random() < 0.05) ajouter(s.p, s.n, 3, Math.random());
       if (++i % 6000 === 0) yield;
     }
@@ -464,7 +560,9 @@
     contourLevres(autourBouche);
     interieurBouche(autourBouche);
     reliefOreilles(autourOreilles);
+    contourNez(autourNez);
     circuitsTempes();
+    circuitsCou(autourCou);
     yield;
     // b) Le cerveau, l'anneau
     yield* cortex();
@@ -732,9 +830,9 @@
     const vec3 PEAU_LUMIERE = vec3(0.58, 0.78, 1.0);   // … bleu lavande là où la lumière la touche
     const vec3 LAVANDE = vec3(0.80, 0.70, 1.0);
     float hasard(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
-    vec3 couleurCircuit(float k) {                    // cyan, lilas, rose, or (les couleurs du cerveau et de l'anneau)
+    vec3 couleurCircuit(float k) {                    // cyan, turquoise, bleu glacier, or : à l'opposé du violet de la peau
       k = mod(k, 4.0);
-      vec3 c0 = vec3(0.4, 0.95, 1.0), c1 = vec3(0.78, 0.5, 1.0), c2 = vec3(1.0, 0.42, 0.8), c3 = vec3(1.0, 0.82, 0.5);
+      vec3 c0 = vec3(0.2, 0.95, 1.0), c1 = vec3(0.15, 1.0, 0.78), c2 = vec3(0.5, 0.82, 1.0), c3 = vec3(1.0, 0.8, 0.4);
       vec3 a = k < 1.0 ? c0 : k < 2.0 ? c1 : k < 3.0 ? c2 : c3;
       vec3 b = k < 1.0 ? c1 : k < 2.0 ? c2 : k < 3.0 ? c3 : c0;
       return mix(a, b, smoothstep(0.0, 1.0, fract(k)));
@@ -755,6 +853,10 @@
         // l'électricité crépite : le tracé tremble un instant au passage de l'impulsion
         float instantC = floor(uTemps * 38.0);
         p += (vec3(hasard(vec3(instantC, g * 517.0, 1.0)), hasard(vec3(instantC, g * 517.0, 2.0)), 0.0) - vec3(0.5, 0.5, 0.0)) * 0.006 * tete;
+        corps = smoothstep(-0.98, -1.3, aPos.y);                          // (sur le buste : ils suivent le buste, comme la peau)
+        p.y += uRespire * 0.022 * corps;
+        p.z += uRespire * 0.018 * corps * smoothstep(-0.6, 0.1, aPos.z);
+        p.x *= 1.0 + uRespire * 0.012 * corps;
       }
       if (type < 2.5) {
         corps = smoothstep(-0.98, -1.3, aPos.y);
@@ -997,7 +1099,7 @@
         couleur = mix(couleur, LAVANDE, 0.5 * (arete + front + menton) + 0.8 * gloss);
         float narines = smoothstep(0.2, 0.1, abs(aPos.x)) * smoothstep(0.1, 0.03, abs(aPos.y + 0.3)) * step(0.4, aPos.z);
         float sousOeil = exp(-pow((abs(aPos.x) - 0.234) / 0.1, 2.0) - pow((aPos.y + 0.1) / 0.035, 2.0)) * step(0.35, aPos.z);
-        float lum = 0.03 + 0.24 * cle + (0.6 * pow(bord, 3.0) + 1.1 * smoothstep(0.85, 0.97, bord)) * (1.0 - 0.45 * narines) * (1.0 - 0.6 * sousOeil);   // intérieur sombre, contour net
+        float lum = 0.045 + 0.34 * cle + (0.6 * pow(bord, 3.0) + 1.1 * smoothstep(0.85, 0.97, bord)) * (1.0 - 0.45 * narines) * (1.0 - 0.6 * sousOeil);   // intérieur sombre, contour net
         lum += 0.07 * narines;                                            // (les narines : une ombre douce, pas deux trous)
         lum *= 1.0 + 0.3 * teinteLevres;
         lum *= (1.0 + 0.45 * pommette + 0.5 * arete + 0.25 * front + 0.35 * menton + 1.2 * gloss) * (1.0 - 0.45 * sillonNez) * (1.0 - 0.3 * orbite) * (1.0 - 0.25 * tempe);
@@ -1008,7 +1110,7 @@
         lum *= 1.0 + 0.7 * tendon * (0.2 + tire);
         // les oreilles : un modelé doux plutôt qu'un anneau lumineux
         float oreille = smoothstep(0.55, 0.66, abs(aPos.x)) * exp(-pow((aPos.y + 0.15) / 0.22, 2.0) - pow((aPos.z + 0.2) / 0.24, 2.0)) * (1.0 - corps);
-        lum = mix(lum, 0.05 + 0.32 * cle + 0.4 * pow(bord, 2.4), 0.6 * oreille);
+        lum = mix(lum, 0.04 + 0.36 * cle + 0.7 * pow(bord, 2.6), 0.75 * oreille);
         if (aPos.z > 0.45) {                                              // le relief de la bouche (mesuré sur le scan)
           float ax = abs(aPos.x);
           float jonction = exp(-pow((aPos.y + 0.495 + 1.65 * aPos.x * aPos.x) / 0.013, 2.0)) * (1.0 - smoothstep(0.13, 0.19, ax));
@@ -1016,10 +1118,11 @@
           float philtrum = exp(-pow((ax - 0.035) / 0.012, 2.0)) * smoothstep(-0.41, -0.37, aPos.y) * (1.0 - smoothstep(-0.34, -0.31, aPos.y));
           lum *= (1.0 - 0.8 * jonction) * (1.0 - 0.35 * sousLevre) * (1.0 + 0.35 * philtrum);
         }
-        if (type > 0.5 && type < 1.5 && !traitLevres) lum *= 0.7;        // méridiens un peu plus discrets (la grille se lit dans les deux sens)
+        if (type > 0.5 && type < 1.5 && !traitLevres) lum *= 0.95;        // méridiens un peu plus discrets (la grille se lit dans les deux sens)
         if (type > 1.5) lum *= 0.25 + 0.55 * step(0.93, fract(hasard(p) + uTemps * 0.15));   // poussière qui scintille (discrète)
         float flux = smoothstep(0.82, 1.0, fract(p.y * 2.2 - uTemps * 0.35)); // une onde de lumière qui parcourt la tête
         lum *= 1.0 + 0.45 * flux;
+        lum = pow(max(lum, 0.0), 1.1) * 1.4;                            // (plus de contraste : des lignes plus nettes)
         if (ndv < 0.0) lum *= 0.22;                                       // l'arrière, vu à travers
         if (traitLevres) {                                                // le contour des lèvres : un trait fin, rosé
           couleur = vec3(0.9, 0.6, 1.0);
@@ -1040,17 +1143,19 @@
       } else if (type > 6.05 && type < 6.15) {           // les circuits des tempes : une impulsion qui court
         float eveil = 0.35 + 0.65 * max(uActivite, uVoix);
         float teinte = floor(g * 0.5) + 0.5 + 0.5 * sin(uTemps * 0.25 + floor(g * 0.5) * 1.7);   // (elle glisse vers la suivante)
-        vec3 vive = couleurCircuit(teinte);
+        vec3 vive = mix(couleurCircuit(teinte), LAVANDE, 0.35);              // (adoucie : en accord avec la peau)
         float crepite = 0.6 + 0.4 * hasard(vec3(floor(uTemps * 26.0), g * 311.0, 4.0));
         float etincelle = step(0.997, hasard(vec3(floor(uTemps * 9.0), floor(g * 45.0), 3.0)));   // un arc, de temps en temps
-        couleur = mix(mix(vec3(0.5, 0.42, 1.0), vive, 0.4), vive, min(1.0, traine * 1.6 + etincelle));   // (chaque tracé a sa teinte)
-        couleur = mix(couleur, vec3(0.95, 0.98, 1.0), 0.45 * tete);           // (la tête de l'impulsion : presque blanche)
-        if (type > 6.12) alpha = 0.1 + 0.22 * eveil * (0.5 + 0.5 * sin(uTemps * 2.0 + g * 20.0)) + 1.8 * tete * eveil;   // le nœud s'allume à l'arrivée
-        else alpha = 0.11 + ((0.75 * traine + 1.9 * tete) * crepite + 0.9 * etincelle) * eveil;
+        couleur = mix(mix(vec3(0.1, 0.72, 0.95), vive, 0.45), vive, min(1.0, traine * 1.6 + etincelle));   // (chaque tracé a sa teinte)
+        couleur = mix(couleur, vec3(0.95, 0.98, 1.0), 0.3 * tete);           // (la tête de l'impulsion : presque blanche)
+        if (type > 6.12) alpha = 0.06 + 0.13 * eveil * (0.5 + 0.5 * sin(uTemps * 2.0 + g * 20.0)) + 1.1 * tete * eveil;   // le nœud s'allume à l'arrivée
+        else alpha = 0.075 + ((0.45 * traine + 1.15 * tete) * crepite + 0.6 * etincelle) * eveil;
         alpha = alpha * (ndv > 0.0 ? 1.0 : 0.04) + 0.3 * scan;
+        alpha *= smoothstep(-1.85, -1.4, aPos.y) * (1.0 - step(aPos.y, -1.0) * smoothstep(0.75, 1.1, abs(aPos.x)));   // (le buste s'efface)
       } else if (type > 6.42 && type < 6.48) {           // le relief des oreilles : l'ourlet net, le pli intérieur discret
-        couleur = mix(vec3(0.72, 0.62, 1.0), vec3(0.55, 0.45, 0.95), g);
-        alpha = (ndv > -0.15 ? 1.0 : 0.08) * (g < 0.5 ? 0.16 : 0.09) * (0.55 + 0.45 * cle + 0.6 * pow(bord, 2.0)) + 0.3 * scan;
+        couleur = mix(vec3(0.78, 0.7, 1.0), vec3(0.58, 0.48, 0.98), g);
+        bool nez = type > 6.455;
+        alpha = (ndv > -0.15 ? 1.0 : 0.08) * (g < 0.5 ? (nez ? 0.2 : 0.45) : (nez ? 0.07 : 0.22)) * (0.55 + 0.45 * cle + 0.6 * pow(bord, 2.0)) + 0.3 * scan;
       } else if (type > 5.5 && type < 6.5) {             // lumières cyan (circuits, anneaux)
         couleur = vec3(0.5, 0.75, 1.0);
         alpha = ndv > 0.0 ? 1.15 : 0.12;
