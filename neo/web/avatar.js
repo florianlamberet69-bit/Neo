@@ -41,6 +41,16 @@
     donnees.set([p[0], p[1], p[2], n[0], n[1], n[2], type, valeur], nbPoints * PAR_POINT);
     nbPoints++;
   }
+  // Les lignes du scan, tracées en continu (de fins segments) par-dessus les points : des traits nets
+  const MAX_LIGNES = 600000, donneesLignes = new Float32Array(MAX_LIGNES * PAR_POINT);
+  let nbLignes = 0;
+  function ajouterSegment(a, b) {                                   // a, b : [p, n, type, valeur]
+    if (nbLignes + 2 > MAX_LIGNES) return;
+    for (const [q, n, type, valeur] of [a, b]) {
+      donneesLignes.set([q[0], q[1], q[2], n[0], n[1], n[2], type, valeur], nbLignes * PAR_POINT);
+      nbLignes++;
+    }
+  }
 
   // ---------- 2. La forme de la tête : une carte « rayon selon (hauteur, angle) », tirée du scan ----------
   // Elle sert à poser le casque, les circuits et l'arceau exactement sur la vraie tête.
@@ -521,7 +531,13 @@
     for (const cote of [-1, 1]) traces.forEach((trace, i) => dessinerCircuit(trace, cote, departs[i]));
   }
   // ---------- 4. La fabrication (petit à petit : la tête se matérialise) ----------
-  function* fabriquer(scan) {
+  function infoPeau(s) {                                             // [type, valeur] d'un point de peau du scan
+    const [bx, by, bz] = s.brut;                                    // la mâchoire, repérée sur le scan d'origine
+    const machoire = lisse(-0.53, -0.59, by) * (1 - lisse(-0.88, -1.02, by)) * lisse(0.1, 0.35, bz) * (1 - lisse(0.3, 0.5, Math.abs(bx)));
+    const levre = Math.hypot(bx / 0.2, (by + 0.555) / 0.07) < 1 && bz > 0.6 ? 0.3 : 0;   // les lèvres
+    return [s.genre + levre + 0.099 * (s.creux || 0), machoire];
+  }
+  function* fabriquer(scan, lignes = []) {
     construireCarte(scan);
     yield;
     // a) La peau : lignes de scan et poussière
@@ -544,10 +560,8 @@
       }
       if (morceau && morceau.fissure) ajouter(s.p, s.n, 15.3, 0);     // une fissure qui court sur le crâne
       if (dansOeil(s.p)) continue;                                   // (la place des globes oculaires)
-      const [bx, by, bz] = s.brut;                                    // la mâchoire, repérée sur le scan d'origine
-      const machoire = lisse(-0.53, -0.59, by) * (1 - lisse(-0.88, -1.02, by)) * lisse(0.1, 0.35, bz) * (1 - lisse(0.3, 0.5, Math.abs(bx)));
-      const levre = Math.hypot(bx / 0.2, (by + 0.555) / 0.07) < 1 && bz > 0.6 ? 0.3 : 0;   // les lèvres
-      ajouter(s.p, s.n, s.genre + levre, machoire);
+      const [type, machoire] = infoPeau(s);
+      ajouter(s.p, s.n, type, machoire);
       if (z > 0.5 && Math.abs(x) < 0.27 && y < -0.33 && y > -0.68) autourBouche.push([s.p, s.n, machoire]);
       if (Math.abs(x) > 0.56 && Math.abs(y + 0.15) < 0.3 && Math.abs(z + 0.2) < 0.32) autourOreilles.push([s.p, s.n]);
       if (y < -0.72 && s.n[2] > -0.25) autourCou.push([s.p, s.n]);
@@ -555,6 +569,14 @@
       if (z < -0.35 && x < 0.25 && y > -0.7 && y < 0.5 && Math.random() < 0.05) ajouter(s.p, s.n, 3, Math.random());
       if (++i % 6000 === 0) yield;
     }
+    for (const [a, b] of lignes) {                                  // les lignes continues (pas dans le crâne ouvert ni les yeux)
+      const ma = eclat(a.p), mb = eclat(b.p);
+      if (ma === "trou" || mb === "trou" || (ma && !ma.intact) || (mb && !mb.intact) || dansOeil(a.p) || dansOeil(b.p)) continue;
+      const [ta, va] = infoPeau(a), [tb, vb] = infoPeau(b);
+      ajouterSegment([a.p, a.n, ta, va], [b.p, b.n, tb, vb]);
+      if (++i % 6000 === 0) yield;
+    }
+    lignesPretes = true;
     globes();
     sourcils();
     contourLevres(autourBouche);
@@ -683,14 +705,29 @@
     for (let o = 0; o + 10 <= tampon.byteLength; o += 10) {
       const brut = [v.getInt16(o, true) / 1e4 - AXE_SCAN, v.getInt16(o + 2, true) / 1e4, v.getInt16(o + 4, true) / 1e4];
       if (brut[0] < 0) continue;                       // le scan n'est pas symétrique (une narine plus forte) :
-      const n = [v.getInt8(o + 6) / 127, v.getInt8(o + 7) / 127, v.getInt8(o + 8) / 127], genre = v.getUint8(o + 9);
-      scan.push({ p: feminiser(brut), brut, n, genre });
+      const n = [v.getInt8(o + 6) / 127, v.getInt8(o + 7) / 127, v.getInt8(o + 8) / 127], octet = v.getUint8(o + 9);
+      const genre = octet & 3, creux = (octet >> 2) / 63;   // (scan v2 : l'occlusion ambiante, 0 dehors … 1 au fond d'un creux)
+      scan.push({ p: feminiser(brut), brut, n, genre, creux });
       if (brut[0] > 0.0008) {                          // on garde la moitié droite et on la recopie en miroir
         const miroir = [-brut[0], brut[1], brut[2]];
-        scan.push({ p: feminiser(miroir), brut: miroir, n: [-n[0], n[1], n[2]], genre });
+        scan.push({ p: feminiser(miroir), brut: miroir, n: [-n[0], n[1], n[2]], genre, creux });
       }
     }
     return scan;
+  }
+  function lireLignes(tampon) {                        // des paires de points (mêmes enregistrements que le scan)
+    const v = new DataView(tampon), lignes = [];
+    const lire = (o, miroir) => {
+      const x = v.getInt16(o, true) / 1e4 - AXE_SCAN, octet = v.getUint8(o + 9);
+      const brut = [miroir ? -x : x, v.getInt16(o + 2, true) / 1e4, v.getInt16(o + 4, true) / 1e4];
+      const n = [(miroir ? -1 : 1) * v.getInt8(o + 6) / 127, v.getInt8(o + 7) / 127, v.getInt8(o + 8) / 127];
+      return { p: feminiser(brut), brut, n, genre: octet & 3, creux: (octet >> 2) / 63 };
+    };
+    for (let o = 0; o + 20 <= tampon.byteLength; o += 20) {
+      lignes.push([lire(o, false), lire(o + 10, false)]);
+      if (v.getInt16(o, true) / 1e4 - AXE_SCAN > 0.0008 || v.getInt16(o + 10, true) / 1e4 - AXE_SCAN > 0.0008) lignes.push([lire(o, true), lire(o + 10, true)]);
+    }
+    return lignes;
   }
 
   // Les yeux : de vrais globes oculaires, posés dans l'ouverture des yeux du scan (mesurée : x 0,10 → 0,28 ;
@@ -807,7 +844,8 @@
     uniform vec2 uRegard;
     uniform float uSourcil, uSourire, uVoix, uLevres;
     uniform vec3 uGlobe;
-    uniform float uPasse;
+    uniform float uPasse, uLigne;
+    varying float vLigne;
     uniform vec3 uTeinte, uOeil;
     uniform mat3 uRotCorps;                 // le buste tourne moins que la tête
     uniform float uRespire, uMiClos, uGlitch, uEcart, uLumiere, uPupille;
@@ -1079,6 +1117,8 @@
         }
       } else if (type < 2.5) {                            // la peau : lignes de scan lumineuses
         float levre = step(0.2, fract(type));
+        float frT = fract(type);
+        float creux = frT < 0.2 ? frT / 0.099 : (frT > 0.29 && frT < 0.45 ? (frT - 0.3) / 0.099 : 0.0);   // (scan v2 : l'occlusion)
         bool traitLevres = abs(type - 0.655) < 0.01;                  // (0.65 bord extérieur, 0.66 bord intérieur)
         couleur = mix(PEAU_OMBRE, PEAU_LUMIERE, 0.65 * cle * (1.0 - 0.6 * corps));   // violet dans l'ombre, lavande dans la lumière
         couleur = mix(couleur, ROSE_LISERE, rose);
@@ -1122,6 +1162,9 @@
         if (type > 1.5) lum *= 0.25 + 0.55 * step(0.93, fract(hasard(p) + uTemps * 0.15));   // poussière qui scintille (discrète)
         float flux = smoothstep(0.82, 1.0, fract(p.y * 2.2 - uTemps * 0.35)); // une onde de lumière qui parcourt la tête
         lum *= 1.0 + 0.45 * flux;
+        lum *= 1.0 - 0.6 * smoothstep(0.08, 0.75, creux);                // les creux (narines, coins des yeux, oreilles, sous le menton)
+        float reflet = pow(max(dot(nw, normalize(normalize(vec3(-0.5, 0.45, 0.75)) + vers)), 0.0), 26.0);
+        lum += 0.11 * reflet * (1.0 - corps) * (1.0 - creux);            // un reflet doux (front, arête du nez, pommettes)
         lum = pow(max(lum, 0.0), 1.1) * 1.4;                            // (plus de contraste : des lignes plus nettes)
         if (ndv < 0.0) lum *= 0.22;                                       // l'arrière, vu à travers
         if (traitLevres) {                                                // le contour des lèvres : un trait fin, rosé
@@ -1173,6 +1216,8 @@
       }
       if (parasite != 0.0) couleur = parasite > 0.0 ? vec3(1.0, 0.25, 0.7) : vec3(0.2, 0.7, 1.0);   // (bande parasitée)
       if (uGlitch > 0.001) alpha *= 1.0 - 0.5 * uGlitch * step(0.8, hasard(vec3(instant, bandeG, 3.0)));
+      if (uLigne > 0.5) alpha *= 0.5;                                  // (les lignes continues : fines, un peu moins fortes)
+      vLigne = uLigne;
       vCouleur = mix(couleur, uTeinte, uMelange) * alpha * uLumiere * uAmbiance;
       gl_PointSize = uTaille * (type > 15.5 ? 1.0 : type > 14.5 ? 1.3 : type > 3.5 && type < 4.5 ? 1.8 : type > 5.5 && type < 7.5 ? 1.35 : type > 13.5 ? 1.15 : type > 12.5 ? (aNorm.z > 0.5 ? 3.2 : 2.0) * (1.0 + 1.6 * min(1.0, foyer)) : type > 11.5 ? 0.85 : type > 10.5 ? (aPos.z > 0.5 ? 1.6 : 1.0) : type > 8.5 ? 0.8 : type < 2.5 ? 0.72 : 1.0) * (4.5 / clip.w);   // (la peau : des lignes fines et nettes)
       if (uPasse > 0.5) {                                 // passe de profondeur : seule la peau, en gros points, un peu reculée
@@ -1183,7 +1228,9 @@
   const FRAGMENTS = `
     precision mediump float;
     varying vec3 vCouleur;
+    varying float vLigne;
     void main() {
+      if (vLigne > 0.5) { gl_FragColor = vec4(vCouleur, max(vCouleur.r, max(vCouleur.g, vCouleur.b))); return; }   // (les lignes : un trait plein)
       vec2 d = gl_PointCoord - 0.5;
       float r = dot(d, d);
       if (r > 0.25) discard;
@@ -1203,18 +1250,20 @@
   gl.attachShader(programme, shader(gl.FRAGMENT_SHADER, FRAGMENTS));
   gl.linkProgram(programme);
   gl.useProgram(programme);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  const tamponLignesGL = gl.createBuffer();
+  let lignesPretes = false, lignesEnvoyees = 0;
+  const tamponPoints = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, tamponPoints);
   gl.bufferData(gl.ARRAY_BUFFER, donnees.byteLength, gl.DYNAMIC_DRAW);
   const attribut = (nom, taille, decalage) => {
     const a = gl.getAttribLocation(programme, nom);
     gl.enableVertexAttribArray(a);
     gl.vertexAttribPointer(a, taille, gl.FLOAT, false, PAR_POINT * 4, decalage);
   };
-  attribut("aPos", 3, 0);
-  attribut("aNorm", 3, 12);
-  attribut("aInfo", 2, 24);
+  const attributs = () => { attribut("aPos", 3, 0); attribut("aNorm", 3, 12); attribut("aInfo", 2, 24); };
+  attributs();
   const u = {};
-  for (const nom of ["uAmande", "uPupille", "uRotCorps", "uRespire", "uMiClos", "uGlitch", "uEcart", "uLumiere", "uEclairs", "uPV", "uRot", "uTemps", "uBouche", "uScan", "uTaille", "uFlotte", "uMelange", "uTeinte", "uOeil", "uRegard", "uPaupiere", "uYeux", "uActivite", "uGlobe", "uPasse", "uSourcil", "uSourire", "uVoix", "uLevres", "uCou", "uAmbiance"]) {
+  for (const nom of ["uAmande", "uPupille", "uRotCorps", "uRespire", "uMiClos", "uGlitch", "uEcart", "uLumiere", "uEclairs", "uPV", "uRot", "uTemps", "uBouche", "uScan", "uTaille", "uFlotte", "uMelange", "uTeinte", "uOeil", "uRegard", "uPaupiere", "uYeux", "uActivite", "uGlobe", "uPasse", "uSourcil", "uSourire", "uVoix", "uLevres", "uCou", "uAmbiance", "uLigne"]) {
     u[nom] = gl.getUniformLocation(programme, nom);
   }
   gl.enable(gl.DEPTH_TEST);              // la peau cache ce qui est derrière elle (passe de profondeur)
@@ -1279,9 +1328,13 @@
   }
   lireSouvenirs();
   setInterval(lireSouvenirs, 45000);
-  fetch(toile.dataset.scan || "/avatar-tete.bin")
-    .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
-    .then((tampon) => { fabrique = fabriquer(lireScan(tampon)); })
+  const fichierScan = toile.dataset.scan || "/avatar-tete.bin";
+  const fichierLignes = fichierScan.replace("avatar-tete", "avatar-lignes");
+  Promise.all([
+    fetch(fichierScan).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }),
+    fetch(fichierLignes).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),   // (sans lignes : les points seuls)
+  ])
+    .then(([tampon, tamponLignes]) => { fabrique = fabriquer(lireScan(tampon), tamponLignes ? lireLignes(tamponLignes) : []); })
     .catch(() => { /* (scan introuvable : pas d'avatar) */ });
 
   // Au repos, la tête ne bouge pas : légèrement de trois quarts, ou là où tu l'as laissée à la souris
@@ -1916,6 +1969,16 @@
     gl.drawArrays(gl.POINTS, 0, dejaEnvoyes);
     gl.colorMask(true, true, true, true); gl.depthMask(false); gl.depthFunc(gl.LEQUAL); gl.uniform1f(u.uPasse, 0);
     gl.drawArrays(gl.POINTS, 0, dejaEnvoyes);
+    if (lignesPretes && nbLignes) {                                   // 3) les lignes continues, par-dessus
+      gl.bindBuffer(gl.ARRAY_BUFFER, tamponLignesGL);
+      if (lignesEnvoyees !== nbLignes) { gl.bufferData(gl.ARRAY_BUFFER, donneesLignes.subarray(0, nbLignes * PAR_POINT), gl.STATIC_DRAW); lignesEnvoyees = nbLignes; }
+      attributs();
+      gl.uniform1f(u.uLigne, 1);
+      gl.drawArrays(gl.LINES, 0, nbLignes);
+      gl.uniform1f(u.uLigne, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, tamponPoints);
+      attributs();
+    }
     if (FIGE !== null && fabricationFinie) { document.title = `avatar-pret points:${nbPoints}`; return; }
     requestAnimationFrame(image);
   }

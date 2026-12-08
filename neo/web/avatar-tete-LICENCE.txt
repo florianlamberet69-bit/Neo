@@ -6,5 +6,6 @@ Based on a work at www.triplegangers.com.
 Permissions beyond the scope of this license may be available at http://www.ir-ltd.net/
 
 Source : dépôt three.js, examples/models/gltf/LeePerrySmith/LeePerrySmith.glb
-Modification : le maillage a été converti en lignes de scan et en points (avatar-tete.bin)
+Modification : le maillage a été lissé puis converti en lignes de scan et en points (avatar-tete.bin,
+avatar-lignes.bin ; outil : neo/outils/convertir_scan.py)
 pour l'affichage holographique de Néo.
