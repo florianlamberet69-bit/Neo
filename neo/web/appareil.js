@@ -10,6 +10,11 @@
   const lecteur = new Audio();                    // un seul lecteur, débloqué au premier toucher (règle des téléphones)
   lecteur.preload = "auto";
   let lectureId = null;
+  // Appli Android de Néo (version avec micro natif) : c'est l'appli qui capte le son et l'envoie au serveur,
+  // même quand on est dans une autre appli (bulle, touche du téléphone). Sinon : le micro de la page.
+  const android = typeof window.NeoAndroid?.micro === "function" ? window.NeoAndroid : null;
+  let microAndroid = false;
+  let reprendreAuRetour = false;                  // navigateur : le micro était allumé quand on a quitté la page
 
   const poster = (adresse, donnees) => fetch(adresse, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(donnees || {}) });
@@ -104,7 +109,10 @@
       if (tailleEnCours >= PAQUET) envoyerPaquet();
     };
     contexte.createMediaStreamSource(flux).connect(noeud);
+    // Le téléphone a coupé le micro (autre appli, appel…) : on l'éteint proprement au lieu de rester « allumé » pour rien
+    flux.getAudioTracks().forEach((piste) => piste.addEventListener("ended", () => arreterMicro()));
     montrerMicro(true);
+    window.NeoAndroid?.ecranAllume(true);   // appli Android : l'écran ne se met pas en veille pendant qu'on parle
   }
 
   function arreterMicro() {
@@ -117,6 +125,7 @@
     aEnvoyer = [];
     poster("/ecoute/fin").catch(() => {});
     montrerMicro(false);
+    window.NeoAndroid?.ecranAllume(false);
   }
 
   // --- La voix de Néo jouée ici ---
@@ -152,12 +161,20 @@
   window.addEventListener("neo-evenement", (e) => {
     const a = e.detail;
     if (!surAppareil || !a || (a.page && a.page !== window.NEO_PAGE)) return;
+    if (android && a.page === window.NEO_PAGE && ["transcription_direct", "voix_jouer"].includes(a.type)) android.activite();
     switch (a.type) {
+      case "telephone_action":
+        if (a.page !== window.NEO_PAGE) break;
+        if (android) android.agir(a.id, JSON.stringify(a));
+        else poster("/telephone/resultat", { id: a.id, erreur: "Cette page n'est pas dans l'appli Android de Néo." }).catch(() => {});
+        break;
       case "voix_jouer": if (a.page === window.NEO_PAGE) jouer(a.id); break;
       case "voix_stop": if (a.id === lectureId) { lecteur.pause(); finLecture(a.id); } break;
       case "voix_pause": if (a.id === lectureId) lecteur.pause(); break;
       case "voix_reprise": if (a.id === lectureId) lecteur.play().catch(() => {}); break;
-      case "ecoute_appareil_fin": if (a.page === window.NEO_PAGE) arreterMicro(); break;
+      case "ecoute_appareil_fin":
+        if (a.page === window.NEO_PAGE) { if (android) android.micro(false); else arreterMicro(); }
+        break;
     }
   });
 
@@ -166,8 +183,38 @@
   document.addEventListener("click", (e) => {
     if (!surAppareil || !e.target.closest?.("#micro")) return;
     e.stopPropagation();                          // le clic n'arrive pas jusqu'au bouton : app.js ne touche pas au micro du PC
-    if (flux) arreterMicro(); else demarrerMicro();
+    if (android) android.micro(!microAndroid);
+    else if (flux) arreterMicro(); else demarrerMicro();
   }, true);
+
+  // --- Appli Android : ce que l'appli nous dit ---
+  window.neoMicroAndroid = (actif, erreur) => {      // le micro natif s'allume / s'éteint (bouton, bulle, touche)
+    microAndroid = Boolean(actif);
+    montrerMicro(microAndroid);
+    if (erreur) ajouterBulle("erreur", erreur);
+  };
+  window.neoTelephoneFini = (id, resultat) => {       // une action sur le téléphone est faite (ou impossible)
+    poster("/telephone/resultat", { id, texte: resultat?.texte, erreur: resultat?.erreur }).catch(() => {});
+  };
+  function presenterAndroid() {
+    if (!android || !surAppareil) return;
+    android.pageNeo(window.NEO_PAGE);
+    poster("/telephone/present").catch(() => {});
+  }
+  window.addEventListener("neo-connexion", (e) => { if (e.detail?.enLigne) presenterAndroid(); });
+
+  // Navigateur : en quittant la page, le téléphone coupe le micro sans prévenir. On l'éteint nous-mêmes,
+  // puis on le rallume au retour (c'était le bug « elle ne m'écoute plus »).
+  document.addEventListener("visibilitychange", () => {
+    if (android || !surAppareil) return;
+    if (document.hidden) {
+      reprendreAuRetour = Boolean(flux);
+      arreterMicro();
+    } else if (reprendreAuRetour) {
+      reprendreAuRetour = false;
+      demarrerMicro();
+    }
+  });
 
   fetch("/acces").then((r) => r.json()).then((etat) => {
     surAppareil = !etat.depuis_le_pc;
@@ -182,7 +229,8 @@
                                 : "Micro éteint : touche pour parler à Néo depuis cet appareil";
     };
     afficherMicro = () => {};
-    montrerMicro(false);
+    montrerMicro(microAndroid);
+    presenterAndroid();
   }).catch(() => {});
   addEventListener("pagehide", arreterMicro);
 })();

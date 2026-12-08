@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Néo — injoignable</title>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 28px;
+      text-align: center; color: #c9f6ff; font-family: system-ui, sans-serif;
+      background: radial-gradient(ellipse at 50% 40%, #1a0b33 0%, #010409 65%); }
+    .anneau { width: 96px; height: 96px; border-radius: 50%; border: 3px solid #b45cff;
+      box-shadow: 0 0 22px #b45cff, inset 0 0 22px rgba(0, 229, 255, 0.4); animation: p 3s ease-in-out infinite; }
+    @keyframes p { 50% { opacity: 0.45; } }
+    h1 { margin: 0; font-weight: 400; letter-spacing: 5px; color: #00e5ff; font-size: 19px; }
+    p { margin: 0; max-width: 330px; opacity: 0.8; line-height: 1.55; font-size: 15px; }
+    b { color: #fff; }
+    button { margin-top: 6px; padding: 13px 30px; font: inherit; letter-spacing: 3px; color: #fff;
+      background: linear-gradient(90deg, rgba(180, 92, 255, 0.5), rgba(0, 229, 255, 0.35));
+      border: 1px solid #b45cff; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <div class="anneau"></div>
+  <h1>NÉO EST INJOIGNABLE</h1>
+  <p>Vérifie que <b>Tailscale est activé</b> sur ce téléphone (la petite clé en haut de l'écran), et que tu as du réseau.</p>
+  <button onclick="window.NeoAndroid ? NeoAndroid.reessayer() : history.back()">RÉESSAYER</button>
+</body>
+</html>

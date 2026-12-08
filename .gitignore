@@ -15,3 +15,6 @@ trading-moteurs/freqtrade/logs/
 trading-moteurs/freqtrade/*.sqlite*
 trading-moteurs/freqtrade/data/
 trading-moteurs/hummingbot-api/
+
+# L appli Android fabriquée (android/construire.sh)
+android/Neo.apk

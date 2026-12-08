@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import anthropic
 
-from neo import (agent_relais, agenda, agents, config, consommation, lots, orchestrateur, discussions, evenements, fiches, fichiers_pc, journal_vocal,
+from neo import (agent_relais, telephone, agenda, agents, config, consommation, lots, orchestrateur, discussions, evenements, fiches, fichiers_pc, journal_vocal,
                  memoire, meteo, pc, personnalite, reponses_rapides, routage, vocabulaire, voix)
 
 # La fiche "rubrique", commune aux outils memoriser et classer
@@ -441,12 +441,56 @@ OUTILS = [
         },
     },
 ]
+OUTILS.append({
+    "name": "telephone",
+    "description": (
+        "Agit sur le téléphone Android de Florian (appli Néo) : envoyer un SMS, passer un appel, préparer un mail, "
+        "ouvrir n'importe quelle appli installée, ouvrir un lien (itinéraire Maps « geo:0,0?q=adresse », "
+        "message WhatsApp « https://wa.me/33612345678?text=... », site…), lister les applis, chercher un contact. "
+        "SMS et appel : l'outil te demandera la confirmation de Florian (relis-lui le destinataire et le message). "
+        "Le destinataire peut être un nom de contact ou un numéro. Mail : il s'ouvre tout prêt, Florian appuie "
+        "sur Envoyer. N'agis QUE si Florian le demande.\n"
+        "MUSIQUE / VIDÉOS : « media » (commande lecture, pause, suivant, precedent, aleatoire, repeter, infos = ce "
+        "qui joue) agit sur l'appli qui joue en ce moment ; « musique » lance directement une recherche "
+        "(titre, artiste, album, playlist) dans une appli (YouTube Music par défaut).\n"
+        "PILOTER N'IMPORTE QUELLE APPLI : « ecran » lit l'écran du téléphone (éléments numérotés) ; puis "
+        "« toucher » / « appui_long » un élément, « ecrire » du texte (dans l'élément donné ou le champ actif, "
+        "valider=true pour lancer la recherche), « defiler » (direction), « bouton » (retour, accueil, recents, "
+        "notifications, reglages_rapides). Chaque action renvoie le nouvel écran : enchaîne jusqu'au bout "
+        "(ex. ouvrir_appli YouTube Music → ecran → toucher « Bibliothèque » → toucher la playlist → toucher "
+        "« Aléatoire »). Si l'élément voulu n'est pas visible, fais défiler. Avant toute action qui envoie un "
+        "message, publie, achète, paie, supprime ou change un réglage important : demande d'abord à Florian."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": list(telephone.ACTIONS)},
+            "destinataire": {"type": "string",
+                             "description": "sms / appeler / contact : nom du contact ou numéro. mail : nom(s) ou adresse(s), séparés par des virgules."},
+            "texte": {"type": "string", "description": "Le texte du SMS ou du mail."},
+            "sujet": {"type": "string", "description": "Le sujet du mail."},
+            "appli": {"type": "string", "description": "ouvrir_appli : le nom de l'appli (ex. « Spotify », « appareil photo »)."},
+            "lien": {"type": "string", "description": "lien : l'adresse à ouvrir (https:, geo:, etc.)."},
+            "commande": {"type": "string", "enum": list(telephone.MEDIA), "description": "Pour « media »."},
+            "recherche": {"type": "string", "description": "musique : ce qu'il faut chercher et jouer."},
+            "element": {"type": "integer", "minimum": 1,
+                        "description": "toucher / appui_long / ecrire / defiler : le numéro de l'élément vu avec « ecran »."},
+            "direction": {"type": "string", "enum": ["bas", "haut", "gauche", "droite"],
+                          "description": "defiler : vers où aller dans la liste (bas = voir la suite)."},
+            "valider": {"type": "boolean", "description": "ecrire : appuyer sur Entrée / Rechercher après."},
+            "bouton": {"type": "string", "enum": list(telephone.BOUTONS), "description": "Pour « bouton »."},
+            "confirme": {"type": "boolean",
+                         "description": "true seulement si Florian vient de répondre oui à ta demande de confirmation."},
+        },
+        "required": ["action"],
+    },
+})
 from neo.trading import vocal as trading_vocal
 OUTILS.append(trading_vocal.OUTIL)                # Néo Trading : portefeuille, pourquoi, avis, bilan, leçon…
 OUTILS_DU_PC = {"pc", "fichiers"}                 # en ligne : seulement si l'agent du PC est là (agent_relais)
 
 # Une tâche automatique ne contrôle jamais le PC, ses fichiers ni les agents
-OUTILS_INTERDITS_AUTO = {"pc", "fichiers", "agents", "voix", "fin_conversation", "pas_pour_moi", "orchestrateur"}
+OUTILS_INTERDITS_AUTO = {"pc", "fichiers", "telephone", "agents", "voix", "fin_conversation", "pas_pour_moi", "orchestrateur"}
 _question_en_cours = None                    # la dernière question de Florian (pour sauvegarder la discussion)
 
 # Outil "serveur" : la recherche web est faite directement chez Anthropic
@@ -459,6 +503,7 @@ RECHERCHE_WEB = {
 
 # Sécurité : nombre maximum d'allers-retours avec les outils pour une seule réponse
 MAX_ETAPES = 6
+MAX_ETAPES_TELEPHONE = 25       # piloter une appli du téléphone (lire l'écran, toucher, relire…) demande plus d'étapes
 
 # « Stop ! » : Florian peut interrompre la réponse en cours (pas les tâches automatiques)
 _interruption = threading.Event()
@@ -748,6 +793,13 @@ def _executer_outil(bloc, automatique=False):
     if bloc.name == "agents":
         return _outil_agents(bloc, resultat)
 
+    if bloc.name == "telephone":
+        texte, erreur = telephone.executer(bloc.input)
+        if erreur:
+            return {**resultat, "is_error": True, "content": erreur}
+        evenements.emettre("pc_action", texte="📱 " + texte.splitlines()[0])
+        return {**resultat, "content": texte}
+
     if bloc.name == "pc":
         entree = bloc.input if isinstance(bloc.input, dict) else {}
         texte, erreur = agent_relais.executer("pc", entree)     # ici, ou sur le PC quand Néo est en ligne
@@ -921,6 +973,7 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
     if automatique is None:
         pc.nouveau_tour()        # un nouveau message de Florian (sert aux confirmations)
         agent_relais.nouveau_tour()
+        telephone.nouveau_tour()
         dernier = conversation[-1] if conversation else {}
         _question_en_cours = dernier.get("content") if isinstance(dernier.get("content"), str) else None
         assistant = agents.assistant_actif()
@@ -1045,7 +1098,8 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
     ia_annoncee = automatique is not None       # (annoncée après le feu vert : rien ne sort avant, en anticipation)
     en_lot = automatique is not None and automatique.get("lot") is True   # tâche non urgente : API Batch
     outils = [o for o in OUTILS if (automatique is None or o["name"] not in OUTILS_INTERDITS_AUTO)
-              and (o["name"] not in OUTILS_DU_PC or agent_relais.connecte())]
+              and (o["name"] not in OUTILS_DU_PC or agent_relais.connecte())
+              and (o["name"] != "telephone" or telephone.disponible())]
     reglages = {}
     recherche_web = RECHERCHE_WEB
     if modele == "claude-haiku-5-5":
@@ -1088,7 +1142,9 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
                 "Continue-la exactement à partir de là (même ton, mêmes personnages), sans répéter ce début, "
                 "sans le reformuler ni annoncer l'histoire : ta réponse commence par la phrase suivante.")}
 
-    for _ in range(MAX_ETAPES):
+    limite_etapes, etape = MAX_ETAPES, 0
+    while etape < limite_etapes:
+        etape += 1
         courant = []                            # le texte reçu pendant cette étape (gardé si on interrompt)
         facteur = 1.0
         if en_lot:
@@ -1201,6 +1257,8 @@ def repondre(conversation, souvenirs, vocal=False, automatique=None, porte=None,
 
         # Claude a demandé un outil : on lui rend sa demande + le résultat, et il continue
         messages.append({"role": "assistant", "content": reponse.content})
+        if any(b.type == "tool_use" and b.name == "telephone" for b in reponse.content):
+            limite_etapes = MAX_ETAPES_TELEPHONE
         messages.append({"role": "user", "content": [
             _executer_outil(bloc, automatique is not None) for bloc in reponse.content if bloc.type == "tool_use"
         ]})

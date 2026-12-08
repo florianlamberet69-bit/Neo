@@ -15,7 +15,7 @@ from pathlib import Path
 import speech_recognition as sr
 from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory
 
-from neo import acces, agent_relais, apprentissage_voix, conteur, ecoute_appareil, developpeur, mode_vocal, sortie_audio
+from neo import acces, agent_relais, telephone, apprentissage_voix, conteur, ecoute_appareil, developpeur, mode_vocal, sortie_audio
 from neo import (agenda, agents, assistant, cerveau, chrono, config, orchestrateur, consommation, deepgram, discussions, elevenlabs, evenements, fiches,
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
@@ -178,6 +178,15 @@ def acces_deconnecter():
 @app.get("/")
 def accueil():
     return send_from_directory(DOSSIER_WEB, "index.html")
+
+
+@app.get("/Neo.apk")
+def appli_android():
+    """L'appli Android de Néo (fabriquée sur le serveur par android/construire.sh), pour la télécharger."""
+    if not (config.DOSSIER_DATA / "Neo.apk").exists():
+        abort(404)
+    return send_from_directory(config.DOSSIER_DATA, "Neo.apk", as_attachment=True,
+                               mimetype="application/vnd.android.package-archive")
 
 
 @app.get("/<path:fichier>")
@@ -820,6 +829,7 @@ def flux():
                     _pages_ouvertes[page] -= 1
                     if _pages_ouvertes[page] <= 0:
                         del _pages_ouvertes[page]
+                        telephone.partie(page)
             if page:
                 ecoute_appareil.fermer(page)
 
@@ -880,6 +890,7 @@ def _cible_par_defaut():
 def _traiter_pour(page, *args, **kwargs):
     """_traiter, avec la voix jouée sur la page qui a fait la demande (None = haut-parleur du PC)."""
     voix.choisir_cible(page)
+    telephone.page_en_cours = page
     try:
         _traiter(*args, **kwargs)
     finally:
@@ -899,6 +910,8 @@ def ecoute_son():
     except (binascii.Error, ValueError):
         return jsonify(erreur="Paquet invalide."), 400
     _derniere_page = page
+    if page not in ecoute_appareil.actives():
+        _reveil_par_micro(page)               # micro allumé : Néo se réveille tout de suite
     try:
         ecoute_appareil.recevoir(page, donnees)
     except Exception as e:
@@ -965,6 +978,27 @@ def _phrase_appareil(page, texte, confiance):
 
 
 ecoute_appareil.sur_phrase = _phrase_appareil
+
+
+# --- Le téléphone (appli Android de Néo) : SMS, appels, mails, applis ---
+telephone.emettre = evenements.emettre
+
+
+@app.post("/telephone/present")
+def telephone_present():
+    """L'appli Android annonce sa page : Néo peut alors agir sur le téléphone."""
+    page = _page()
+    if not page or not _page_ouverte(page):
+        return jsonify(erreur="Page inconnue."), 400
+    telephone.presente(page)
+    return jsonify(ok=True)
+
+
+@app.post("/telephone/resultat")
+def telephone_resultat():
+    d = request.get_json(silent=True) or {}
+    telephone.rendre(d.get("id"), d.get("texte"), d.get("erreur"))
+    return jsonify(ok=True)
 
 
 # --- L'agent du PC (quand Néo est en ligne) : il vient chercher les actions « pc » / « fichiers » ---
@@ -1087,7 +1121,28 @@ def reveiller():
         _occupe.release()
 
 
-_eveille = False                    # réveillé avec le bouton (et pas encore rendormi)
+_eveille = False                    # réveillé (bouton ou micro) et pas encore rendormi
+
+
+def _reveil_par_micro(page=None):
+    """Allumer le micro réveille Néo s'il dormait (comme le bouton Réveiller) : il te salue et t'écoute
+    directement, sans qu'il faille dire « Néo ». Renvoie True s'il vient d'être réveillé."""
+    global _eveille
+    if _eveille:
+        return False
+    _eveille = True
+    evenements.emettre("eveil", eveille=True)
+
+    def reveil():
+        if page:
+            voix.choisir_cible(page)        # la salutation est dite sur l'appareil qui a allumé son micro
+        try:
+            reveiller()
+        finally:
+            if page:
+                voix.choisir_cible(_cible_par_defaut())
+    threading.Thread(target=reveil, daemon=True).start()
+    return True
 
 
 def endormir():
@@ -1099,6 +1154,8 @@ def endormir():
     if _micro_actif.is_set():
         _micro_actif.clear()
         evenements.emettre("micro", actif=False)
+    for page in ecoute_appareil.actives():       # et le micro des appareils (téléphone…)
+        evenements.emettre("ecoute_appareil_fin", page=page)
     if not _occupe.acquire(timeout=10):
         return
     try:
@@ -1290,6 +1347,8 @@ def changer_micro():
     if not isinstance(actif, bool):
         return jsonify(erreur="Valeur invalide."), 400
     if actif:
+        if not _reveil_par_micro(_cible_demande()):
+            _appel_clavier.set()            # déjà réveillé : il écoute ta demande sans attendre « Néo »
         _micro_actif.set()
         if _micro_fil is None or not _micro_fil.is_alive():
             _micro_fil = threading.Thread(target=_boucle_ecoute, daemon=True)

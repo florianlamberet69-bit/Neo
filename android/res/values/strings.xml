@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibilite_description">Permet à Néo de piloter tes applis à ta demande : lire ce qui est à l\'écran, toucher les boutons, écrire, faire défiler (par exemple mettre une playlist en aléatoire dans YouTube Music). Néo ne regarde l\'écran que lorsque tu lui demandes quelque chose.</string>
+</resources>
