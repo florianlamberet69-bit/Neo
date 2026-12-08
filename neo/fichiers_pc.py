@@ -14,7 +14,6 @@ import subprocess
 import threading
 import time
 import unicodedata
-import winreg
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -84,10 +83,11 @@ def _dossier_connu(nom):
         return {"onedrive": Path.home() / "OneDrive", "dossier personnel": Path.home(),
                 "accueil": Path.home()}.get(nom.lower().strip())
     try:
+        import winreg                     # Windows seulement (ce module n'est pas utilisé sur le serveur en ligne)
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
                             r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
             return Path(os.path.expandvars(winreg.QueryValueEx(k, cle)[0]))
-    except OSError:
+    except (OSError, ImportError):
         return None
 
 

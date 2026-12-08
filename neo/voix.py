@@ -18,7 +18,10 @@ import threading
 import time
 
 import edge_tts
-import sounddevice as sd
+try:
+    import sounddevice as sd
+except OSError:                 # pas de carte son (serveur en ligne sous Linux)
+    sd = None
 
 from neo import config, deepgram, elevenlabs, evenements, memoire
 
@@ -388,6 +391,8 @@ PAS_FLUX = 240                     # 10 ms de son à 24 000 mesures/s : le pas d
 
 def _flux_possible(texte):
     """Jouer cette phrase en flux ? Seulement si elle doit partir tout de suite et qu'elle n'est pas en cache."""
+    if not config.SUR_PC:
+        return False
     if not getattr(config, "VOIX_EN_FLUX", False) or not texte or _en_cours or not _a_jouer.empty():
         return False
     moteur, identifiant = _moteur()
@@ -417,7 +422,7 @@ def _sortie_audio():
 
 def prechauffer():
     """Ouvre la sortie audio à l'avance (en arrière-plan), pour que la première phrase en flux parte sans délai."""
-    if getattr(config, "VOIX_EN_FLUX", False):
+    if getattr(config, "VOIX_EN_FLUX", False) and config.SUR_PC:
         threading.Thread(target=lambda: _essayer(_sortie_audio), daemon=True).start()
 
 
@@ -628,6 +633,8 @@ def _parler_windows(texte, generation):
 def _dire_maintenant(texte, chemin, temporaire, generation):
     """Joue une phrase déjà fabriquée (ou la voix Windows si chemin est None)."""
     global _en_cours
+    if not config.SUR_PC:               # serveur en ligne : pas de haut-parleur ici
+        return
     _en_cours = texte
     try:
         if chemin == FLUX:
@@ -665,7 +672,7 @@ def _dire_maintenant(texte, chemin, temporaire, generation):
 def parler(texte):
     """Dit le texte à voix haute tout de suite (et attend la fin) : voix Edge si possible, sinon Windows."""
     texte = _nettoyer(texte)
-    if not texte:
+    if not texte or not config.SUR_PC:
         return
     generation = _generation
     try:
@@ -698,7 +705,7 @@ def _fabricant():
             if _flux_possible(texte):
                 _a_jouer.put((FLUX, False, texte, affiche, sous_titre, generation))   # joué pendant qu'il arrive
                 continue
-            if texte:
+            if texte and config.SUR_PC:
                 try:
                     chemin, temporaire = _fabriquer_mp3(texte)
                 except Exception as erreur:

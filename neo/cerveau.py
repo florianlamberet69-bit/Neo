@@ -443,6 +443,8 @@ OUTILS = [
 ]
 from neo.trading import vocal as trading_vocal
 OUTILS.append(trading_vocal.OUTIL)                # Néo Trading : portefeuille, pourquoi, avis, bilan, leçon…
+if not config.SUR_PC:                             # sur le serveur en ligne : pas de PC à piloter ni de fichiers à lire
+    OUTILS[:] = [o for o in OUTILS if o["name"] not in ("pc", "fichiers")]
 
 # Une tâche automatique ne contrôle jamais le PC, ses fichiers ni les agents
 OUTILS_INTERDITS_AUTO = {"pc", "fichiers", "agents", "voix", "fin_conversation", "pas_pour_moi", "orchestrateur"}

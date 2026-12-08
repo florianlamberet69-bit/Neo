@@ -10,7 +10,10 @@ import math
 import threading
 import time
 
-import sounddevice as sd
+try:
+    import sounddevice as sd
+except OSError:                 # pas de carte son (serveur en ligne sous Linux)
+    sd = None
 import speech_recognition as sr
 
 from neo import apprentissage_voix, config, deepgram, evenements

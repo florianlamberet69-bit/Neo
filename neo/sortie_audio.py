@@ -10,11 +10,14 @@ import threading
 import time
 from ctypes import wintypes
 
-import sounddevice as sd
+try:
+    import sounddevice as sd
+except OSError:                 # pas de carte son (serveur en ligne sous Linux)
+    sd = None
 
 from neo import config
 
-_winmm = ctypes.windll.winmm
+_winmm = ctypes.windll.winmm if hasattr(ctypes, "windll") else None   # Windows seulement
 DRVM_MAPPER_PREFERRED_GET = 0x2015
 WAVE_MAPPER = 0xFFFFFFFF
 

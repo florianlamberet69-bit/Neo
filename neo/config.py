@@ -1,10 +1,26 @@
 """Réglages de Néo : tout ce qu'on peut vouloir changer facilement."""
+import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 # Lit le fichier .env et met ta clé API à disposition du programme
 load_dotenv()
+
+# --- Où tourne Néo ---
+# "pc"      : sur ton PC Windows (micro, enceinte, fichiers, raccourci clavier). Depuis le PC lui-même,
+#             pas besoin de mot de passe ; depuis un autre appareil (Tailscale), si.
+# "serveur" : sur un serveur en ligne (Linux). Tout appareil doit se connecter avec le mot de passe ;
+#             les fonctions propres au PC (fichiers, enceinte, raccourci) sont coupées.
+MODE = os.getenv("NEO_MODE", "pc").strip().lower()
+SUR_PC = MODE == "pc" and sys.platform == "win32"
+HOTE = os.getenv("NEO_HOTE", "127.0.0.1")        # 127.0.0.1 = joignable seulement depuis la machine même
+PORT = int(os.getenv("NEO_PORT", "5000"))
+# Le nom public du serveur, ex. « neo.mondomaine.fr » (seulement en mode serveur, derrière HTTPS)
+ADRESSE_PUBLIQUE = os.getenv("NEO_ADRESSE_PUBLIQUE", "").strip().lower()
+# Néo est derrière un relais HTTPS (Caddy) sur la même machine : on lui fait confiance pour l'adresse du client
+DERRIERE_RELAIS = os.getenv("NEO_DERRIERE_RELAIS", "1" if MODE == "serveur" else "0") == "1"
 
 # Le modèle de Claude utilisé comme "cerveau" au premier démarrage
 # (ensuite, ton choix fait dans l'interface est retenu dans data/reglages.json)
@@ -125,7 +141,7 @@ SORTIE_AUDIO = "EMBERTON"
 LIEU = {"nom": "Munster", "lat": 48.0405, "lon": 7.1393}      # Munster (Haut-Rhin)
 # Raccourci clavier global Ctrl+Alt+N : Néo t'écoute tout de suite (même fenêtre cachée), sans dire son nom.
 # Pendant qu'il parle, le même raccourci le coupe.
-RACCOURCI_APPEL = True
+RACCOURCI_APPEL = SUR_PC
 SILENCE_ANTICIPATION = 0.45
 # Transcription en direct : pendant que tu parles, ce que tu as déjà dit est transcrit toutes les
 # TRANSCRIPTION_DIRECTE_PAS secondes et s'affiche sous l'avatar (avec Deepgram seulement : un peu de

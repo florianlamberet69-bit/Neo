@@ -13,9 +13,9 @@ import webbrowser
 from pathlib import Path
 
 import speech_recognition as sr
-from flask import Flask, Response, abort, jsonify, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory
 
-from neo import apprentissage_voix, conteur, developpeur, mode_vocal, sortie_audio
+from neo import acces, apprentissage_voix, conteur, developpeur, mode_vocal, sortie_audio
 from neo import (agenda, agents, assistant, cerveau, chrono, config, orchestrateur, consommation, deepgram, discussions, elevenlabs, evenements, fiches,
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
@@ -26,8 +26,8 @@ from neo.mode_vocal import (PAUSE, QUITTER, appel_pendant_parole, comprendre, es
                             prochaine_fin_conversation, retirer_stop_debut,
                             version_avec_nom)
 
-HOTE, PORT = "127.0.0.1", 5000          # 127.0.0.1 = ton PC uniquement
-ADRESSE = f"http://{HOTE}:{PORT}"
+HOTE, PORT = config.HOTE, config.PORT   # 127.0.0.1 = joignable seulement depuis la machine même
+ADRESSE = f"http://127.0.0.1:{PORT}"
 DOSSIER_WEB = Path(__file__).parent / "web"
 
 app = Flask(__name__, static_folder=None)
@@ -56,23 +56,119 @@ evenements.abonner(_diffuser)
 # --- Sécurité : vérifiée avant chaque demande ---
 
 # L'adresse du tunnel privé Tailscale, ex. « ton-pc.tail1234.ts.net ». Elle n'est joignable que par
-# tes propres appareils, et Tailscale la relaie vers 127.0.0.1 : Néo reste fermé au reste du réseau.
+# tes propres appareils, et Tailscale la relaie vers 127.0.0.1.
 ADRESSE_TAILSCALE = re.compile(r"^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$")
+COOKIE = "neo_appareil"
+LIBRES = {"/connexion", "/connexion.html", "/icone.svg"}   # accessibles sans être connecté
+if config.DERRIERE_RELAIS:
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+
+def _hote_autorise(hote):
+    """L'adresse visée par la demande (protège contre le « DNS rebinding »). Renvoie l'origine attendue ou None."""
+    if config.MODE == "pc" and hote == f"127.0.0.1:{PORT}":
+        return ADRESSE
+    if ADRESSE_TAILSCALE.match(hote) or (config.ADRESSE_PUBLIQUE and hote == config.ADRESSE_PUBLIQUE):
+        return f"https://{hote}"
+    return None
+
+
+def _depuis_le_pc():
+    """La demande vient du PC de Néo lui-même : pas besoin de mot de passe (comme avant)."""
+    return (config.MODE == "pc" and request.host == f"127.0.0.1:{PORT}"
+            and request.remote_addr in ("127.0.0.1", "::1"))
+
+
+def _appareil():
+    """L'appareil connecté qui fait la demande (cookie de la page, ou clé « Bearer » d'un programme), ou None."""
+    entete = request.headers.get("Authorization", "")
+    cle = entete[7:].strip() if entete.startswith("Bearer ") else request.cookies.get(COOKIE)
+    return acces.appareil_pour(cle, request.remote_addr)
 
 
 @app.before_request
 def _securite():
-    # La demande doit viser exactement notre adresse (protège contre le "DNS rebinding")
-    if request.host == f"{HOTE}:{PORT}":
-        origine = ADRESSE
-    elif ADRESSE_TAILSCALE.match(request.host):
-        origine = f"https://{request.host}"
-    else:
+    origine = _hote_autorise(request.host)
+    if origine is None:
         abort(403)
-    # Un envoi de message doit venir de NOTRE page, et être au format JSON
+    request.neo_appareil = None
+    if not _depuis_le_pc() and request.path not in LIBRES:
+        request.neo_appareil = _appareil()
+        if request.neo_appareil is None:
+            if request.method == "GET" and (request.path == "/" or request.path.endswith(".html")):
+                return redirect("/connexion")
+            return jsonify(erreur="Connexion nécessaire.", connexion=True), 401
+    # Un envoi doit venir de NOTRE page (contre les sites qui voudraient agir à ta place), au format JSON.
+    # Un programme qui utilise sa clé « Bearer » (l'agent du PC) n'a pas de page : pas d'en-tête Origin.
     if request.method == "POST":
-        if request.headers.get("Origin") != origine or not request.is_json:
+        par_cle = request.headers.get("Authorization", "").startswith("Bearer ")
+        if (not par_cle and request.headers.get("Origin") != origine) or not request.is_json:
             abort(403)
+
+
+@app.after_request
+def _entetes_securite(reponse):
+    reponse.headers.setdefault("X-Content-Type-Options", "nosniff")
+    reponse.headers.setdefault("Referrer-Policy", "same-origin")
+    reponse.headers.setdefault("X-Frame-Options", "DENY")
+    return reponse
+
+
+@app.get("/connexion")
+def page_connexion():
+    if _depuis_le_pc() or _appareil():
+        return redirect("/")
+    return send_from_directory(DOSSIER_WEB, "connexion.html")
+
+
+@app.post("/connexion")
+def se_connecter():
+    d = request.get_json(silent=True) or {}
+    try:
+        cle, appareil = acces.connecter(d.get("mot_de_passe"), d.get("appareil"), request.remote_addr)
+    except acces.AccesRefuse as e:
+        time.sleep(0.6)                   # ralentit ceux qui essaient beaucoup de mots de passe
+        return jsonify(erreur=str(e)), 401
+    reponse = jsonify(ok=True, appareil=appareil)
+    reponse.set_cookie(COOKIE, cle, max_age=400 * 24 * 3600, httponly=True, samesite="Strict",
+                       secure=not _depuis_le_pc())
+    return reponse
+
+
+@app.post("/deconnexion")
+def se_deconnecter():
+    if request.neo_appareil:
+        acces.revoquer(request.neo_appareil["id"])
+    reponse = jsonify(ok=True)
+    reponse.delete_cookie(COOKIE)
+    return reponse
+
+
+@app.get("/acces")
+def acces_etat():
+    actuel = request.neo_appareil
+    return jsonify(mot_de_passe=acces.mot_de_passe_defini(), appareils=acces.lister(),
+                   actuel=actuel["id"] if actuel else None, depuis_le_pc=_depuis_le_pc(), mode=config.MODE)
+
+
+@app.post("/acces/mot-de-passe")
+def acces_mot_de_passe():
+    d = request.get_json(silent=True) or {}
+    actuel = request.neo_appareil
+    try:
+        acces.definir_mot_de_passe(d.get("nouveau"), d.get("actuel"), garder=actuel["id"] if actuel else None)
+    except (ValueError, acces.AccesRefuse) as e:
+        return jsonify(erreur=str(e)), 400
+    return acces_etat()
+
+
+@app.post("/acces/deconnecter")
+def acces_deconnecter():
+    identifiant = (request.get_json(silent=True) or {}).get("id")
+    if not acces.revoquer(str(identifiant or "")):
+        return jsonify(erreur="Appareil introuvable."), 404
+    return acces_etat()
 
 
 # --- Les pages et les données ---
@@ -1850,23 +1946,28 @@ def _ouvrir_fenetre():
 
 
 def lancer():
-    print(f"Interface de Néo : {ADRESSE}   (Ctrl+C ici pour arrêter)")
+    print(f"Interface de Néo : {ADRESSE if config.MODE == 'pc' else f'http://{HOTE}:{PORT}'}"
+          f"   (mode {config.MODE} ; Ctrl+C ici pour arrêter)")
+    if config.MODE != "pc" and not acces.mot_de_passe_defini():
+        print("ATTENTION : aucun mot de passe choisi, personne ne pourra se connecter. "
+              "Lance d'abord : python main.py acces")
     fiches.nettoyer_fichiers()                      # fichiers envoyés mais jamais rattachés à une fiche
-    reponses_rapides.preparer_voix()                # le vocabulaire de Néo est prêt à être dit sans délai
-    fichiers_pc.indexer_en_fond()                   # lit les documents en arrière-plan (recherche rapide)
-    if config.RACCOURCI_APPEL:
-        threading.Thread(target=_surveiller_raccourci, daemon=True).start()   # Ctrl+Alt+N
-    threading.Timer(1.0, _ouvrir_fenetre).start()   # on laisse 1 seconde au serveur pour démarrer
+    if config.SUR_PC:                               # ce qui ne concerne que le PC : fichiers, raccourci, fenêtre, enceinte
+        reponses_rapides.preparer_voix()            # le vocabulaire de Néo est prêt à être dit sans délai
+        fichiers_pc.indexer_en_fond()               # lit les documents en arrière-plan (recherche rapide)
+        if config.RACCOURCI_APPEL:
+            threading.Thread(target=_surveiller_raccourci, daemon=True).start()   # Ctrl+Alt+N
+        threading.Timer(1.0, _ouvrir_fenetre).start()   # on laisse 1 seconde au serveur pour démarrer
+        voix.prechauffer()                    # la sortie audio de la voix en flux, ouverte à l'avance
+        sortie_audio.demarrer_surveillance()  # l'enceinte se connecte / se déconnecte : la voix suit
     # La surveillance des rappels de l'agenda tourne en arrière-plan
     threading.Thread(target=agenda.boucle_rappels, args=(_annoncer_rappel,), daemon=True).start()
-    # Les tâches automatiques : chacune s'exécute dans son propre fil, pour ne pas bloquer la surveillance
-    voix.prechauffer()                    # la sortie audio de la voix en flux, ouverte à l'avance
-    sortie_audio.demarrer_surveillance()  # l'enceinte se connecte / se déconnecte : la voix suit
     threading.Thread(target=deepgram.prechauffer, daemon=True).start()   # connexion à Deepgram ouverte à l'avance
     apprentissage_voix.demarrer()         # une fois par jour : Néo relit ce qu'il a entendu et apprend tout seul
     developpeur.demarrer()                # l'agent développeur : il relit vos échanges vocaux et améliore Néo
     conteur.annonceur = _annoncer_histoire
     conteur.demarrer()                    # mode auto du Conteur : une histoire par jour à l'heure choisie
+    # Les tâches automatiques : chacune s'exécute dans son propre fil, pour ne pas bloquer la surveillance
     threading.Thread(target=agents.boucle, daemon=True, args=(
         lambda t: threading.Thread(target=_executer_tache, args=(t,), daemon=True).start(),)).start()
     trading.annonceur = _annoncer_alerte_trading
