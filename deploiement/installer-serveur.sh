@@ -22,6 +22,16 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q curl ca-certificates tar build-essential libffi-dev ufw cron
 
+etape "Mémoire de secours (swap) si le serveur a peu de mémoire"
+if [ "$(awk '/MemTotal/{print $2}' /proc/meminfo)" -lt 3500000 ] && [ "$(awk 'NR>1' /proc/swaps | wc -l)" = 0 ]; then
+  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
+  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  sysctl -q vm.swappiness=20 && echo 'vm.swappiness=20' > /etc/sysctl.d/90-neo.conf
+  echo "Swap de 2 Go créé."
+else
+  echo "Pas besoin (ou déjà présent)."
+fi
+
 etape "Utilisateur « neo » et dossier $DOSSIER"
 id neo >/dev/null 2>&1 || useradd --system --create-home --home-dir "$DOSSIER" --shell /usr/sbin/nologin neo
 mkdir -p "$DOSSIER"
