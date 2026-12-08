@@ -12,6 +12,9 @@
     return r;
   };
 
+  // Rend Néo installable comme une appli (téléphone, tablette, PC)
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
   document.addEventListener("DOMContentLoaded", () => {
     const zone = document.querySelector(".outils-entete");
     if (!zone) return;

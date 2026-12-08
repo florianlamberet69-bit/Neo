@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="fond" cx="50%" cy="45%" r="70%">
+      <stop offset="0" stop-color="#1d0b3a"/>
+      <stop offset="0.65" stop-color="#05030f"/>
+      <stop offset="1" stop-color="#010409"/>
+    </radialGradient>
+    <radialGradient id="coeur" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#00e5ff" stop-opacity="0.35"/>
+      <stop offset="0.6" stop-color="#00e5ff" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#00e5ff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="halo" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="9" result="flou"/>
+      <feMerge><feMergeNode in="flou"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="512" height="512" fill="url(#fond)"/>
+  <circle cx="256" cy="256" r="150" fill="url(#coeur)"/>
+  <circle cx="256" cy="256" r="150" fill="none" stroke="#b45cff" stroke-width="14" filter="url(#halo)"/>
+  <circle cx="256" cy="256" r="176" fill="none" stroke="#b45cff" stroke-opacity="0.45" stroke-width="3"
+          stroke-dasharray="6 14" filter="url(#halo)"/>
+  <path d="M206 330 V182 L306 330 V182" fill="none" stroke="#00e5ff" stroke-width="22" stroke-linecap="round"
+        stroke-linejoin="round" filter="url(#halo)"/>
+</svg>

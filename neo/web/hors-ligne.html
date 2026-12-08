@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#010409">
+  <title>Néo — hors ligne</title>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px;
+      text-align: center; color: #c9f6ff; font-family: "Segoe UI", system-ui, sans-serif;
+      background: radial-gradient(ellipse at 50% 40%, #1a0b33 0%, #010409 65%); }
+    img { width: 110px; height: 110px; border-radius: 50%; opacity: 0.85; animation: p 3s ease-in-out infinite; }
+    @keyframes p { 50% { opacity: 0.45; } }
+    h1 { margin: 0; font-weight: 400; letter-spacing: 6px; color: #00e5ff; font-size: 20px; }
+    p { margin: 0; max-width: 320px; opacity: 0.75; line-height: 1.5; }
+    button { padding: 11px 26px; font: inherit; letter-spacing: 3px; color: #fff; cursor: pointer;
+      background: linear-gradient(90deg, rgba(180, 92, 255, 0.5), rgba(0, 229, 255, 0.35));
+      border: 1px solid #b45cff; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <img src="/icone-192.png" alt="">
+  <h1>NÉO EST INJOIGNABLE</h1>
+  <p>Pas de réseau, ou le serveur de Néo ne répond pas. Vérifie ta connexion internet.</p>
+  <button onclick="location.replace('/')">RÉESSAYER</button>
+  <script>addEventListener("online", () => location.replace("/"));</script>
+</body>
+</html>

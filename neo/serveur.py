@@ -60,7 +60,8 @@ evenements.abonner(_diffuser)
 # tes propres appareils, et Tailscale la relaie vers 127.0.0.1.
 ADRESSE_TAILSCALE = re.compile(r"^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$")
 COOKIE = "neo_appareil"
-LIBRES = {"/connexion", "/connexion.html", "/icone.svg"}   # accessibles sans être connecté
+LIBRES = {"/connexion", "/connexion.html", "/icone.svg", "/icone-180.png", "/icone-192.png", "/icone-512.png",
+          "/manifest.json", "/sw.js", "/hors-ligne.html"}   # accessibles sans être connecté (rien de personnel)
 if config.DERRIERE_RELAIS:
     from werkzeug.middleware.proxy_fix import ProxyFix
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)

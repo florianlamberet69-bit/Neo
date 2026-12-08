@@ -644,6 +644,15 @@ function majMeteoMobile() {
 }
 majMeteoMobile();
 ecranEtroit.addEventListener("change", majMeteoMobile);
+// Sur écran tactile, « Maj+Entrée » ne veut rien dire : on retire cette aide des zones d'écriture
+if (matchMedia("(pointer: coarse)").matches) {
+  const sansAideClavier = () => document.querySelectorAll('[placeholder*="Maj+Entrée"]').forEach((z) => {
+    z.placeholder = z.placeholder.replace(/\s*\(Maj\+Entrée[^)]*\)/, "");
+  });
+  sansAideClavier();
+  let attente = null;
+  new MutationObserver(() => { clearTimeout(attente); attente = setTimeout(sansAideClavier, 300); }).observe(document.body, { childList: true, subtree: true });
+}
 let premierPlan = 10;
 
 const onglets = document.querySelectorAll(".onglet[data-fenetre]");   // « Système neuronal » ouvre sa propre fenêtre

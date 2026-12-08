@@ -851,7 +851,7 @@ body[data-etat="parole"] #onde { opacity: 1; }
 
   /* Moitié haute : Néo, son état et le micro */
   #centre { bottom: 50%; justify-content: center; gap: 4px; }
-  #noyau { width: min(190px, 26dvh); height: min(190px, 26dvh); }
+  #noyau { width: min(46vw, 30dvh); height: min(46vw, 30dvh); }   /* téléphone ~190 px, tablette plus grand */
   #etat { font-size: 12px; letter-spacing: 4px; }
   #onde { width: 200px; height: 28px; }
 
@@ -876,6 +876,16 @@ body[data-etat="parole"] #onde { opacity: 1; }
                     z-index: 50 !important; resize: none; clip-path: none; background: #010a12 !important; }
   .fermer-fenetre { font-size: 20px; padding: 0 6px; opacity: 1; }
   .opacite-fenetre { display: none; }
+
+  /* En-tête compact : « ☰ NÉO ● » seulement ; les réglages (IA, voix, orchestrateur, 🔐, A−/A+) avec le menu ouvert */
+  body:not(.menu-ouvert) :is(#ia-cartes, #voix-zone, #orch-zone, .outils-entete) { display: none; }
+  body.menu-ouvert .outils-entete { order: 4; width: 100%; justify-content: flex-end; }
+  #panneau-voix, #panneau-orch, #panneau-acces { position: fixed; top: 64px; left: 8px; right: 8px; width: auto;
+                                                 max-height: calc(100dvh - 80px); z-index: 90; }
+  #p-meteo.tiroir.ouverte { max-height: none; }
+  /* Les encoches et la barre de gestes des téléphones */
+  header { padding-top: max(8px, env(safe-area-inset-top)); }
+  #p-conversation { padding-bottom: env(safe-area-inset-bottom); }
 
   /* 16 px minimum : sinon le téléphone zoome tout seul quand on écrit */
   input, #saisie, select, textarea { font-size: 16px; }
@@ -1114,3 +1124,6 @@ body[data-etat="parole"] #onde { opacity: 1; }
   border-top: 1px solid rgba(180, 92, 255, 0.18); }
 .acces-appareil small { display: block; opacity: 0.6; font-size: 10.5px; margin-top: 2px; }
 #panneau-acces .acces-sortir { width: 100%; margin-top: 10px; }
+@media (max-width: 820px) {           /* (après les styles du panneau : sur téléphone, il prend la largeur de l'écran) */
+  #panneau-acces { position: fixed; top: 64px; left: 8px; right: 8px; width: auto; max-height: calc(100dvh - 80px); z-index: 90; }
+}
