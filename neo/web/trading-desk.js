@@ -93,12 +93,13 @@
         <div id="d-valeur">—</div>
         <div class="d-ligne"><span id="d-depart"></span><span id="d-ouvert"></span></div>
         <div class="d-stats">
-          <div><small>OPÉRATIONS</small><b id="d-nb">—</b></div>
+          <div><small>OPÉRATIONS</small><b id="d-nb">—</b><small id="d-nb-detail"></small></div>
           <div data-aide="desk_reussite"><small>RÉUSSITE</small><b id="d-reussite">—</b></div>
           <div><small>GAGNÉES / PERDUES</small><b id="d-gp">—</b></div>
           <div data-aide="desk_recul"><small>PIRE RECUL</small><b id="d-recul" class="d-baisse">—</b></div>
         </div>
         <div class="d-ligne" id="d-classes"></div>
+        <div id="d-portefeuille"></div>
       </div>
       <div id="d-courbe" class="d-bloc"><div class="d-titre">Courbe du capital <span class="d-droite" id="d-courbe-info"></span></div><canvas></canvas></div>
       <div id="d-coeur" class="d-bloc">
@@ -260,6 +261,11 @@
     el("d-bandeau-actions").innerHTML = `<div class="d-rubrique" data-aide="desk_actions">ACTIONS<small>achat seul</small></div>` +
       bandeau(D.pieces.filter((p) => p.classe === "action"), r.actions_actives ? "Aucune action suivie : ajoute-en dans ⚙ Réglages." : "Achat d'actions désactivé dans ⚙ Réglages.");
     document.querySelectorAll("#desk canvas[data-mini]").forEach((cv) => miniCourbe(cv, piece(cv.dataset.mini).mini));
+    const gainPos = (p) => (p.sens === "long" ? 1 : -1) * ((p.prix || p.entree) - p.entree) / p.entree * p.notionnel;
+    const quantite = (p) => {
+      const q = p.notionnel / p.entree;
+      return q >= 100 ? Math.round(q).toLocaleString("fr-FR") : q.toLocaleString("fr-FR", { maximumSignificantDigits: 4 });
+    };
     // compte
     const perf = c.valeur - c.depart;
     el("d-valeur").textContent = dollars(c.valeur);
@@ -267,13 +273,30 @@
     el("d-perf").innerHTML = `<span class="${perf >= 0 ? "d-hausse" : "d-baisse"}">${signe(perf)} (${(perf / c.depart * 100).toFixed(2)} %)</span>`;
     el("d-depart").innerHTML = `DÉPART ${dollars(c.depart, 0)} → ${dollars(c.sommet, 0)} <span class="d-gris">(sommet)</span>`;
     el("d-ouvert").innerHTML = `EN COURS <b class="${c.ouvert >= 0 ? "d-hausse" : "d-baisse"}">${signe(c.ouvert)}</b>`;
-    el("d-nb").textContent = c.operations;
+    el("d-nb").textContent = c.operations + D.positions.length;
+    el("d-nb-detail").textContent = `${D.positions.length} en cours · ${c.operations} finie${c.operations > 1 ? "s" : ""}`;
+    // portefeuille : ce qu'on détient maintenant
+    el("d-portefeuille").innerHTML = D.positions.length
+      ? `<div class="d-titre">Portefeuille · ${D.positions.length} position${D.positions.length > 1 ? "s" : ""} <span class="d-droite">cash ${dollars(c.cash, 0)}</span></div>` +
+        D.positions.map((p) => {
+          const px = p.prix || p.entree, g = gainPos(p);
+          return `<div class="d-pf-ligne" title="${esc(p.raison)}"><b>${esc(libelle(p))}</b>
+            <span>${quantite(p)} ${p.classe === "action" ? "action" + (p.notionnel / p.entree >= 2 ? "s" : "") : esc(court(p.symbole))}</span>
+            <span class="d-gris">${p.classe === "action" ? "achat" : p.sens + " " + p.levier + "x"} · ${prixTxt(p.entree)} → ${prixTxt(px)}</span>
+            <span>${dollars(p.marge + g, 0)}</span><span class="${g >= 0 ? "d-hausse" : "d-baisse"}">${signe(g)}</span></div>`;
+        }).join("")
+      : `<div class="d-gris" style="padding:6px 14px 0;font-size:11px">Rien en portefeuille pour l'instant · cash ${dollars(c.cash, 0)}</div>`;
     el("d-reussite").textContent = c.reussite == null ? "—" : (c.reussite * 100).toFixed(1) + " %";
     el("d-gp").textContent = `${c.gagnes} / ${c.perdus}`;
     el("d-recul").textContent = "-" + dollars(Math.abs(c.pire_recul), 0);
     const pc = c.par_classe;
-    el("d-classes").innerHTML = `<span>CRYPTOS ${pc.crypto.gagnes}/${pc.crypto.n} <b class="${pc.crypto.total >= 0 ? "d-hausse" : "d-baisse"}">${signe(pc.crypto.total, 0)}</b></span>
-      <span>ACTIONS ${pc.action.gagnes}/${pc.action.n} <b class="${pc.action.total >= 0 ? "d-hausse" : "d-baisse"}">${signe(pc.action.total, 0)}</b></span>
+    const classeTxt = (cl, nom) => {
+      const x = pc[cl], enCours = D.positions.filter((p) => p.classe === cl).length;
+      return `<span title="${enCours} en cours ; ${x.gagnes} gagnée(s) sur ${x.n} terminée(s) ; gain des terminées">${nom} · ${enCours} en cours · ` +
+        `${x.gagnes}/${x.n} gagnées <b class="${x.total >= 0 ? "d-hausse" : "d-baisse"}">${signe(x.total, 0)}</b></span>`;
+    };
+    el("d-classes").innerHTML = `${classeTxt("crypto", "CRYPTOS")}
+      ${classeTxt("action", "ACTIONS")}
       <span class="d-gris">financement ${signe(-c.frais_financement, 0)}</span>
       <span data-aide="desk_brier">BRIER ${D.brier ? `Fable ${D.brier.fable.toFixed(3)} · MC ${D.brier.mc.toFixed(3)}` : "—"}</span>`;
     // étiquettes du cœur
@@ -293,10 +316,10 @@
     // opérations (ouvertes puis closes)
     const nomPos = (p) => `<span style="color:${couleur(p)}">●</span> ${esc(libelle(p))}`;
     const lignes = D.positions.map((p) => {
-      const g = (p.sens === "long" ? 1 : -1) * ((p.prix || p.entree) - p.entree) / p.entree * p.notionnel;
+      const g = gainPos(p);
       return `<div class="d-fill ${g >= 0 ? "gagne" : "perdu"}" title="${esc(p.raison)}"><span class="motif OUVERT">OUVERT</span>
         <b>${nomPos(p)}</b>
-        <span class="${p.sens === "long" ? "d-hausse" : "d-baisse"}">${p.classe === "action" ? "achat" : p.sens + " " + p.levier + "x"}${p.suiveur ? ' <span data-aide="desk_suiveur" title="stop suiveur actif">🛡</span>' : ""}</span>
+        <span class="${p.sens === "long" ? "d-hausse" : "d-baisse"}">${p.classe === "action" ? "achat" : p.sens + " " + p.levier + "x"} · ${quantite(p)}${p.suiveur ? ' <span data-aide="desk_suiveur" title="stop suiveur actif">🛡</span>' : ""}</span>
         <span>${prixTxt(p.entree)} → ${prixTxt(p.prix)}</span><span class="gain ${g >= 0 ? "d-hausse" : "d-baisse"}">${signe(g)}</span>
         <button data-fermer="${p.id}" title="Fermer maintenant">✕</button></div>`;
     }).concat(D.fills.map((x) => `<div class="d-fill ${x.gain >= 0 ? "gagne" : "perdu"}" title="${esc(x.raison)}">
