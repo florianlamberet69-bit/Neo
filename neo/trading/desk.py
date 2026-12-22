@@ -466,9 +466,10 @@ def analyser_crypto(symbole):
     etat = etat_quantique(s, "crypto")
     sens = "long" if etat["p_long"] >= 0.5 else "short"
     p_dir = etat["p_long"] if sens == "long" else 1 - etat["p_long"]
-    tr = sum(max(b["h"], c["c"]) - min(b["l"], c["c"]) for b, c in zip(b5[-48:], b5[-49:-1])) / 48 / b5[-1]["c"]
-    sl = max(0.004, tr * 4)            # stop ≈ 4 « vraies amplitudes » de 5 min
-    tp = sl * 1.8                      # objectif 1,8 fois plus loin que le stop
+    # stop ≈ 1 écart-type du mouvement attendu sur 12 h (σ 5 min × √144) : assez loin du bruit pour que les frais
+    # (0,1 % l'aller-retour) ne mangent qu'une petite part du risque ; objectif 1,8 fois plus loin
+    sl = _borne(sigma * 12, 0.012, 0.08)
+    tp = sl * 1.8
     mc = monte_carlo([b["c"] for b in b5], sens, p_dir, sigma, tp, sl)
     return {"symbole": symbole, "classe": "crypto", "nom": court(symbole), "signaux": {k: round(v, 3) for k, v in s.items()},
             "details": details, **etat, "sens": sens, "p_dir": round(p_dir, 4), "mc": mc, "prix": b5[-1]["c"],
@@ -616,6 +617,23 @@ def _nouvelle_position(analyse, decision, marge):
             "taux": analyse.get("taux"), "proba_gain": decision.get("proba_gain")}
 
 
+def _facteurs_prudence(etat, analyse, mc):
+    """Réductions de mise : événement proche sur l'actif (résultats…), espérance seulement modeste."""
+    facteur, notes = 1.0, []
+    v = etat.get("veille", {}).get(analyse["symbole"])
+    if v and v.get("risque") and time.time() - v.get("t", 0) < 86400:
+        facteur *= 0.5
+        notes.append("événement proche ×0.5")
+    e = mc["p"] * mc["b"] - (1 - mc["p"])
+    if e < 0.05:
+        facteur *= 0.25
+        notes.append(f"exploration (E {e:+.2f}) ×0.25")
+    elif e < 0.15:
+        facteur *= 0.5
+        notes.append(f"apprentissage (E {e:+.2f}) ×0.5")
+    return facteur, notes
+
+
 def _taille(etat, analyse, decision, mc):
     """La mise (marge engagée), en combinant quatre règles classiques de gestion du risque :
     1. Kelly fractionnel « rétréci » : f* = (p·b − q) / b, avec p = moyenne du Monte-Carlo et de l'estimation de Fable
@@ -634,9 +652,11 @@ def _taille(etat, analyse, decision, mc):
     f_recul = max(0.25, 1 - recul / r["recul_max"])
     memes = sum(1 for x in etat["positions"] if x.get("classe") == analyse["classe"] and x["sens"] == decision["sens"])
     f_corr = 0.5 if memes >= 2 else 1.0
-    mise = min(mise_kelly, mise_risque) * f_recul * f_corr
+    f_prudence, notes = _facteurs_prudence(etat, analyse, mc)
+    mise = min(mise_kelly, mise_risque) * f_recul * f_corr * f_prudence
     detail = (f"Kelly {kelly:+.3f} (p {p:.2f}) → {mise_kelly:,.0f} $ ; règle des {r['risque_par_operation']:.1%} → "
-              f"{mise_risque:,.0f} $ ; recul ×{f_recul:.2f} ; corrélation ×{f_corr:.1f}")
+              f"{mise_risque:,.0f} $ ; recul ×{f_recul:.2f} ; corrélation ×{f_corr:.1f}"
+              + "".join(" ; " + n for n in notes))
     return mise, _esp(detail)
 
 
@@ -805,7 +825,7 @@ CONSIGNE_VEILLE = (
     "piratage, ETF, déblocage de jetons, mise à jour du réseau…) ; 2) la date du prochain événement important "
     "(publication de résultats pour une action ; déblocage, vote ou mise à jour pour une crypto). Puis, dans « macro », "
     "les annonces économiques des 48 prochaines heures (inflation, emploi, Fed, BCE) et leur heure. Sois factuel et "
-    "daté, 2 phrases maximum par actif, en français. risque_evenement = true si un événement majeur tombe dans les "
+    "daté, 2 phrases maximum par actif, en français. Ne rapporte AUCUN cours ni variation de prix (les articles sont souvent en retard sur le marché ; le desk a déjà les prix en direct) : seulement les faits et les événements. risque_evenement = true si un événement majeur tombe dans les "
     "3 prochains jours. N'invente rien : si tu ne trouves rien, écris « rien de notable ». Recopie le symbole exact.")
 
 
@@ -988,7 +1008,8 @@ def _contexte(etat, pieces, candidats=None):
         texte += "\n\nACTIONS (horizon 10 jours de Bourse) :\n" + "\n".join(_ligne(a) for a in actions)
     infos = _veille_texte(etat, montres)
     if infos:
-        texte += ("\n\nACTUALITÉS ET CALENDRIER (recherche web, à croiser avec les chiffres) :\n" + infos)
+        texte += ("\n\nACTUALITÉS ET CALENDRIER (recherche web ; les PRIX DU MOTEUR ci-dessus sont en direct et font "
+                  "foi — un prix lu sur le web peut dater de plusieurs jours, ce n'est pas une incohérence des données) :\n" + infos)
     return _esp(texte)
 
 
@@ -1010,10 +1031,15 @@ METHODE = """MÉTHODE DE RAISONNEMENT (formules du trading quantitatif actuel) :
    (perte au stop ≤ un % du compte), réduit en cas de recul du compte et si plusieurs positions font le même pari.
    Le levier n'améliore pas l'espérance : il ne fait que rapprocher la liquidation. Stop au-delà du bruit normal
    (≈ 2 à 4 fois l'amplitude moyenne), objectif d'au moins 1,5 R.
-6. Événements : une publication de résultats sous 3 jours, ou une annonce macro majeure (inflation, Fed) sous 24 h,
-   peut faire sauter le prix au-delà du stop (écart d'ouverture) : le Monte-Carlo ne le voit pas. N'ouvre alors que
-   si l'événement fait partie du pari, sinon attends. Une nouvelle déjà connue est en général déjà dans le prix.
-7. Pré-mortem : avant de conclure, imagine la raison la plus probable pour laquelle l'opération échouerait."""
+6. Événements : une publication de résultats de L'ENTREPRISE sous 3 jours peut faire sauter son prix au-delà du stop
+   (écart d'ouverture) : n'achète pas l'action juste avant, sauf si c'est le pari. Une annonce macro (inflation, Fed)
+   n'est PAS une raison d'attendre à elle seule — il y en a presque chaque semaine : le moteur réduit déjà la taille
+   quand un événement est signalé. Une nouvelle déjà connue est en général déjà dans le prix.
+7. Simulation et apprentissage : c'est de l'argent fictif, et un desk qui n'opère jamais n'apprend rien (ni leçons,
+   ni calibration, ni poids ajustés). Si l'espérance du moteur après frais est positive, même un peu (E > 0),
+   et qu'aucun risque précis ne s'y oppose, OUVRE plutôt que d'attendre : le moteur réduit alors la mise tout seul
+   (÷4 si E < +0,05 « exploration », ÷2 si E < +0,15 « apprentissage »). N'attends que si l'espérance est nulle ou négative, ou s'il y a un vrai danger identifié.
+8. Pré-mortem : avant de conclure, imagine la raison la plus probable pour laquelle l'opération échouerait."""
 
 CONSIGNE_DECIDEUR = (
     "Tu es le décideur d'un desk de trading en simulation (argent fictif, prix réels) : cryptos (long ou short, levier "
@@ -1033,7 +1059,9 @@ CONSIGNE_VERIF = (
     "particulier : l'espérance après coûts (financement compris) est-elle vraiment positive ? sa probabilité est-elle "
     "réaliste face au Monte-Carlo et à la fiabilité constatée ? le pari va-t-il contre le régime du bitcoin, ou double-t-il "
     "une position déjà ouverte ? le stop est-il hors du bruit, le levier raisonnable ? Note sur 1 : 0,5 = défendable "
-    "mais sans avantage clair, 0,6-0,7 = espérance positive et risque maîtrisé, 0,8 et plus = avantage net et cohérent. "
+    "mais sans avantage clair, 0,6-0,7 = espérance positive (même modeste) et risque maîtrisé, 0,8 et plus = avantage net "
+    "et cohérent. En simulation, une petite espérance positive avec une mise réduite mérite 0,6 : refuse surtout les "
+    "espérances nulles ou négatives et les vrais dangers. "
     "accord = true si l'espérance est positive et le risque maîtrisé (tu laisserais passer l'ordre). Critique en "
     "français, 1 ou 2 phrases simples, avec le principal risque (pré-mortem).")
 
