@@ -618,19 +618,12 @@ def _nouvelle_position(analyse, decision, marge):
 
 
 def _facteurs_prudence(etat, analyse, mc):
-    """Réductions de mise : événement proche sur l'actif (résultats…), espérance seulement modeste."""
+    """Réduction de mise : événement proche sur l'actif (résultats…)."""
     facteur, notes = 1.0, []
     v = etat.get("veille", {}).get(analyse["symbole"])
     if v and v.get("risque") and time.time() - v.get("t", 0) < 86400:
         facteur *= 0.5
         notes.append("événement proche ×0.5")
-    e = mc["p"] * mc["b"] - (1 - mc["p"])
-    if e < 0.05:
-        facteur *= 0.25
-        notes.append(f"exploration (E {e:+.2f}) ×0.25")
-    elif e < 0.15:
-        facteur *= 0.5
-        notes.append(f"apprentissage (E {e:+.2f}) ×0.5")
     return facteur, notes
 
 
@@ -1035,15 +1028,12 @@ METHODE = """MÉTHODE DE RAISONNEMENT (formules du trading quantitatif actuel) :
    (écart d'ouverture) : n'achète pas l'action juste avant, sauf si c'est le pari. Une annonce macro (inflation, Fed)
    n'est PAS une raison d'attendre à elle seule — il y en a presque chaque semaine : le moteur réduit déjà la taille
    quand un événement est signalé. Une nouvelle déjà connue est en général déjà dans le prix.
-7. Simulation et apprentissage : c'est de l'argent fictif, et un desk qui n'opère jamais n'apprend rien (ni leçons,
-   ni calibration, ni poids ajustés). Si l'espérance du moteur après frais est positive, même un peu (E > 0),
-   et qu'aucun risque précis ne s'y oppose, OUVRE plutôt que d'attendre : le moteur réduit alors la mise tout seul
-   (÷4 si E < +0,05 « exploration », ÷2 si E < +0,15 « apprentissage »). N'attends que si l'espérance est nulle ou négative, ou s'il y a un vrai danger identifié.
-8. Pré-mortem : avant de conclure, imagine la raison la plus probable pour laquelle l'opération échouerait."""
+7. Pré-mortem : avant de conclure, imagine la raison la plus probable pour laquelle l'opération échouerait."""
 
 CONSIGNE_DECIDEUR = (
-    "Tu es le décideur d'un desk de trading en simulation (argent fictif, prix réels) : cryptos (long ou short, levier "
-    "possible) et actions (achat seulement, sans levier). Un moteur calcule 5 signaux par actif, les combine avec des "
+    "Tu es le décideur d'un desk de trading : cryptos (long ou short, levier possible) et actions (achat seulement, "
+    "sans levier). Les prix sont réels ; décide EXACTEMENT comme si l'argent du compte était le tien, de l'argent réel "
+    "que tu ne veux pas perdre : chaque ordre doit se défendre comme un vrai placement. Un moteur calcule 5 signaux par actif, les combine avec des "
     "poids calibrés sur l'historique en P(long), puis 80 tirages de Monte-Carlo estiment les chances de toucher "
     "l'objectif avant le stop. Le but est de faire croître le compte sur la durée, pas de trader souvent : choisis au "
     "plus UNE opération, celle dont l'espérance après coûts est la meilleure, ou « attendre » si aucune n'a un vrai "
@@ -1054,14 +1044,12 @@ CONSIGNE_DECIDEUR = (
     "« raison » en français, en 2 ou 3 phrases simples qu'un débutant comprend, en citant l'espérance estimée. Un second "
     "modèle vérifiera ta décision avant tout ordre.")
 CONSIGNE_VERIF = (
-    "Tu es le vérificateur d'un desk de trading en simulation (cryptos et actions). Un premier modèle propose une "
+    "Tu es le vérificateur d'un desk de trading (cryptos et actions). Juge comme si l'argent était réel et le tien. Un premier modèle propose une "
     "opération ; contre-vérifie-la avec les mêmes données et la même méthode :\n\n" + METHODE + "\n\nVérifie en "
     "particulier : l'espérance après coûts (financement compris) est-elle vraiment positive ? sa probabilité est-elle "
     "réaliste face au Monte-Carlo et à la fiabilité constatée ? le pari va-t-il contre le régime du bitcoin, ou double-t-il "
     "une position déjà ouverte ? le stop est-il hors du bruit, le levier raisonnable ? Note sur 1 : 0,5 = défendable "
-    "mais sans avantage clair, 0,6-0,7 = espérance positive (même modeste) et risque maîtrisé, 0,8 et plus = avantage net "
-    "et cohérent. En simulation, une petite espérance positive avec une mise réduite mérite 0,6 : refuse surtout les "
-    "espérances nulles ou négatives et les vrais dangers. "
+    "mais sans avantage clair, 0,6-0,7 = espérance positive et risque maîtrisé, 0,8 et plus = avantage net et cohérent. "
     "accord = true si l'espérance est positive et le risque maîtrisé (tu laisserais passer l'ordre). Critique en "
     "français, 1 ou 2 phrases simples, avec le principal risque (pré-mortem).")
 
