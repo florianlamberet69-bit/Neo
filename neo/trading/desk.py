@@ -15,7 +15,7 @@ Inspiré d'un tableau de bord « dual-agent desk » vu en vidéo, refait pour N�
      leçon tirée par Claude Haiku à chaque clôture, relue par Fable avant les décisions suivantes.
 
 Tout est en simulation (« paper trading ») : prix réels, argent fictif. Cryptos : long ou short avec levier ;
-actions : achat seulement, sans levier, pendant les heures de Bourse. L'état est gardé dans data/desk.json.
+actions et ETF : achat seulement ; futures (indices, matières premières) : achat ou vente ; sans levier, marché ouvert. L'état est gardé dans data/desk.json.
 """
 import json
 import math
@@ -47,6 +47,10 @@ PAUSE_OCCASION = 5 * 60                 # nouvelle occasion : on n'attend que 5 
 CRYPTOS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT", "AVAXUSDT",
            "LINKUSDT", "SUIUSDT", "LTCUSDT", "BNBUSDT", "ADAUSDT", "ZECUSDT"]
 PIECES = CRYPTOS                         # (ancien nom)
+# Le desk BOURSE : actions et ETF (achat seulement), futures d'indices et de matières premières (achat ou vente à
+# découvert : symboles Yahoo en « =F », cotés presque 24 h/24 la semaine). Tous sans levier.
+ETF_DEFAUT = ["SPY", "QQQ", "IWM", "GLD", "SLV", "TLT", "XLE", "EEM"]
+FUTURES_DEFAUT = ["ES=F", "NQ=F", "GC=F", "SI=F", "CL=F", "NG=F", "HG=F", "ZC=F", "ZW=F"]
 ACTIONS_DEFAUT = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AMD", "AVGO", "MC.PA", "AIR.PA", "TTE.PA"]
 SIGNAUX = {"crypto": ["flux", "volatilite", "carnet", "baleines", "financement"],
            "action": ["tendance", "momentum", "volume", "force", "rsi"]}
@@ -74,6 +78,8 @@ REGLAGES = {
     "recul_max": 0.15,       # les mises rétrécissent à mesure que le compte s'approche de -15 % depuis son sommet
     "actions_actives": True,
     "actions": list(ACTIONS_DEFAUT),
+    "etf": list(ETF_DEFAUT),
+    "futures": list(FUTURES_DEFAUT),
     "veille_web": True,      # recherche des actualités sur le web avant chaque décision
     "tendance_active": True, # desk TENDANCE : cryptos tenues plusieurs semaines dans le sens de la tendance (sans IA)
     "tendance_part": 0.3,    # part du compte confiée au desk tendance
@@ -122,7 +128,7 @@ _verrou = threading.RLock()
 _etat = None
 _analyse = {"crypto": False, "action": False, "pause": False, "calibration": False, "bilan": False, "tendance": False, "macro": False}
 _fil = threading.local()                 # quel desk (crypto / action) parle dans ce fil, pour la trace
-NOMS_DESK = {"crypto": "CRYPTOS", "action": "ACTIONS"}
+NOMS_DESK = {"crypto": "CRYPTOS", "action": "BOURSE"}
 
 
 def _occupe():
@@ -217,7 +223,14 @@ def _borne(x, a=-1.0, b=1.0):
 
 def liste_actions():
     r = charger()["reglages"]
-    return list(r.get("actions") or []) if r.get("actions_actives", True) else []
+    if not r.get("actions_actives", True):
+        return []
+    return list(dict.fromkeys((r.get("actions") or []) + (r.get("etf") or []) + (r.get("futures") or [])))
+
+
+def vente_possible(symbole):
+    """Futures (indices, matières premières) : on peut aussi parier à la baisse. Actions et ETF : achat seulement."""
+    return symbole.endswith("=F")
 
 
 # ---------------------------------------------------------------- Binance (public, sans clé) ----------------
@@ -454,8 +467,9 @@ def analyser_action(symbole):
     atr = sum(max(x["h"][j], c[j - 1]) - min(x["l"][j], c[j - 1]) for j in range(i - 13, i + 1)) / 14 / c[i]
     sl = _borne(atr * 2, 0.015, 0.12)
     tp = sl * 1.8
-    p_dir = etat["p_long"]
-    mc = monte_carlo(c[-251:], "long", p_dir, sigma, tp, sl, pas=HORIZON_ACTION, tous_les=1, frais=FRAIS["action"])
+    sens = "short" if vente_possible(symbole) and etat["p_long"] < 0.5 else "long"
+    p_dir = etat["p_long"] if sens == "long" else 1 - etat["p_long"]
+    mc = monte_carlo(c[-251:], sens, p_dir, sigma, tp, sl, pas=HORIZON_ACTION, tous_les=1, frais=FRAIS["action"])
     try:
         horaire = marche.bougies(symbole, "1h", 100)
         prix, mini = horaire["c"][-1], [round(v, 6) for v in horaire["c"][-96:]]
@@ -463,7 +477,7 @@ def analyser_action(symbole):
         prix, mini = c[-1], [round(v, 6) for v in c[-96:]]
     ouvert, texte_ouvert = extras.ouvert(symbole)
     return {"symbole": symbole, "classe": "action", "nom": extras.nom(symbole), "signaux": {k: round(v, 3) for k, v in s.items()},
-            "details": details, **etat, "sens": "long", "p_dir": round(p_dir, 4), "mc": mc, "prix": prix,
+            "details": details, **etat, "sens": sens, "p_dir": round(p_dir, 4), "mc": mc, "prix": prix,
             "var24": round((prix / c[-2] - 1) * 100, 2), "t": time.time(), "mini": mini,
             "ouvert": ouvert, "horaire": texte_ouvert}
 
@@ -1031,7 +1045,8 @@ def _contexte(etat, pieces, candidats=None):
               "Les autres cryptos suivent souvent le bitcoin.\n") if btc else ""
     texte = (f"Date : {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}. Compte simulé : {valeur(etat):,.2f} $ "
              f"(départ {r['capital_depart']:,.0f} $), {len(etat['fills'])} opérations closes dont {gagnes} gagnantes.\n"
-             f"Règles : cryptos long ou short, levier 1 à {r['levier_max']} ; actions : ACHAT SEULEMENT (sens long), "
+             f"Règles : cryptos long ou short, levier 1 à {r['levier_max']} ; actions et ETF : ACHAT SEULEMENT (sens long) ; "
+             "futures (symboles en =F : indices, or, argent, pétrole, gaz, cuivre, céréales) : long OU short ; Bourse : "
              f"levier 1, et seulement si leur Bourse est ouverte ; au plus {r['positions_max']} positions par desk, une seule par actif.\n"
              f"Positions ouvertes :\n{pos}\nExposition : {_exposition(etat)}\nDernières opérations :\n{histo}\n"
              f"Fiabilité constatée : {_fiabilite(etat)}\nLeçons des opérations passées :\n{lecons}\n"
@@ -1048,7 +1063,7 @@ def _contexte(etat, pieces, candidats=None):
     if cryptos:
         texte += "\nCRYPTOS (horizon 12 h) :\n" + "\n".join(_ligne(a) for a in cryptos)
     if actions:
-        texte += "\n\nACTIONS (horizon 10 jours de Bourse) :\n" + "\n".join(_ligne(a) for a in actions)
+        texte += "\n\nBOURSE — actions, ETF, futures (horizon 10 jours de Bourse) :\n" + "\n".join(_ligne(a) for a in actions)
     macro = _macro_texte(etat)
     if macro:
         texte += "\n" + macro + "\n"
@@ -1084,14 +1099,14 @@ METHODE = """MÉTHODE DE RAISONNEMENT (formules du trading quantitatif actuel) :
 7. Pré-mortem : avant de conclure, imagine la raison la plus probable pour laquelle l'opération échouerait."""
 
 CONSIGNE_DECIDEUR = (
-    "Tu es le décideur d'un desk de trading : cryptos (long ou short, levier possible) et actions (achat seulement, "
-    "sans levier). Les prix sont réels ; décide EXACTEMENT comme si l'argent du compte était le tien, de l'argent réel "
+    "Tu es le décideur d'un desk de trading : cryptos (long ou short, levier possible), actions et ETF (achat seulement, "
+    "sans levier), futures d'indices et de matières premières (long ou short, sans levier). Les prix sont réels ; décide EXACTEMENT comme si l'argent du compte était le tien, de l'argent réel "
     "que tu ne veux pas perdre : chaque ordre doit se défendre comme un vrai placement. Un moteur calcule 5 signaux par actif, les combine avec des "
     "poids calibrés sur l'historique en P(long), puis 80 tirages de Monte-Carlo estiment les chances de toucher "
     "l'objectif avant le stop. Le but est de faire croître le compte sur la durée, pas de trader souvent : choisis au "
     "plus UNE opération, celle dont l'espérance après coûts est la meilleure, ou « attendre » si aucune n'a un vrai "
-    "avantage.\n\n" + METHODE + "\n\nContraintes : n'ouvre jamais un actif déjà en position ; pour une action, sens long, "
-    "levier 1 et Bourse ouverte obligatoirement. Propose objectif (tp_pct) et stop (sl_pct) en % du prix en partant de "
+    "avantage.\n\n" + METHODE + "\n\nContraintes : n'ouvre jamais un actif déjà en position ; pour une action ou un ETF, sens long ; "
+    "pour tout actif de Bourse (action, ETF, future), levier 1 et marché ouvert obligatoirement. Propose objectif (tp_pct) et stop (sl_pct) en % du prix en partant de "
     "ceux du moteur ; levier modeste sauf conviction forte ; confiance entre 0 et 1 ; proba_gain = TA probabilité que "
     "l'opération finisse gagnante (entre 0 et 1, honnête). Le symbole doit être exactement celui de la liste. Écris "
     "« raison » en français, en 2 ou 3 phrases simples qu'un débutant comprend, en citant l'espérance estimée. Un second "
@@ -1124,7 +1139,7 @@ def _jour(etat):
 
 
 def _score(a):
-    if a["classe"] == "action" and (not a.get("ouvert") or a["p_long"] < 0.5):
+    if a["classe"] == "action" and (not a.get("ouvert") or (a["p_long"] < 0.5 and not vente_possible(a["symbole"]))):
         return -1
     return abs(a["p_long"] - 0.5) + max(0, a["mc"]["kelly"])
 
@@ -1145,7 +1160,7 @@ def _classer(etat, pieces):
             statut, code = "en position", "position"
         elif a["classe"] == "action" and not a.get("ouvert"):
             statut, code = "Bourse fermée", "ferme"
-        elif a["classe"] == "action" and a["p_long"] < 0.5:
+        elif a["classe"] == "action" and a["p_long"] < 0.5 and not vente_possible(sym):
             statut, code = "orientée à la baisse (achat seul)", "faible"
         elif not _net(a):
             statut, code = "signal trop faible", "faible"
@@ -1278,7 +1293,7 @@ def decider(force=False, cl="crypto"):
                 _tracer("veille", f"recherche impossible ({e}) : on décide sans")
         with _verrou:
             contexte = (f"CE TOUR CONCERNE LE DESK {NOMS_DESK[cl]} : choisis seulement parmi les "
-                        f"{'cryptos' if cl == 'crypto' else 'actions'} ci-dessous. L'autre desk "
+                        f"{'cryptos' if cl == 'crypto' else 'actifs de Bourse (actions, ETF, futures)'} ci-dessous. L'autre desk "
                         f"({NOMS_DESK['action' if cl == 'crypto' else 'crypto']}) décide en parallèle sur le même compte : "
                         "tiens compte de l'exposition totale.\n\n" + _contexte(charger(), pieces, choix))
             _sauver()
@@ -1304,8 +1319,8 @@ def decider(force=False, cl="crypto"):
                 _tracer("coeur", f"refusé : {court(sym)} déjà en position, hors de ce desk ou trop de positions")
                 return {"ok": False}
         if analyse["classe"] == "action":
-            if decision["sens"] != "long" or not extras.ouvert(sym)[0]:
-                _tracer("coeur", f"refusé : {sym} — action en vente à découvert ou Bourse fermée")
+            if (decision["sens"] != "long" and not vente_possible(sym)) or not extras.ouvert(sym)[0]:
+                _tracer("coeur", f"refusé : {sym} — vente à découvert d'une action ou d'un ETF, ou marché fermé")
                 return {"ok": False}
             decision["levier"] = 1
             decision["tp_pct"] = _borne(float(decision["tp_pct"]), 1, 40)
@@ -1323,7 +1338,7 @@ def decider(force=False, cl="crypto"):
         else:
             jours = marche.bougies(sym, "1d", 260)["c"]
             sigma = statistics.pstdev([math.log(jours[i] / jours[i - 1]) for i in range(len(jours) - 60, len(jours))])
-            mc = monte_carlo(jours, "long", p_dir, sigma, decision["tp_pct"] / 100, decision["sl_pct"] / 100,
+            mc = monte_carlo(jours, decision["sens"], p_dir, sigma, decision["tp_pct"] / 100, decision["sl_pct"] / 100,
                              pas=HORIZON_ACTION, tous_les=1, frais=FRAIS["action"])
         analyse = dict(analyse, mc=mc, p_dir=round(p_dir, 4))
         message = (contexte + f"\n\nPROPOSITION DU DÉCIDEUR : {decision['sens']} {sym}, levier {decision['levier']}, "
@@ -1879,11 +1894,13 @@ def modifier_reglages(d):
                 r[k] = bool(v)
                 if k == "tendance_active" and not v:
                     threading.Thread(target=_fermer_tendance, daemon=True).start()
-            elif k == "actions":
+            elif k in ("actions", "etf", "futures"):
                 liste = [s.strip().upper() for s in (v.split(",") if isinstance(v, str) else v or [])]
-                liste = [s for s in dict.fromkeys(liste) if s and len(s) <= 12 and all(c.isalnum() or c in ".-^" for c in s)
+                liste = [s for s in dict.fromkeys(liste) if s and len(s) <= 12 and all(c.isalnum() or c in ".-^=" for c in s)
                          and not marche.est_crypto(s)][:20]
-                r["actions"] = liste
+                if k == "futures":
+                    liste = [s if s.endswith("=F") else s + "=F" for s in liste]
+                r[k] = liste
                 _etat["derniere_analyse_actions"] = 0
             elif k in BORNES:
                 a, b = BORNES[k]

@@ -30,6 +30,9 @@ NOMS = {
     "MC.PA": "LVMH", "AIR.PA": "Airbus", "TTE.PA": "TotalEnergies", "SAN.PA": "Sanofi",
     "SPY": "S&P 500", "QQQ": "Nasdaq 100", "IWM": "Russell 2000", "GLD": "Or (fonds)", "TLT": "Obligations US",
     "GC=F": "Or", "EURUSD=X": "Euro / dollar",
+    "SLV": "Argent (fonds)", "XLE": "Énergie US (fonds)", "EEM": "Pays émergents (fonds)",
+    "ES=F": "Future S&P 500", "NQ=F": "Future Nasdaq", "SI=F": "Argent", "CL=F": "Pétrole WTI", "NG=F": "Gaz naturel",
+    "HG=F": "Cuivre", "ZC=F": "Maïs", "ZW=F": "Blé",
 }
 
 

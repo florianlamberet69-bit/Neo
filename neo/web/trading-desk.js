@@ -22,7 +22,7 @@
   };
   const court = (s) => String(s || "").replace("USDT", "");
   const couleur = (p) => PASTILLES[court(p.symbole)] || (p.classe === "action" ? "#9fe3c4" : "#9fc0d2");
-  const libelle = (p) => p.classe === "action" ? court(p.symbole).replace(/\.PA$/, "") : court(p.symbole);
+  const libelle = (p) => p.classe === "action" ? (p.symbole.endsWith("=F") && p.nom && p.nom !== p.symbole ? p.nom : court(p.symbole).replace(/\.PA$/, "")) : court(p.symbole);
   const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const dollars = (v, dec = 2) => (v == null || isNaN(v)) ? "—" :
     "$" + Number(v).toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
@@ -34,8 +34,8 @@
   const heure = (t) => new Date(t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
   const jourHeure = (t) => new Date(t * 1000).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   const duree = (s) => s < 3600 ? Math.round(s / 60) + " min" : s < 86400 * 2 ? (s / 3600).toFixed(1).replace(".0", "") + " h" : Math.round(s / 86400) + " j";
-  const nomDesk = (cl) => cl === "crypto" ? "cryptos" : "actions";
-  const sensTxt = (p) => p.classe === "action" ? "achat" : (p.sens === "long" ? "long" : "short") + " " + p.levier + "x";
+  const nomDesk = (cl) => cl === "crypto" ? "cryptos" : "bourse";
+  const sensTxt = (p) => p.classe === "action" ? (p.sens === "short" ? "vente" : "achat") : (p.sens === "long" ? "long" : "short") + " " + p.levier + "x";
   const gainPos = (p) => (p.sens === "long" ? 1 : -1) * ((p.prix || p.entree) - p.entree) / p.entree * p.notionnel;
   const quantite = (p) => { const q = p.notionnel / p.entree;
     return q >= 100 ? Math.round(q).toLocaleString("fr-FR") : q.toLocaleString("fr-FR", { maximumSignificantDigits: 4 }); };
@@ -55,7 +55,7 @@
   const AIDE = {
     simulation: ["Simulation", "Tout se passe avec de l'argent fictif, mais aux vrais prix du marché. Tu apprends et testes sans rien risquer."],
     desk_cout: ["Coût des IA", "Décisions prises aujourd'hui (les deux desks ensemble) sur le maximum autorisé, et ce qu'elles ont coûté : Fable, Opus, la recherche web de Sonnet et les leçons de Haiku."],
-    desk_desks: ["Deux desks, un compte", "Le desk CRYPTOS (24 h/24, hausse ou baisse, levier possible) et le desk ACTIONS (heures de Bourse, achat seul) décident en parallèle, chacun avec son duo Fable + Opus, sur le même argent. Les actifs sont vérifiés en continu (gratuit) ; les IA ne sont appelées que pour une vraie occasion."],
+    desk_desks: ["Deux desks, un compte", "Le desk CRYPTOS (24 h/24, hausse ou baisse, levier possible) et le desk BOURSE (actions et ETF en achat seul ; futures d'indices et de matières premières en achat ou en vente, sans levier) décident en parallèle, chacun avec son duo Fable + Opus, sur le même argent. Les actifs sont vérifiés en continu (gratuit) ; les IA ne sont appelées que pour une vraie occasion."],
     desk_jauge: ["Stop → objectif", "Où en est le prix entre le stop (à gauche, la perte maximale prévue) et l'objectif (à droite). Le trait blanc = le prix d'entrée. 🛡 = le stop a été remonté (stop suiveur) : la position ne peut plus perdre, ou presque."],
     desk_fil: ["Fil des décisions", "Chaque carte = un tour d'un desk : la recherche d'actualités, la proposition de Fable, l'avis d'Opus et le résultat. Clique sur une carte pour lire tout le raisonnement."],
     desk_coeur: ["Le cœur « quantique »", "Une mise en scène de l'actif étudié : à gauche Fable (les ondes s'agitent quand il réfléchit), au centre la flèche penche vers LONG (hausse) ou SHORT/ÉVITER (baisse) selon la probabilité, à droite Opus et l'orbite des actifs de la même famille (vert = penche à la hausse, rouge = à la baisse). Rien de quantique : c'est une image de la probabilité calculée par le moteur."],
@@ -72,7 +72,7 @@
     desk_macro: ["Ce que les IA voient", "Indices, taux, dollar, matières premières et indice de la peur (VIX), relus toutes les 5 minutes sur Yahoo Finance (jusqu'à 15 min de retard pour les futures). Ce tableau est ajouté à chaque décision de Fable et d'Opus : il leur donne le « climat » du marché. Ces marchés ne sont pas tradés : sur 10 ans, les suivre par tendance ne battait pas le S&P 500."],
     desk_tv: ["TradingView", "Les widgets officiels et gratuits de TradingView, en direct, pour toi. Les IA ne peuvent pas les lire (TradingView n'autorise pas la récupération automatique de ses données) : elles utilisent le tableau de gauche."],
     desk_consignes: ["Consignes en vigueur", "Des règles courtes tirées par Fable et Opus de leurs propres erreurs. Elles sont ajoutées à chaque décision des deux desks, jusqu'au prochain bilan qui les garde, les corrige ou les retire. ✕ = la retirer toi-même."],
-    desk_liste: ["Les 24 actifs", "Triés du plus prometteur au moins prometteur, recalculés en continu. Le pourcentage = trajectoires gagnantes du Monte-Carlo dans le sens indiqué (▲ hausse, ▼ baisse). Clique pour étudier un actif."],
+    desk_liste: ["Tous les actifs", "Triés du plus prometteur au moins prometteur, recalculés en continu. Le pourcentage = trajectoires gagnantes du Monte-Carlo dans le sens indiqué (▲ hausse, ▼ baisse). Clique pour étudier un actif."],
   };
   function toast(t, d = 4000) {
     const z = el("toast"); z.textContent = t; z.style.display = "block";
@@ -126,7 +126,7 @@
       </section>
 
       <section class="d-onglet" id="o-analyse">
-        ${bloc("a-liste", "Les 24 actifs", "desk_liste", '<div id="a-liste-corps"></div>')}
+        ${bloc("a-liste", "Tous les actifs", "desk_liste", '<div id="a-liste-corps"></div>')}
         <div id="a-droite">
           <div id="a-entete" class="d-bloc"></div>
           <div id="d-coeur" class="d-bloc">
@@ -185,11 +185,13 @@
           <label>Perte max si stop touché (part du compte)<input type="number" data-r="risque_par_operation" min="0.002" max="0.05" step="0.001"></label>
           <label>Recul max avant mises réduites (part)<input type="number" data-r="recul_max" min="0.05" max="0.5" step="0.01"></label>
           <label class="case"><input type="checkbox" data-c="stop_suiveur"> Stop suiveur (protège les gains)</label>
-          <label class="case"><input type="checkbox" data-c="actions_actives"> Desk actions actif</label>
+          <label class="case"><input type="checkbox" data-c="actions_actives"> Desk Bourse actif</label>
           <label class="case"><input type="checkbox" data-c="tendance_active"> Desk tendance (sans IA)</label>
           <label>Part du compte pour le desk tendance<input type="number" data-r="tendance_part" min="0" max="0.6" step="0.05"></label>
           <label class="case"><input type="checkbox" data-c="veille_web"> Chercher les actualités sur le web (Sonnet)</label>
           <label class="large">Actions suivies (symboles Yahoo, séparés par des virgules — ex. AAPL, MC.PA)<input type="text" id="d-actions"></label>
+          <label class="large">ETF suivis (achat seul — ex. SPY, QQQ, GLD)<input type="text" id="d-etf"></label>
+          <label class="large">Futures et matières premières (achat ou vente — ex. GC=F or, CL=F pétrole, ES=F S&P 500)<input type="text" id="d-futures"></label>
           <label>Capital de départ ($)<input type="number" id="d-capital" min="100" step="100"></label>
         </div>
         <p id="d-cout-info"></p>
@@ -223,9 +225,11 @@
       if (t.dataset.r) corps = { [t.dataset.r]: Number(t.value) };
       else if (t.dataset.c) corps = { [t.dataset.c]: t.checked };
       else if (t.id === "d-actions") corps = { actions: t.value };
+      else if (t.id === "d-etf") corps = { etf: t.value };
+      else if (t.id === "d-futures") corps = { futures: t.value };
       if (!corps) return;
       await envoyer("/trading/desk/reglages", corps);
-      if (corps.actions !== undefined) toast("Liste d'actions enregistrée : analyse au prochain passage (quelques minutes).");
+      if (corps.actions !== undefined || corps.etf !== undefined || corps.futures !== undefined) toast("Liste d'actions enregistrée : analyse au prochain passage (quelques minutes).");
       charger();
     });
     el("d-zero").onclick = async () => {
@@ -393,7 +397,7 @@
       <div class="k" data-aide="desk_cout"><small>IA AUJOURD'HUI</small><b>${dollars(D.appels.cout, 2)}</b><span>${D.appels.n}/${r.appels_max_jour} décisions</span></div>
       <div class="k"><small>BOURSES</small><b style="font-size:14px"><span class="${b.newyork[0] ? "d-hausse" : "d-gris"}" title="${esc(b.newyork[1])}">● New York</span><br><span class="${b.paris[0] ? "d-hausse" : "d-gris"}" title="${esc(b.paris[1])}">● Paris</span></b><span>cryptos : 24 h/24</span></div>`;
     const eps = episodes();
-    el("b-desks").innerHTML = [["crypto", "DESK CRYPTOS", "24 h/24 · hausse ou baisse · levier"], ["action", "DESK ACTIONS", "heures de Bourse · achat seul"]].map(([cl, titre, sous]) => {
+    el("b-desks").innerHTML = [["crypto", "DESK CRYPTOS", "24 h/24 · hausse ou baisse · levier"], ["action", "DESK BOURSE", "actions · ETF · futures & matières premières"]].map(([cl, titre, sous]) => {
       const d = (D.desks || {})[cl] || {}, pos = D.positions.filter((p) => p.classe === cl);
       const cands = (D.classement?.liste || []).filter((x) => x.classe === cl && x.code !== "position").slice(0, 5);
       const dernier = eps.find((e) => e.desk === cl);
@@ -446,7 +450,7 @@
     return `<div class="d-pos" data-sel="${p.symbole}" title="${esc(p.raison)}">
       <div class="d-pos-l1"><span style="color:${couleur(p)}">●</span> <b>${esc(libelle(p))}</b>
         <span class="${p.sens === "long" ? "d-hausse" : "d-baisse"}">${sensTxt(p)}</span>
-        <span class="d-gris">${quantite(p)} ${p.classe === "action" ? "action" + (p.notionnel / p.entree >= 2 ? "s" : "") : esc(court(p.symbole))} · depuis ${duree(Date.now() / 1000 - p.ouvert_le)}</span>
+        <span class="d-gris">${quantite(p)} ${p.classe === "action" ? (p.symbole.endsWith("=F") ? "unités" : "part" + (p.notionnel / p.entree >= 2 ? "s" : "")) : esc(court(p.symbole))} · depuis ${duree(Date.now() / 1000 - p.ouvert_le)}</span>
         <span class="d-droite"><b class="${g >= 0 ? "d-hausse" : "d-baisse"}">${signe(g)}</b> <span class="d-gris">(${(g / p.marge * 100).toFixed(1)} %)</span>
         <button data-fermer="${p.id}" title="Fermer maintenant">✕</button></span></div>
       <div class="d-jauge" data-aide="desk_jauge"><span class="d-j-sl">${p.suiveur ? "🛡 " : ""}stop ${prixTxt(p.sl)}</span>
@@ -473,7 +477,7 @@
         <i class="d-pt ${x.code}" title="${esc(x.statut)}"></i></div>`;
     };
     el("a-liste-corps").innerHTML = ["crypto", "action"].map((cl) =>
-      `<div class="d-sous-titre">${cl === "crypto" ? "Cryptos · 24 h/24" : "Actions · achat seul"}</div>` +
+      `<div class="d-sous-titre">${cl === "crypto" ? "Cryptos · 24 h/24" : "Bourse · actions, ETF, futures"}</div>` +
       liste.filter((x) => x.classe === cl).map((x) => ligne(x, liste.indexOf(x))).join("")).join("")
       + `<div class="d-legende"><i class="d-pt occasion"></i> à soumettre <i class="d-pt vu"></i> étudié <i class="d-pt position"></i> en position <i class="d-pt faible"></i> faible / fermé</div>`;
     el("a-liste-info").textContent = D.classement ? "vérifiés à " + heure(D.classement.t) : "";
@@ -492,7 +496,7 @@
     el("d-et-opus").innerHTML = `<b>OPUS 5.5</b>${esc(dop ? dop.texte.slice(0, 90) : "en attente")}`;
     const enCours = (D.desks || {})[f.classe]?.en_cours;
     el("d-et-coeur").innerHTML = `<b>${enCours ? "SUPERPOSITION · ANALYSE" : D.reglages.actif ? "VEILLE ACTIVE" : "DESK EN PAUSE"}</b>P(hausse) ${f.p_long != null ? pct(f.p_long) : "—"} · ${esc(libelle(f))}`;
-    el("d-orbite-classe").textContent = f.classe === "action" ? "DES ACTIONS" : "DES CRYPTOS";
+    el("d-orbite-classe").textContent = f.classe === "action" ? "DE LA BOURSE" : "DES CRYPTOS";
     const m = D.modeles;
     el("d-prix-fable").textContent = `${m.decideur.id} · ${m.decideur.prix[0]} $ / ${m.decideur.prix[1]} $ par 1M`;
     el("d-prix-opus").textContent = `${m.verificateur.id} · ${m.verificateur.prix[0]} $ / ${m.verificateur.prix[1]} $ par 1M`;
@@ -519,7 +523,7 @@
     el("a-verdict-corps").innerHTML = mc ? `
       <div class="d-verdict-titre ${verdict[1]}">${verdict[0]}<small>${verdict[2]}</small></div>
       <div class="d-mesure"><span>Probabilité de hausse <small>(signaux)</small></span>${barre(f.p_long, 0, 1, 0.5, f.p_long >= 0.5 ? COUL.long : COUL.short)}<b>${pct(f.p_long)}</b></div>
-      <div class="d-mesure"><span>Avenirs gagnants <small>(${f.sens === "long" ? (f.classe === "action" ? "achat" : "long") : "short"}, Monte-Carlo)</small></span>${barre(mc.p, 0, 1, 0.5, mc.p >= 0.5 ? COUL.long : COUL.short)}<b>${pct(mc.p)}</b></div>
+      <div class="d-mesure"><span>Avenirs gagnants <small>(${f.sens === "long" ? (f.classe === "action" ? "achat" : "long") : (f.classe === "action" ? "vente" : "short")}, Monte-Carlo)</small></span>${barre(mc.p, 0, 1, 0.5, mc.p >= 0.5 ? COUL.long : COUL.short)}<b>${pct(mc.p)}</b></div>
       <div class="d-mesure"><span>Gain moyen / perte moyenne <small>(b)</small></span>${barre(mc.b, 0, 3, 1, mc.b >= 1 ? COUL.long : COUL.short)}<b>${mc.b.toFixed(2)}</b></div>
       <div class="d-mesure"><span>Espérance par 1 $ risqué <small>(E)</small></span>${barre(E, -0.6, 0.6, 0, E >= 0 ? COUL.long : COUL.short)}<b class="${E >= 0 ? "d-hausse" : "d-baisse"}">${E >= 0 ? "+" : ""}${E.toFixed(2)} $</b></div>
       <div class="d-mesure"><span>Mise conseillée <small>(Kelly × ${r.kelly_fraction})</small></span>${barre(mise, 0, r.mise_max, 0, COUL.core)}<b>${mise > 0 ? pct(mise, 1) + " du compte" : "rien"}</b></div>
@@ -752,6 +756,8 @@
     document.querySelectorAll("#d-reglages [data-r]").forEach((i) => { if (document.activeElement !== i) i.value = r[i.dataset.r]; });
     document.querySelectorAll("#d-reglages [data-c]").forEach((i) => (i.checked = !!r[i.dataset.c]));
     if (document.activeElement !== el("d-actions")) el("d-actions").value = (r.actions || []).join(", ");
+    if (document.activeElement !== el("d-etf")) el("d-etf").value = (r.etf || []).join(", ");
+    if (document.activeElement !== el("d-futures")) el("d-futures").value = (r.futures || []).join(", ");
     if (document.activeElement !== el("d-capital")) el("d-capital").value = r.capital_depart;
     el("d-cout-info").textContent = `Aujourd'hui : ${D.appels.n} décision(s) sur ${r.appels_max_jour}, coût des IA ≈ ${dollars(D.appels.cout, 3)}.`;
   }
@@ -934,7 +940,7 @@
     ctx.fillStyle = "#fff"; ctx.shadowColor = "#fff"; ctx.shadowBlur = 12; ctx.beginPath(); ctx.arc(vx, vy, 4, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
     ctx.lineWidth = 1;
     boite(ctx, 0, -rc - 16, "LONG", COUL.long, p >= 0.5);
-    boite(ctx, 0, rc + 18, f.classe === "action" ? "ÉVITER" : "SHORT", COUL.short, p < 0.5);
+    boite(ctx, 0, rc + 18, f.classe === "action" && !String(f.symbole).endsWith("=F") ? "ÉVITER" : "SHORT", COUL.short, p < 0.5);
     ctx.restore();
 
     ctx.save(); ctx.translate(cx, cyO);
