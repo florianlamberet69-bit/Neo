@@ -1,6 +1,6 @@
 // Néo Trading · le Desk : Claude Fable 5.2 (le plus puissant d'Anthropic) décide, Claude Opus 5.5 vérifie.
 // Deux desks en parallèle (cryptos / actions) sur un compte commun. Quatre onglets : Tableau de bord, Analyse,
-// Historique & apprentissage, Conseil des IA (le bilan du soir). Tout est dessiné à la main (canvas). Données : /trading/desk.
+// Historique & apprentissage, Conseil des IA (le bilan du soir), Marchés (tableau macro + widgets TradingView). Tout est dessiné à la main (canvas). Données : /trading/desk.
 "use strict";
 (() => {
   const el = (id) => document.getElementById(id);
@@ -42,7 +42,7 @@
   const esperance = (mc) => mc ? mc.p * mc.b - (1 - mc.p) : null;
 
   let D = null;                                   // la dernière vue du desk
-  let onglet = ["bord", "analyse", "histo", "conseil"].includes(location.hash.slice(1)) ? location.hash.slice(1) : localStorage.getItem("desk-onglet") || "bord";
+  let onglet = ["bord", "analyse", "histo", "conseil", "marches"].includes(location.hash.slice(1)) ? location.hash.slice(1) : localStorage.getItem("desk-onglet") || "bord";
   let sel = localStorage.getItem("desk-sel") || null;   // l'actif étudié dans l'onglet Analyse
   const ouverts = new Set();                      // épisodes du fil dépliés
   const bougiesCache = {};
@@ -69,6 +69,8 @@
     desk_apprentissage: ["Ce que le desk a appris", "Chaque jour, le moteur mesure sur l'historique si chaque signal a vraiment annoncé la suite (corrélation de rang). S'il a annoncé l'inverse de façon nette, il est presque ignoré (le test sur l'historique a montré que le lire à l'envers fait perdre). Après chaque opération, les signaux qui avaient raison gagnent un peu de poids (« ajustement »)."],
     desk_conseil: ["Le conseil du soir", "Chaque soir à 22 h 30 (heure de Paris), Fable relit sa journée (opérations, attentes, refus, fantômes) et fait son auto-analyse ; Opus la critique et fait la sienne ; Fable conclut. Ils peuvent changer certains réglages — seulement s'ils sont d'accord tous les deux, dans des limites étroites (au plus ±30 % par soir) — et écrire des consignes que les deux desks liront avant chaque décision. Tu peux annuler n'importe quel changement."],
     desk_tendance: ["Desk tendance (sans IA)", "La seule stratégie crypto qui a gagné au test sur l'historique : chaque crypto est tenue dans le sens de sa tendance des 30 derniers jours (hausse → achat, baisse → vente à découvert), avec une taille inversement proportionnelle à son agitation, pour que chacune pèse le même risque. Rééquilibré une fois par jour (vers 1 h du matin), sans IA donc sans coût. Les positions durent souvent des semaines."],
+    desk_macro: ["Ce que les IA voient", "Indices, taux, dollar, matières premières et indice de la peur (VIX), relus toutes les 5 minutes sur Yahoo Finance (jusqu'à 15 min de retard pour les futures). Ce tableau est ajouté à chaque décision de Fable et d'Opus : il leur donne le « climat » du marché. Ces marchés ne sont pas tradés : sur 10 ans, les suivre par tendance ne battait pas le S&P 500."],
+    desk_tv: ["TradingView", "Les widgets officiels et gratuits de TradingView, en direct, pour toi. Les IA ne peuvent pas les lire (TradingView n'autorise pas la récupération automatique de ses données) : elles utilisent le tableau de gauche."],
     desk_consignes: ["Consignes en vigueur", "Des règles courtes tirées par Fable et Opus de leurs propres erreurs. Elles sont ajoutées à chaque décision des deux desks, jusqu'au prochain bilan qui les garde, les corrige ou les retire. ✕ = la retirer toi-même."],
     desk_liste: ["Les 24 actifs", "Triés du plus prometteur au moins prometteur, recalculés en continu. Le pourcentage = trajectoires gagnantes du Monte-Carlo dans le sens indiqué (▲ hausse, ▼ baisse). Clique pour étudier un actif."],
   };
@@ -106,6 +108,7 @@
           <button data-onglet="analyse">② Analyse</button>
           <button data-onglet="histo">③ Historique & apprentissage</button>
           <button data-onglet="conseil">④ Conseil des IA</button>
+          <button data-onglet="marches">⑤ Marchés</button>
         </nav>
         <div class="d-boutons">
           <button class="d-bouton" id="d-marche" type="button">▶ Démarrer</button>
@@ -155,6 +158,15 @@
         <div id="c-tete" class="d-bloc"></div>
         ${bloc("c-consignes", "Consignes en vigueur · lues avant chaque décision", "desk_consignes", '<div id="c-consignes-liste"></div>')}
         <div id="c-bilans"></div>
+      </section>
+
+      <section class="d-onglet" id="o-marches">
+        ${bloc("m-macro", "Ce que les IA voient · tableau macro", "desk_macro", '<div id="m-macro-corps"></div>')}
+        <div id="m-droite">
+          ${bloc("m-tv-apercu", "Vue d'ensemble · TradingView", "desk_tv", '<div class="m-tv" id="m-tv-apercu-w"></div>')}
+          ${bloc("m-tv-graphe", "Graphique · TradingView", "desk_tv", '<div id="m-symboles"></div><div class="m-tv grand" id="m-tv-graphe-w"></div>')}
+          ${bloc("m-tv-agenda", "Calendrier économique · TradingView", "desk_tv", '<div class="m-tv" id="m-tv-agenda-w"></div>')}
+        </div>
       </section>
 
       <div id="d-reglages">
@@ -258,6 +270,8 @@
         await envoyer("/trading/desk/reglages", { [cc.dataset.cr]: cc.checked });
         return chargerConseil(true);
       }
+      const tv = e.target.closest("[data-tv]");
+      if (tv) { tvSymbole = tv.dataset.tv; localStorage.setItem("desk-tv", tvSymbole); return grapheTV(); }
       const bt = e.target.closest("[data-bilan]");
       if (bt) { const k = bt.dataset.bilan; bilansOuverts.has(k) ? bilansOuverts.delete(k) : bilansOuverts.add(k); return rendreConseil(); }
       const s = e.target.closest("[data-sel]");
@@ -363,6 +377,7 @@
     if (onglet === "bord") rendreBord();
     else if (onglet === "analyse") rendreAnalyse();
     else if (onglet === "conseil") chargerConseil();
+    else if (onglet === "marches") rendreMarches();
     else rendreHisto();
     reglages();
   }
@@ -681,6 +696,55 @@
       </div>
       ${chg ? `<div class="d-sous-titre" style="margin:12px 12px 5px">Réglages</div><div class="d-table c-chg"><div class="d-th"><span>Réglage</span><span>Avant → après</span><span>Statut</span><span>Pourquoi</span><span></span></div>${chg}</div>` : ""}
     </div>`;
+  }
+
+  // ------------------------------------------------------------------ ⑤ marchés -----------------------------
+  const GROUPES_MACRO = { indices: "Indices", risque: "Risque", taux: "Taux", forex: "Devises", matieres: "Matières premières", futures: "Futures" };
+  const TV_SYMBOLES = [["FOREXCOM:SPXUSD", "S&P 500"], ["FOREXCOM:NSXUSD", "Nasdaq 100"], ["TVC:CAC40", "CAC 40"], ["TVC:VIX", "VIX"],
+    ["TVC:DXY", "Dollar"], ["FX:EURUSD", "EUR/USD"], ["TVC:US10Y", "Taux 10 ans"], ["OANDA:XAUUSD", "Or"], ["TVC:USOIL", "Pétrole"],
+    ["AMEX:SPY", "SPY"], ["NASDAQ:QQQ", "QQQ"], ["BINANCE:BTCUSDT", "Bitcoin"]];
+  let tvMonte = false, tvSymbole = localStorage.getItem("desk-tv") || "FOREXCOM:SPXUSD";
+  function widgetTV(id, script, config) {
+    const zone = el(id);
+    zone.innerHTML = '<div class="tradingview-widget-container" style="height:100%;width:100%"><div class="tradingview-widget-container__widget" style="height:100%;width:100%"></div></div>';
+    const sc = document.createElement("script");
+    sc.src = "https://s3.tradingview.com/external-embedding/embed-widget-" + script + ".js";
+    sc.async = true;
+    sc.textContent = JSON.stringify(config);
+    zone.firstChild.appendChild(sc);
+  }
+  function grapheTV() {
+    el("m-symboles").innerHTML = TV_SYMBOLES.map(([s, n]) => `<button class="d-bouton petit${s === tvSymbole ? " actif" : ""}" data-tv="${s}">${esc(n)}</button>`).join("");
+    widgetTV("m-tv-graphe-w", "advanced-chart", { symbol: tvSymbole, interval: "60", timezone: "Europe/Paris", theme: "dark", style: "1",
+      locale: "fr", autosize: true, allow_symbol_change: true, hide_side_toolbar: false, backgroundColor: "rgba(6, 12, 22, 1)" });
+  }
+  function monterTV() {
+    if (tvMonte) return;
+    tvMonte = true;
+    widgetTV("m-tv-apercu-w", "market-overview", { colorTheme: "dark", dateRange: "1D", showChart: true, locale: "fr", isTransparent: true,
+      width: "100%", height: "100%", showSymbolLogo: true, tabs: [
+        { title: "Indices", symbols: [{ s: "FOREXCOM:SPXUSD", d: "S&P 500" }, { s: "FOREXCOM:NSXUSD", d: "Nasdaq 100" }, { s: "FOREXCOM:DJI", d: "Dow Jones" }, { s: "TVC:CAC40", d: "CAC 40" }, { s: "TVC:SX5E", d: "Euro Stoxx 50" }, { s: "TVC:VIX", d: "VIX" }] },
+        { title: "Forex", symbols: [{ s: "FX:EURUSD", d: "EUR/USD" }, { s: "FX:GBPUSD", d: "GBP/USD" }, { s: "FX:USDJPY", d: "USD/JPY" }, { s: "FX:USDCHF", d: "USD/CHF" }, { s: "TVC:DXY", d: "Dollar" }] },
+        { title: "Matières", symbols: [{ s: "OANDA:XAUUSD", d: "Or" }, { s: "OANDA:XAGUSD", d: "Argent" }, { s: "TVC:USOIL", d: "Pétrole WTI" }, { s: "TVC:UKOIL", d: "Brent" }, { s: "CAPITALCOM:COPPER", d: "Cuivre" }] },
+        { title: "ETF", symbols: [{ s: "AMEX:SPY", d: "SPY" }, { s: "NASDAQ:QQQ", d: "QQQ" }, { s: "AMEX:GLD", d: "GLD" }, { s: "NASDAQ:TLT", d: "TLT" }, { s: "AMEX:EEM", d: "EEM" }] },
+        { title: "Taux", symbols: [{ s: "TVC:US02Y", d: "US 2 ans" }, { s: "TVC:US10Y", d: "US 10 ans" }, { s: "TVC:DE10Y", d: "Allemagne 10 ans" }, { s: "TVC:FR10Y", d: "France 10 ans" }] }] });
+    grapheTV();
+    widgetTV("m-tv-agenda-w", "events", { colorTheme: "dark", isTransparent: true, width: "100%", height: "100%", locale: "fr",
+      importanceFilter: "0,1", countryFilter: "us,eu,fr,de,gb,jp,cn" });
+  }
+  function rendreMarches() {
+    monterTV();
+    const m = D.macro || {}, liste = m.liste || [];
+    el("m-macro-info").textContent = m.t ? "mis à jour à " + heure(m.t) : "";
+    const v = (x) => `<span class="${x >= 0 ? "d-hausse" : "d-baisse"}">${(x >= 0 ? "+" : "") + (x * 100).toFixed(1)} %</span>`;
+    el("m-macro-corps").innerHTML = liste.length ? Object.entries(GROUPES_MACRO).map(([g, nom]) => {
+      const l = liste.filter((x) => x.groupe === g);
+      return l.length ? `<div class="d-sous-titre">${nom}</div>` + l.map((x) => `<div class="m-ligne">
+        <b>${esc(x.nom)}</b><span class="m-prix">${x.symbole === "^TNX" ? x.prix.toFixed(2) + " %" : prixTxt(x.prix).replace("$", "")}</span>
+        <span>${v(x.j1)}</span><span>${v(x.j5)}</span><span>${v(x.j20)}</span>
+        <span class="d-gris" title="écart à la moyenne des 50 derniers jours">${x.moy50 >= 0 ? "▲" : "▼"} moy. 50 j</span></div>`).join("") : "";
+    }).join("") + '<div class="m-ligne m-legende"><span></span><span></span><span>1 jour</span><span>5 jours</span><span>20 jours</span><span></span></div>'
+      : `<div class="d-vide">Premier relevé dans moins de 5 minutes…</div>`;
   }
 
   function reglages() {

@@ -98,6 +98,18 @@ TENDANCE_VOL_CIBLE = 0.4                 # volatilité annuelle visée pour l'en
 TENDANCE_STOP = 0.35                     # stop de catastrophe seulement : la tendance se juge chaque jour
 TENDANCE_ECART = 0.35                    # on ne retouche une position que si la cible s'en écarte de plus de 35 %
 
+# Le tableau macro : indices, taux, dollar, matières premières, peur (VIX)… lus sur Yahoo Finance (gratuit, souvent
+# 10 à 15 min de retard pour les futures), toutes les 5 min. Les IA le lisent avant chaque décision : c'est le
+# « régime » du marché (un test sur 10 ans a montré qu'un desk qui TRADE ces marchés par suivi de tendance ne battait
+# pas le S&P 500 : on s'en sert comme information, pas comme terrain de jeu).
+MACRO = [("^GSPC", "S&P 500", "indices"), ("^NDX", "Nasdaq 100", "indices"), ("^STOXX50E", "Euro Stoxx 50", "indices"),
+         ("^FCHI", "CAC 40", "indices"), ("^VIX", "VIX (peur)", "risque"), ("^TNX", "Taux US 10 ans", "taux"),
+         ("TLT", "Obligations US 20 ans (ETF)", "taux"), ("HYG", "Obligations risquées (ETF)", "risque"),
+         ("DX-Y.NYB", "Dollar (DXY)", "forex"), ("EURUSD=X", "EUR/USD", "forex"), ("USDJPY=X", "USD/JPY", "forex"),
+         ("GC=F", "Or (future)", "matieres"), ("CL=F", "Pétrole WTI (future)", "matieres"),
+         ("HG=F", "Cuivre (future)", "matieres"), ("ES=F", "Future S&P 500", "futures"), ("NQ=F", "Future Nasdaq", "futures")]
+MACRO_TOUTES = 300
+
 HEURE_BILAN = (21, 30)                  # UTC : Bourse de New York fermée (22 h 30 à Paris)
 PARAMS_IA = {"seuil_verif": (0.5, 0.8), "seuil_mc": (0.35, 0.6), "kelly_fraction": (0.2, 0.7), "mise_max": (0.05, 0.3),
              "risque_par_operation": (0.003, 0.02), "levier_max": (1, 5), "positions_max": (1, 5),
@@ -108,7 +120,7 @@ CONSIGNES_MAX = 5
 
 _verrou = threading.RLock()
 _etat = None
-_analyse = {"crypto": False, "action": False, "pause": False, "calibration": False, "bilan": False, "tendance": False}
+_analyse = {"crypto": False, "action": False, "pause": False, "calibration": False, "bilan": False, "tendance": False, "macro": False}
 _fil = threading.local()                 # quel desk (crypto / action) parle dans ce fil, pour la trace
 NOMS_DESK = {"crypto": "CRYPTOS", "action": "ACTIONS"}
 
@@ -135,7 +147,7 @@ def _neuf(capital=None):
             "derniere_decision": {"crypto": 0, "action": 0}, "balayage": {}, "derniere_analyse": 0, "derniere_analyse_actions": 0, "etat_global": None,
             "calibration": {"t": 0, "crypto": {}, "action": {}},
             "apprentissage": {"crypto": {}, "action": {}}, "ombres": [], "ombres_closes": [], "lecons": [], "veille": {}, "vus": {},
-            "journal": [], "bilans": [], "consignes": [], "bilan_jour": "", "tendance": {"jour": "", "t": 0, "cibles": {}},
+            "journal": [], "bilans": [], "consignes": [], "bilan_jour": "", "tendance": {"jour": "", "t": 0, "cibles": {}}, "macro": {"t": 0, "liste": []},
             "version": 5}
 
 
@@ -1037,6 +1049,9 @@ def _contexte(etat, pieces, candidats=None):
         texte += "\nCRYPTOS (horizon 12 h) :\n" + "\n".join(_ligne(a) for a in cryptos)
     if actions:
         texte += "\n\nACTIONS (horizon 10 jours de Bourse) :\n" + "\n".join(_ligne(a) for a in actions)
+    macro = _macro_texte(etat)
+    if macro:
+        texte += "\n" + macro + "\n"
     infos = _veille_texte(etat, montres)
     if infos:
         texte += ("\n\nACTUALITÉS ET CALENDRIER (recherche web ; les PRIX DU MOTEUR ci-dessus sont en direct et font "
@@ -1355,6 +1370,55 @@ def decider(force=False, cl="crypto"):
         _fil.desk = None
 
 
+# ---------------------------------------------------------------- le tableau macro -------------------------
+
+def _macro_un(sym):
+    d = _lire(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=6mo")
+    res = d["chart"]["result"][0]
+    c = [x for x in res["indicators"]["quote"][0]["close"] if x is not None]
+    prix = res["meta"].get("regularMarketPrice") or c[-1]
+    if len(c) < 55:
+        raise ValueError("historique trop court")
+    var = lambda n: prix / c[-1 - n] - 1                 # c[-1] = la séance en cours (ou la dernière)
+    moy50 = sum(c[-50:]) / 50
+    return {"prix": round(prix, 4), "j1": round(var(1), 4), "j5": round(var(5), 4), "j20": round(var(20), 4),
+            "moy50": round(prix / moy50 - 1, 4), "t": res["meta"].get("regularMarketTime") or int(time.time())}
+
+
+def maj_macro():
+    if _analyse["macro"]:
+        return
+    _analyse["macro"] = True
+    try:
+        liste = []
+        for sym, nom, groupe in MACRO:
+            try:
+                liste.append({"symbole": sym, "nom": nom, "groupe": groupe, **_macro_un(sym)})
+            except Exception:
+                continue
+        if liste:
+            with _verrou:
+                charger()["macro"] = {"t": time.time(), "liste": liste}
+    finally:
+        _analyse["macro"] = False
+
+
+def _macro_texte(etat):
+    m = etat.get("macro") or {}
+    if not m.get("liste") or time.time() - m.get("t", 0) > 6 * 3600:
+        return ""
+    pct = lambda x: f"{x * 100:+.1f} %"
+    lignes = []
+    for x in m["liste"]:
+        px = x["prix"]
+        valeur_ = (f"{px:.2f} %" if x["symbole"] == "^TNX" else f"{px:,.0f}".replace(",", " ") if px >= 1000
+                   else f"{px:.2f}" if px >= 10 else f"{px:.4f}")
+        lignes.append(f"- {x['nom']} {valeur_} : 1 j {pct(x['j1'])}, 5 j {pct(x['j5'])}, 20 j {pct(x['j20'])}, "
+                      f"{'au-dessus' if x['moy50'] >= 0 else 'en dessous'} de sa moyenne 50 j ({pct(x['moy50'])})")
+    return ("CONTEXTE DES MARCHÉS (Yahoo Finance, jusqu'à 15 min de retard ; à lire comme le régime général : appétit "
+            "pour le risque, dollar, taux — pas comme un signal d'achat à lui seul) :\n" + "\n".join(lignes))
+
+
 # ---------------------------------------------------------------- le desk tendance (sans IA) --------------
 
 def _cibles_tendance():
@@ -1519,10 +1583,10 @@ def _banc_texte():
     except (OSError, ValueError):
         return ""
     lignes = []
-    for groupe in ("cryptos", "actions"):
+    for groupe in ("cryptos", "actions", "multi"):
         for nom, m in (d.get(groupe) or {}).items():
             if isinstance(m, dict) and "gain" in m:
-                lignes.append(f"- {groupe} · {nom} : gain {m['gain']:+.1%}, pire recul {m['pire_recul']:.1%}, Sharpe "
+                lignes.append(f"- {'ETF/forex/futures (10 ans)' if groupe == 'multi' else groupe} · {nom} : gain {m['gain']:+.1%}, pire recul {m['pire_recul']:.1%}, Sharpe "
                               f"{m['sharpe']:+.2f}" + (f", {m['operations']} opérations" if m.get("operations") else ""))
     return ("TEST SUR L'HISTORIQUE (stratégie du moteur rejouée sans les IA, frais compris) :\n" + "\n".join(lignes)) if lignes else ""
 
@@ -1545,7 +1609,8 @@ def _dossier_bilan(etat):
               "", f"OPÉRATIONS CLOSES SUR LA PÉRIODE ({len(fills)}) :"]
     for f in fills:
         lignes.append(_esp(f"- {heure_(f['ferme_le'])} {court(f['symbole'])} {f['sens']} {f['levier']}x : {f['motif']}, "
-                           f"{f['gain']:+,.2f} $ en {(f['ferme_le'] - f['ouvert_le']) / 3600:.1f} h ; à l'entrée : ta proba "
+                           f"{f['gain']:+,.2f} $ en {(f['ferme_le'] - f['ouvert_le']) / 3600:.1f} h ; stop initial à "
+                           f"{abs(f.get('sl_initial', f['sl']) / f['entree'] - 1):.2%}, objectif à {abs(f['tp'] / f['entree'] - 1):.2%} ; à l'entrée : ta proba "
                            f"{f.get('proba_gain') or 0:.2f}, Monte-Carlo {f.get('mc') or 0:.0%}, note d'Opus {f.get('verif') or 0:.2f}. "
                            f"Raison : {(f.get('raison') or '')[:220]}"))
     if not fills:
@@ -1796,7 +1861,7 @@ def vue():
                            "total": round(sum(x["gain"] for x in o), 2), "dernieres": o[-8:][::-1]},
                 "bourses": {"newyork": extras.ouvert("AAPL"), "paris": extras.ouvert("MC.PA")},
                 "veille": etat.get("veille", {}), "classement": etat.get("classement"),
-                "tendance": etat.get("tendance") or {}, "tendance_jours": TENDANCE_JOURS,
+                "tendance": etat.get("tendance") or {}, "tendance_jours": TENDANCE_JOURS, "macro": etat.get("macro") or {},
                 "conseil": {"en_cours": _analyse["bilan"], "consignes": etat.get("consignes") or [],
                             "dernier": (etat.get("bilans") or [{}])[-1].get("t", 0), "n": len(etat.get("bilans") or [])},
                 "brier": ({"n": len(b), "fable": round(sum(x["fable"] for x in b) / len(b), 3),
@@ -1897,6 +1962,8 @@ def boucle():
             r = etat["reglages"]
             if time.time() - etat["calibration"].get("t", 0) > 86400 and not _analyse["calibration"]:
                 threading.Thread(target=calibrer, daemon=True).start()
+            if time.time() - (etat.get("macro") or {}).get("t", 0) > MACRO_TOUTES and not _analyse["macro"]:
+                threading.Thread(target=maj_macro, daemon=True).start()            # tableau macro, toutes les 5 min
             if (r.get("tendance_active", True) and r.get("tendance_part", 0) > 0 and not _analyse["tendance"]
                     and etat.get("tendance", {}).get("jour") != time.strftime("%Y-%m-%d", time.gmtime())
                     and time.gmtime().tm_hour * 60 + time.gmtime().tm_min >= 5 and etat["pieces"].get("BTCUSDT", {}).get("prix")):

@@ -69,10 +69,11 @@ def _mesures(courbe, operations=None, depart=10000.0):
         sommet = max(sommet, v)
         recul = min(recul, v / sommet - 1)
     duree_ans = max(1e-9, (courbe[-1][0] - courbe[0][0]) / (365 * 86400))
+    par_an = len(r) / duree_ans if r else 365
     gain = vals[-1] / depart - 1
     m = {"gain": round(gain, 4), "gain_annuel": round((1 + gain) ** (1 / duree_ans) - 1, 4) if gain > -1 else -1,
          "pire_recul": round(recul, 4),
-         "sharpe": round(statistics.mean(r) / statistics.pstdev(r) * math.sqrt(365), 2) if len(r) > 2 and statistics.pstdev(r) else 0}
+         "sharpe": round(statistics.mean(r) / statistics.pstdev(r) * math.sqrt(par_an), 2) if len(r) > 2 and statistics.pstdev(r) else 0}
     if operations is not None:
         g = [o["gain"] for o in operations]
         m.update({"operations": len(g), "reussite": round(sum(x > 0 for x in g) / len(g), 3) if g else None,
@@ -401,5 +402,123 @@ def lancer(trace=print):
     return resultat
 
 
+# ---------------------------------------------------------------- ETF, forex, futures --------------------------
+# La stratégie la plus documentée sur ces marchés : le « suivi de tendance multi-actifs » (time-series momentum,
+# Moskowitz-Ooi-Pedersen 2012 ; c'est ce que font les fonds « managed futures »). Chaque actif est tenu dans le sens
+# de sa tendance, taille inversement proportionnelle à sa volatilité. Données Yahoo (gratuites ; futures en contrat
+# continu, sans coût de roulement ; le portage du forex et le coût d'emprunt des ventes à découvert sont ignorés).
+
+MULTI = {
+    "etf": ["SPY", "QQQ", "IWM", "EFA", "EEM", "TLT", "IEF", "GLD", "SLV", "XLE", "VNQ", "DBC"],
+    "forex": ["EURUSD=X", "GBPUSD=X", "USDJPY=X", "AUDUSD=X", "USDCHF=X", "USDCAD=X", "NZDUSD=X"],
+    "futures": ["ES=F", "NQ=F", "YM=F", "GC=F", "SI=F", "CL=F", "NG=F", "HG=F", "ZN=F", "ZB=F", "ZC=F", "ZW=F"],
+}
+FRAIS_MULTI = {"etf": 0.0005, "forex": 0.0002, "futures": 0.0003}     # par unité échangée (écart + commission)
+
+
+def _series_multi(trace=print):
+    """Clôtures jour alignées sur le calendrier du S&P 500 (valeur de la veille si un marché était fermé)."""
+    spy = marche.bougies("SPY", "1d", 2600)
+    jours = [t // 86400 for t in spy["t"]]
+    series, groupe = {}, {}
+    for g, liste in MULTI.items():
+        for sym in liste:
+            try:
+                b = marche.bougies(sym, "1d", 2600)
+            except Exception as e:
+                trace(f"  {sym} ignoré ({e})")
+                continue
+            par_jour = {t // 86400: c for t, c in zip(b["t"], b["c"]) if c}
+            c, dernier = [], None
+            for j in jours:
+                dernier = par_jour.get(j, dernier)
+                c.append(dernier)
+            if any(x is not None and x <= 0 for x in c):
+                trace(f"  {sym} écarté (prix négatif dans l'historique, ex. pétrole avril 2020)")
+                continue
+            if sum(x is not None for x in c) > 1500:
+                premier = next(x for x in c if x is not None)
+                series[sym] = [x if x is not None else premier for x in c]
+                groupe[sym] = g
+    return [j * 86400 for j in jours], series, groupe
+
+
+def tendance_multi(temps, series, groupe, syms, longueurs=(60, 120, 250), vol_cible=0.10, levier_max=3.0,
+                   long_seul=False, tous_les=5, debut=260):
+    """Toutes les semaines : signe moyen de la tendance sur plusieurs durées × (vol cible / vol de l'actif) / N."""
+    eq = depart = 10000.0
+    n = len(temps)
+    poids = {s: 0.0 for s in syms}
+    courbe, frais_total = [], 0.0
+    for i in range(debut, n):
+        eq *= 1 + sum(poids[s] * (series[s][i] / series[s][i - 1] - 1) for s in syms)
+        if (i - debut) % tous_les == 0:
+            nouveaux = {}
+            for s in syms:
+                c = series[s]
+                signe = sum(1 if c[i] > c[i - L] else -1 for L in longueurs) / len(longueurs)
+                if long_seul:
+                    signe = max(0.0, signe)
+                r = [math.log(c[j] / c[j - 1]) for j in range(i - 59, i + 1) if c[j - 1]]
+                vol = (statistics.pstdev(r) or 0.01) * math.sqrt(252)
+                nouveaux[s] = signe * min(1.0, vol_cible / vol) / len(syms) * len(syms) ** 0.5
+            brut = sum(abs(w) for w in nouveaux.values())
+            if brut > levier_max:
+                nouveaux = {s: w * levier_max / brut for s, w in nouveaux.items()}
+            f = sum(abs(nouveaux[s] - poids[s]) * FRAIS_MULTI[groupe[s]] for s in syms) * eq
+            eq -= f
+            frais_total += f
+            poids = nouveaux
+        courbe.append((temps[i], eq))
+    return courbe, depart, frais_total
+
+
+def lancer_multi(trace=print):
+    trace("ETF, forex, futures : téléchargement de 10 ans de bougies jour (Yahoo)…")
+    temps, series, groupe = _series_multi(trace)
+    debut = 260
+    res = {"periode": [temps[debut], temps[-1]], "actifs": {g: [s for s in series if groupe[s] == g] for g in MULTI}}
+
+    def note(nom, courbe, dep, extra=None):
+        m = _mesures(courbe, None, dep)
+        m.update(_moitie(courbe, None, dep))
+        m.update(extra or {})
+        res[nom] = m
+        trace(f"  {nom:<52} {m['gain_annuel']:+.1%}/an  recul {m['pire_recul']:.1%}  Sharpe {m['sharpe']:+.2f}  "
+              f"(1re moitié {m['1re_moitie']['sharpe']:+.2f}, 2e {m['2e_moitie']['sharpe']:+.2f})")
+
+    spy, tlt = series["SPY"], series.get("TLT")
+    trace("Références :")
+    note("acheter et garder le S&P 500 (SPY)", [(temps[i], 10000 * spy[i] / spy[debut]) for i in range(debut, len(temps))], 10000)
+    if tlt:
+        eq, c = 10000.0, []
+        for i in range(debut, len(temps)):
+            if i > debut:
+                eq *= 1 + 0.6 * (spy[i] / spy[i - 1] - 1) + 0.4 * (tlt[i] / tlt[i - 1] - 1)
+            c.append((temps[i], eq))
+        note("60 % actions / 40 % obligations", c, 10000)
+    trace("Suivi de tendance (hausse et baisse, volatilité visée 10 %/an) :")
+    tous = list(series)
+    for nom, syms, kw in (("tout (ETF + forex + futures)", tous, {}),
+                          ("ETF seulement", [s for s in tous if groupe[s] == "etf"], {}),
+                          ("forex seulement", [s for s in tous if groupe[s] == "forex"], {}),
+                          ("futures seulement", [s for s in tous if groupe[s] == "futures"], {}),
+                          ("tout, tendance 250 j seule", tous, {"longueurs": (250,)}),
+                          ("tout, tendance 60 j seule", tous, {"longueurs": (60,)}),
+                          ("tout, rééquilibré chaque mois", tous, {"tous_les": 21}),
+                          ("ETF en achat seul", [s for s in tous if groupe[s] == "etf"], {"long_seul": True})):
+        if syms:
+            c, dep, frais = tendance_multi(temps, series, groupe, syms, **kw)
+            note(nom, c, dep, {"frais": round(frais, 2)})
+    try:
+        d = json.loads(SORTIE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    d["multi"] = res
+    SORTIE.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    return res
+
+
 if __name__ == "__main__":
-    lancer()
+    import sys
+    lancer_multi() if "--multi" in sys.argv else lancer()
