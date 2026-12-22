@@ -1,0 +1,134 @@
+/* Néo Trading · le Desk : Claude Fable 5.2 × Claude Opus 5.5 (trading-desk.js) */
+#desk {
+  --d-fable: #ff9d6c; --d-opus: #5fd8ff; --d-long: #2fe3a0; --d-short: #ff5c7a; --d-core: #a98bff;
+  --d-bord: rgba(95, 216, 255, 0.16); --d-fond: rgba(6, 12, 22, 0.86);
+  position: fixed; inset: 0; z-index: 60; display: none; overflow-y: auto; overflow-x: hidden;
+  background: radial-gradient(ellipse at 30% 0%, #0d1f2b 0%, #060a14 50%, #03050b 100%);
+  color: #d9f3ff; font: 12px var(--mono); padding: 8px;
+}
+body.desk-ouvert #desk { display: grid; }
+body.desk-ouvert #app { visibility: hidden; }
+#desk { grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: min-content; gap: 8px; align-content: start; }
+.d-bloc { background: var(--d-fond); border: 1px solid var(--d-bord); border-radius: 9px; position: relative; min-width: 0;
+          box-shadow: inset 0 0 30px rgba(95, 216, 255, 0.03); }
+.d-titre { font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; color: #bfeaff; padding: 8px 12px 4px;
+           display: flex; align-items: center; gap: 8px; }
+.d-titre::before { content: "◆"; color: var(--d-long); font-size: 8px; }
+.d-titre .d-droite { margin-left: auto; letter-spacing: 0.04em; text-transform: none; color: #6f8fa3; }
+.d-hausse { color: var(--d-long); } .d-baisse { color: var(--d-short); } .d-gris { color: #6f8fa3; }
+#desk canvas { display: block; width: 100%; }
+
+/* En-tête */
+#d-tete { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; padding: 8px 14px; }
+.d-logos { display: flex; gap: 6px; }
+.d-logo { width: 46px; height: 46px; border-radius: 11px; display: grid; place-items: center; border: 1px solid; }
+.d-logo svg { width: 30px; height: 30px; }
+.d-logo.fable { color: var(--d-fable); border-color: rgba(255, 157, 108, 0.5); background: rgba(255, 157, 108, 0.08); }
+.d-logo.opus { color: var(--d-opus); border-color: rgba(95, 216, 255, 0.5); background: rgba(95, 216, 255, 0.08); }
+.d-nom small { display: block; font-size: 9.5px; letter-spacing: 0.18em; color: #7fa3b8; }
+.d-nom small::before { content: "● "; color: var(--d-long); }
+.d-nom h1 { margin: 1px 0; font-size: 25px; letter-spacing: 0.06em; font-weight: 700; white-space: nowrap; }
+.d-nom h1 .f { color: var(--d-fable); text-shadow: 0 0 18px rgba(255, 157, 108, 0.45); }
+.d-nom h1 .o { color: var(--d-opus); text-shadow: 0 0 18px rgba(95, 216, 255, 0.45); }
+.d-nom h1 .x { color: #fff; font-size: 18px; margin: 0 6px; }
+.d-chiffre { display: flex; flex-direction: column; align-items: center; line-height: 1.3; }
+.d-chiffre small { font-size: 9.5px; letter-spacing: 0.14em; color: #7fa3b8; }
+.d-chiffre b { font-size: 15px; color: #e9fbff; }
+#d-horloge { margin-left: auto; text-align: right; font-size: 19px; color: #e9fbff; }
+#d-horloge small { display: block; font-size: 10px; color: #7fa3b8; }
+.d-boutons { display: flex; gap: 6px; flex-wrap: wrap; }
+.d-bouton { background: rgba(95, 216, 255, 0.07); border: 1px solid var(--d-bord); color: #cdefff; border-radius: 7px;
+            padding: 7px 11px; font: 11.5px var(--mono); cursor: pointer; white-space: nowrap; }
+.d-bouton:hover { background: rgba(95, 216, 255, 0.16); }
+.d-bouton.marche { border-color: rgba(47, 227, 160, 0.6); color: var(--d-long); background: rgba(47, 227, 160, 0.12);
+                   box-shadow: 0 0 14px rgba(47, 227, 160, 0.25); }
+.d-bouton.marche::before { content: "● "; animation: clignote-simu 1.4s infinite; }
+.d-bouton:disabled { opacity: 0.5; cursor: wait; }
+.d-badge-simu { border: 1px solid rgba(255, 198, 92, 0.6); color: #ffc65c; border-radius: 6px; padding: 3px 7px;
+                font-size: 10px; letter-spacing: 0.12em; line-height: 1.2; text-align: center; }
+.d-badge-simu small { display: block; font-size: 8.5px; letter-spacing: 0.05em; opacity: 0.8; }
+
+/* Bandeau des 12 pièces */
+#d-bandeau { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 0; padding: 6px 4px; }
+.d-piece { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 6px; padding: 2px 8px;
+           border-right: 1px solid rgba(95, 216, 255, 0.08); cursor: pointer; border-radius: 6px; }
+.d-piece:hover, .d-piece.focus { background: rgba(95, 216, 255, 0.07); }
+.d-piece .pastille { grid-row: 1 / 3; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+                     font-size: 8.5px; font-weight: 700; color: #04121c; align-self: center; }
+.d-piece b { font-size: 11.5px; display: flex; justify-content: space-between; gap: 4px; }
+.d-piece span { font-size: 11px; color: #cfe9f6; display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+.d-piece canvas { width: 46px !important; height: 14px; }
+
+/* Compte papier + courbe */
+#d-compte { grid-column: span 5; padding-bottom: 10px; }
+#d-courbe { grid-column: span 7; }
+#d-courbe canvas { height: 168px; }
+body.desk-ouvert #visite { display: none !important; }
+#d-valeur { font-size: 46px; font-weight: 700; color: var(--d-long); padding: 0 14px; letter-spacing: 0.02em;
+            text-shadow: 0 0 22px rgba(47, 227, 160, 0.35); line-height: 1.1; }
+#d-valeur.d-baisse { color: var(--d-short); text-shadow: 0 0 22px rgba(255, 92, 122, 0.35); }
+.d-ligne { display: flex; justify-content: space-between; align-items: center; margin: 6px 14px; padding: 5px 10px;
+           border: 1px solid rgba(95, 216, 255, 0.1); border-radius: 6px; font-size: 11px; gap: 10px; }
+.d-stats { display: grid; grid-template-columns: repeat(4, 1fr); padding: 2px 14px; gap: 8px; }
+.d-stats small { display: block; font-size: 9px; letter-spacing: 0.12em; color: #7fa3b8; }
+.d-stats b { font-size: 14px; }
+
+/* Le cœur animé */
+#d-coeur { grid-column: 1 / -1; }
+#d-coeur canvas { height: clamp(300px, 38vh, 460px); }
+.d-etiquette { position: absolute; padding: 6px 12px; border: 1px solid var(--d-bord); border-radius: 7px; background: rgba(4, 10, 18, 0.8);
+               font-size: 11px; line-height: 1.4; max-width: 31%; }
+.d-etiquette b { display: block; }
+#d-et-fable { left: 12px; bottom: 12px; border-color: rgba(255, 157, 108, 0.45); color: var(--d-fable); }
+#d-et-opus { right: 12px; bottom: 12px; border-color: rgba(95, 216, 255, 0.45); color: var(--d-opus); text-align: right; }
+#d-et-coeur { left: 50%; transform: translateX(-50%); bottom: 12px; text-align: center; color: #e9fbff; min-width: 220px; }
+.d-entete-coeur { position: absolute; top: 8px; font-size: 10.5px; letter-spacing: 0.1em; color: #bfeaff; line-height: 1.5; }
+.d-entete-coeur small { color: #6f8fa3; letter-spacing: 0.02em; }
+
+/* Graphiques de prix */
+.d-prix { grid-column: span 6; }
+.d-prix canvas { height: 210px; }
+.d-prix .d-titre::before { content: none; }
+.d-prix .d-titre b { font-size: 13px; color: #e9fbff; letter-spacing: 0.04em; }
+
+/* Circuit, probabilités, Monte-Carlo */
+#d-circuit { grid-column: span 5; } #d-proba { grid-column: span 3; } #d-mc { grid-column: span 4; }
+#d-circuit canvas, #d-proba canvas, #d-mc canvas { height: 150px; }
+
+/* Opérations + trace */
+#d-fills { grid-column: span 6; } #d-trace { grid-column: span 6; }
+#d-fills-liste, #d-trace-liste { max-height: 210px; overflow-y: auto; padding: 0 10px 10px; }
+.d-fill { display: grid; grid-template-columns: 62px 72px 1fr 1.2fr 92px 20px; gap: 8px; align-items: center; padding: 6px 8px;
+          border: 1px solid rgba(95, 216, 255, 0.08); border-radius: 6px; margin-bottom: 4px; font-size: 11.5px; }
+.d-fill.gagne { border-color: rgba(47, 227, 160, 0.35); background: rgba(47, 227, 160, 0.05); }
+.d-fill.perdu { border-color: rgba(255, 92, 122, 0.3); background: rgba(255, 92, 122, 0.04); }
+.d-fill .motif { font-size: 9.5px; padding: 2px 5px; border-radius: 4px; text-align: center; font-weight: 700; color: #04121c; background: #6f8fa3; }
+.d-fill .motif.OBJECTIF { background: var(--d-long); } .d-fill .motif.STOP, .d-fill .motif.LIQUIDÉ { background: var(--d-short); }
+.d-fill .motif.OUVERT { background: var(--d-opus); }
+.d-fill .gain { text-align: right; font-weight: 700; }
+.d-fill button { background: none; border: none; color: #6f8fa3; cursor: pointer; padding: 0; font-size: 13px; }
+.d-fill button:hover { color: var(--d-short); }
+.d-trace-ligne { display: grid; grid-template-columns: 50px 50px 1fr; gap: 10px; padding: 2px 0; font-size: 11.5px; color: #9fc0d2; }
+.d-trace-ligne .qui { font-weight: 700; }
+.d-trace-ligne.fable .qui { color: var(--d-fable); } .d-trace-ligne.opus .qui { color: var(--d-opus); }
+.d-trace-ligne.coeur .qui { color: var(--d-core); } .d-trace-ligne.exec .qui { color: var(--d-long); }
+.d-trace-ligne:last-child .texte::after { content: "▌"; animation: clignote-simu 1s infinite; color: var(--d-long); }
+
+/* Réglages */
+#d-reglages { position: fixed; top: 74px; right: 18px; width: 380px; z-index: 70; padding: 12px 14px; display: none;
+              background: rgba(6, 14, 24, 0.97); border: 1px solid rgba(95, 216, 255, 0.35); border-radius: 10px;
+              box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6); max-height: calc(100vh - 100px); overflow-y: auto; }
+#d-reglages.ouvert { display: block; }
+#d-reglages h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: 0.12em; color: var(--d-opus); }
+#d-reglages .grille { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+#d-reglages label { display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #9fc0d2; }
+#d-reglages input { width: 100%; background: #07131f; border: 1px solid var(--d-bord); color: #e9fbff; font: 12px var(--mono); }
+#d-reglages p { color: #7fa3b8; font-size: 11px; line-height: 1.5; margin: 8px 0; }
+
+@media (max-width: 1200px) {
+  #d-compte, #d-courbe, .d-prix, #d-fills, #d-trace { grid-column: 1 / -1; }
+  #d-circuit, #d-proba, #d-mc { grid-column: 1 / -1; }
+  #d-bandeau { grid-template-columns: repeat(6, minmax(0, 1fr)); row-gap: 6px; }
+  .d-nom h1 { font-size: 18px; }
+  #d-tete { flex-wrap: wrap; }
+}

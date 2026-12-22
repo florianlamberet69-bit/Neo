@@ -19,7 +19,7 @@ from neo import acces, agent_relais, telephone, apprentissage_voix, conteur, eco
 from neo import (agenda, agents, assistant, cerveau, chrono, config, orchestrateur, consommation, deepgram, discussions, elevenlabs, evenements, fiches,
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
-from neo.trading import marche as trading_marche, moteurs as trading_moteurs_mod, service as trading
+from neo.trading import desk as trading_desk, marche as trading_marche, moteurs as trading_moteurs_mod, service as trading
 from neo.mode_vocal import (PAUSE, QUITTER, appel_pendant_parole, comprendre, est_fin_conversation, est_stop,
                             demande_apres_stop, est_salutation, extraire_demande, nettoyer_commande,
                             paroles_par_dessus,
@@ -2033,6 +2033,50 @@ def trading_reglages():
         return jsonify(erreur=str(e)), 400
 
 
+# --- Le Desk : Claude Fable 5.2 décide, Claude Opus 5.5 vérifie (neo/trading/desk.py) ---
+
+@app.get("/trading/desk")
+def trading_desk_vue():
+    return jsonify(trading_desk.vue())
+
+
+@app.post("/trading/desk/reglages")
+def trading_desk_reglages():
+    return jsonify(trading_desk.modifier_reglages(request.get_json(silent=True) or {}))
+
+
+@app.post("/trading/desk/maintenant")
+def trading_desk_maintenant():
+    return jsonify(lance=trading_desk.lancer_analyse(force=True))
+
+
+@app.post("/trading/desk/zero")
+def trading_desk_zero():
+    d = request.get_json(silent=True) or {}
+    try:
+        capital = float(d.get("capital") or 0) or None
+    except (TypeError, ValueError):
+        capital = None
+    trading_desk.remettre_a_zero(capital)
+    return jsonify(ok=True)
+
+
+@app.post("/trading/desk/fermer/<ident>")
+def trading_desk_fermer(ident):
+    return jsonify(fill=trading_desk.fermer_position(ident))
+
+
+@app.get("/trading/desk/bougies/<symbole>")
+def trading_desk_bougies(symbole):
+    s = _symbole(symbole)
+    if s not in trading_desk.PIECES:
+        abort(404)
+    try:
+        return jsonify(trading_desk.bougies(s, "5m", 144))
+    except Exception as e:
+        return jsonify(erreur=str(e)), 502
+
+
 # --- Le Conteur : paramètres des histoires, création, mode auto ---
 
 @app.get("/conteur")
@@ -2204,4 +2248,5 @@ def lancer(ouvrir_fenetre=True):
         lambda t: threading.Thread(target=_executer_tache, args=(t,), daemon=True).start(),)).start()
     trading.annonceur = _annoncer_alerte_trading
     threading.Thread(target=trading.boucle, daemon=True).start()   # Néo Trading : pilote automatique, leçons
+    threading.Thread(target=trading_desk.boucle, daemon=True).start()   # le Desk : prix, positions, Fable × Opus
     app.run(host=HOTE, port=PORT, threaded=True)
