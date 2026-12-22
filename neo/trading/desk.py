@@ -1,21 +1,27 @@
 """Le Desk de Néo Trading : deux IA d'Anthropic qui doivent être d'accord avant qu'un seul dollar (fictif) ne bouge.
 
 Inspiré d'un tableau de bord « dual-agent desk » vu en vidéo, refait pour Néo :
-  1. le cœur calcule, pour 12 cryptos, 5 signaux gratuits de Binance : flux d'ordres, volatilité (tendance propre),
-     carnet d'ordres, baleines, taux de financement des contrats perpétuels ;
-  2. il les résume en un seul « état » |ψ⟩ = α|L⟩ + β|S⟩ (rien de quantique : P(long) = α², une simple probabilité) ;
-  3. 80 tirages de Monte-Carlo (rendements passés rééchantillonnés) estiment les chances d'atteindre l'objectif avant
-     le stop, et la formule de Kelly f* = (p·b − q) / b donne la mise ;
-  4. Claude Fable 5.2 (le modèle le plus puissant d'Anthropic) décide ; Claude Opus 5.5 vérifie chaque décision.
-     L'ordre ne part que si les deux sont d'accord (score de vérification ≥ seuil).
+  1. le cœur calcule 5 signaux gratuits par actif :
+     - 12 cryptos (Binance) : flux d'ordres, volatilité/tendance, carnet d'ordres, baleines, taux de financement ;
+     - des actions (Yahoo Finance) : tendance, momentum, volume, force relative face au S&P 500, RSI ;
+  2. chaque jour, il CALIBRE ces signaux sur l'historique récent : un signal qui a annoncé l'inverse de ce qui s'est
+     passé est lu à l'envers, un signal sans effet compte peu ; puis les opérations closes (vraies et « fantômes »)
+     ajustent encore les poids ;
+  3. il les résume en un seul « état » |ψ⟩ = α|L⟩ + β|S⟩ (rien de quantique : P(long) = α², une probabilité) ;
+  4. 80 tirages de Monte-Carlo estiment les chances d'atteindre l'objectif avant le stop, Kelly donne la mise ;
+  5. Claude Fable 5.2 (le plus puissant d'Anthropic) décide ; Claude Opus 5.5 vérifie. L'ordre ne part que si les
+     deux sont d'accord. Les opérations refusées sont suivies « en fantôme » pour savoir si le veto fait gagner.
+  6. une fois l'opération lancée : stop remonté au prix d'entrée puis suiveur, coût du financement compté, et une
+     leçon tirée par Claude Haiku à chaque clôture, relue par Fable avant les décisions suivantes.
 
-Tout est en simulation (« paper trading ») : prix réels, argent fictif, positions longues ou courtes avec effet de
-levier, frais compris. L'état est gardé dans data/desk.json.
+Tout est en simulation (« paper trading ») : prix réels, argent fictif. Cryptos : long ou short avec levier ;
+actions : achat seulement, sans levier, pendant les heures de Bourse. L'état est gardé dans data/desk.json.
 """
 import json
 import math
 import random
 import re
+import statistics
 import threading
 import time
 import urllib.parse
@@ -26,46 +32,71 @@ from datetime import date
 import anthropic
 
 from neo import config, consommation
+from neo.trading import extras, marche
 
 FICHIER = config.DOSSIER_DATA / "desk.json"
 DECIDEUR = "claude-fable-5-2"           # le plus puissant d'Anthropic
 VERIFICATEUR = "claude-opus-5-5"
-PIECES = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT", "AVAXUSDT",
-          "LINKUSDT", "SUIUSDT", "LTCUSDT", "BNBUSDT", "ADAUSDT", "ZECUSDT"]
-SIGNAUX = ["flux", "volatilite", "carnet", "baleines", "financement"]
-POIDS = {"flux": 0.25, "volatilite": 0.2, "carnet": 0.2, "baleines": 0.2, "financement": 0.15}
+RAPIDE = "claude-haiku-5-5"             # les leçons après chaque opération
+CRYPTOS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT", "AVAXUSDT",
+           "LINKUSDT", "SUIUSDT", "LTCUSDT", "BNBUSDT", "ADAUSDT", "ZECUSDT"]
+PIECES = CRYPTOS                         # (ancien nom)
+ACTIONS_DEFAUT = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AMD", "AVGO", "MC.PA", "AIR.PA", "TTE.PA"]
+SIGNAUX = {"crypto": ["flux", "volatilite", "carnet", "baleines", "financement"],
+           "action": ["tendance", "momentum", "volume", "force", "rsi"]}
+POIDS_BASE = {"crypto": {"flux": 0.25, "volatilite": 0.2, "carnet": 0.2, "baleines": 0.2, "financement": 0.15},
+              "action": {"tendance": 0.2, "momentum": 0.2, "volume": 0.2, "force": 0.2, "rsi": 0.2}}
+CALIBRABLES = {"crypto": ["flux", "volatilite"], "action": SIGNAUX["action"]}   # calculables sur l'historique
 NB_TIRAGES = 80
-FRAIS = 0.0005                           # frais « taker » d'un contrat perpétuel, à l'ouverture et à la fermeture
+FRAIS = {"crypto": 0.0005, "action": 0.001}   # par sens : contrat perpétuel « taker » / courtier en ligne
+HORIZON_ACTION = 10                           # jours de Bourse simulés pour une action
 REGLAGES = {
     "actif": False,          # le desk tourne-t-il tout seul ?
     "capital_depart": 10000.0,
     "levier_max": 5,
     "kelly_fraction": 0.5,   # demi-Kelly : la moitié de la mise « optimale », bien plus prudent
     "mise_max": 0.2,         # marge engagée au maximum par position (part du capital)
-    "seuil_verif": 0.8,      # score minimal d'Opus pour accepter
+    "seuil_verif": 0.6,      # score minimal d'Opus pour accepter (il note ~0,65-0,7 une idée correcte ; 0,8 bloquait tout)
     "seuil_mc": 0.4,         # part minimale de trajectoires gagnantes (Monte-Carlo)
-    "positions_max": 3,
+    "positions_max": 4,
     "appels_max_jour": 24,   # décisions de Fable au maximum par jour (c'est lui qui coûte)
     "pause_min": 20,         # minutes au moins entre deux décisions automatiques
-    "duree_max_h": 24,       # une position est fermée au bout de ce temps
+    "duree_max_h": 24,       # une position crypto est fermée au bout de ce temps
+    "duree_max_jours_actions": 15,
+    "stop_suiveur": True,    # stop remonté au prix d'entrée puis qui suit le prix
+    "risque_par_operation": 0.01,   # perte maximale si le stop est touché : 1 % du compte (« règle du 1 % »)
+    "recul_max": 0.15,       # les mises rétrécissent à mesure que le compte s'approche de -15 % depuis son sommet
+    "actions_actives": True,
+    "actions": list(ACTIONS_DEFAUT),
 }
 BORNES = {"capital_depart": (100, 10_000_000), "levier_max": (1, 20), "kelly_fraction": (0.1, 1),
-          "mise_max": (0.02, 0.5), "seuil_verif": (0.5, 0.99), "seuil_mc": (0.3, 0.9), "positions_max": (1, 8),
-          "appels_max_jour": (0, 200), "pause_min": (5, 720), "duree_max_h": (1, 168)}
+          "mise_max": (0.02, 0.5), "seuil_verif": (0.5, 0.99), "seuil_mc": (0.3, 0.9), "positions_max": (1, 10),
+          "appels_max_jour": (0, 200), "pause_min": (5, 720), "duree_max_h": (1, 168),
+          "duree_max_jours_actions": (1, 90), "risque_par_operation": (0.002, 0.05), "recul_max": (0.05, 0.5)}
 
 _verrou = threading.RLock()
 _etat = None
-_analyse = {"en_cours": False}
+_analyse = {"en_cours": False, "calibration": False}
+
+
+def classe(symbole):
+    return "crypto" if marche.est_crypto(symbole) else "action"
+
+
+def court(symbole):
+    return symbole.replace("USDT", "")
 
 
 # ---------------------------------------------------------------- l'état -----------------------------------
 
 def _neuf(capital=None):
     capital = float(capital or REGLAGES["capital_depart"])
-    return {"reglages": dict(REGLAGES, capital_depart=capital), "cash": capital, "positions": [], "fills": [],
-            "courbe": [[int(time.time()), capital]], "trace": [], "pieces": {}, "focus": "BTCUSDT",
-            "sommet": capital, "pire_recul": 0.0, "appels": {"jour": "", "n": 0, "cout": 0.0},
-            "derniere_decision": 0, "derniere_analyse": 0, "etat_global": None}
+    return {"reglages": dict(REGLAGES, capital_depart=capital, actions=list(ACTIONS_DEFAUT)), "cash": capital,
+            "positions": [], "fills": [], "courbe": [[int(time.time()), capital]], "trace": [], "pieces": {},
+            "focus": "BTCUSDT", "sommet": capital, "pire_recul": 0.0, "appels": {"jour": "", "n": 0, "cout": 0.0},
+            "derniere_decision": 0, "derniere_analyse": 0, "derniere_analyse_actions": 0, "etat_global": None,
+            "calibration": {"t": 0, "crypto": {}, "action": {}},
+            "apprentissage": {"crypto": {}, "action": {}}, "ombres": [], "ombres_closes": [], "lecons": [], "version": 2}
 
 
 def charger():
@@ -78,6 +109,13 @@ def charger():
                     _etat.setdefault(k, v)
                 for k, v in REGLAGES.items():
                     _etat["reglages"].setdefault(k, v)
+                for p in _etat["positions"] + _etat["fills"]:
+                    p.setdefault("classe", classe(p["symbole"]))
+                if _etat.get("version", 1) < 2:                # 0,8 bloquait toutes les opérations
+                    if _etat["reglages"].get("seuil_verif") == 0.8:
+                        _etat["reglages"]["seuil_verif"] = 0.6
+                    _etat["reglages"]["positions_max"] = max(4, _etat["reglages"].get("positions_max", 4))
+                    _etat["version"] = 2
             except (OSError, ValueError):
                 _etat = _neuf()
         return _etat
@@ -93,7 +131,21 @@ def _sauver():
 def _tracer(qui, texte):
     with _verrou:
         charger()["trace"].append({"t": time.time(), "qui": qui, "texte": texte})
-        del _etat["trace"][:-80]
+        del _etat["trace"][:-100]
+
+
+def _esp(texte):
+    """1,234,567 → 1 234 567 (sans toucher aux autres virgules)."""
+    return re.sub(r"(?<=\d),(?=\d{3})", " ", texte)
+
+
+def _borne(x, a=-1.0, b=1.0):
+    return max(a, min(b, x))
+
+
+def liste_actions():
+    r = charger()["reglages"]
+    return list(r.get("actions") or []) if r.get("actions_actives", True) else []
 
 
 # ---------------------------------------------------------------- Binance (public, sans clé) ----------------
@@ -116,14 +168,24 @@ def _spot(chemin, **params):
 
 
 def bougies(symbole, intervalle="5m", nombre=200):
+    """Bougies au format de l'interface : liste de {t, o, h, l, c, v}. Crypto : Binance ; action : Yahoo."""
+    if classe(symbole) == "action":
+        b = marche.bougies(symbole, intervalle if intervalle in marche.INTERVALLES else "1h", max(nombre, 60))
+        return [{"t": b["t"][i], "o": b["o"][i], "h": b["h"][i], "l": b["l"][i], "c": b["c"][i], "v": b["v"][i]}
+                for i in range(len(b["c"]))][-nombre:]
     brut = _spot("/api/v3/klines", symbol=symbole, interval=intervalle, limit=nombre)
     return [{"t": int(b[0]) // 1000, "o": float(b[1]), "h": float(b[2]), "l": float(b[3]), "c": float(b[4]),
              "v": float(b[5]), "achat": float(b[9])} for b in brut]
 
 
-def _prix_tous():
-    brut = _spot("/api/v3/ticker/24hr", symbols=json.dumps(PIECES, separators=(",", ":")))
+def _prix_cryptos():
+    brut = _spot("/api/v3/ticker/24hr", symbols=json.dumps(CRYPTOS, separators=(",", ":")))
     return {d["symbol"]: {"prix": float(d["lastPrice"]), "var24": float(d["priceChangePercent"])} for d in brut}
+
+
+def _prix_action(symbole):
+    h = marche.bougies(symbole, "1h", 60)
+    return h["c"][-1]
 
 
 def _financement(symbole):
@@ -134,19 +196,63 @@ def _financement(symbole):
         return None
 
 
-# ---------------------------------------------------------------- les 5 signaux -----------------------------
+# ---------------------------------------------------------------- les poids (calibration + apprentissage) ---
 
-def _esp(texte):
-    """1,234,567 → 1 234 567 (sans toucher aux autres virgules)."""
-    return re.sub(r"(?<=\d),(?=\d{3})", " ", texte)
+def poids_effectifs(cl, etat=None):
+    """{signal: (signe, poids)} : signe -1 = le signal est lu à l'envers ; poids normalisés (somme 1)."""
+    etat = etat or charger()
+    cal = etat["calibration"].get(cl, {})
+    appris = etat["apprentissage"].get(cl, {})
+    brut = {}
+    for k in SIGNAUX[cl]:
+        c = cal.get(k)
+        signe, force = 1, 1.0
+        if c and c.get("n", 0) >= 300:
+            ic = c["ic"]
+            if abs(ic) >= _seuil_ic(c):                     # effet net, au-delà du hasard
+                signe = 1 if ic > 0 else -1
+                force = 0.8 + min(1.6, abs(ic) * 25)
+            else:
+                force = 0.5                                  # effet dans la marge de bruit : il compte moins
+        brut[k] = (signe, POIDS_BASE[cl][k] * force * appris.get(k, 1.0))
+    total = sum(p for _, p in brut.values()) or 1
+    return {k: (s, p / total) for k, (s, p) in brut.items()}
 
 
-def _borne(x, a=-1.0, b=1.0):
-    return max(a, min(b, x))
+def _seuil_ic(c):
+    """Corrélation à dépasser pour ne pas être du hasard (≈ 2 écarts-types) : les fenêtres qui se chevauchent
+    comptent pour moins d'observations indépendantes (n_eff)."""
+    return 2 / math.sqrt(max(30, c.get("n_eff") or c.get("n", 0) / 6))
 
 
-def signaux(symbole):
-    """Les 5 signaux d'une pièce, chacun entre -1 (pousse à vendre à découvert) et +1 (pousse à acheter)."""
+def etat_quantique(s, cl, etat=None):
+    """Les 5 signaux → un seul état α|L⟩ + β|S⟩ avec α² + β² = 1. P(long) = α²."""
+    poids = poids_effectifs(cl, etat)
+    z = sum(poids[k][0] * poids[k][1] * s[k] for k in SIGNAUX[cl])
+    p_long = 1 / (1 + math.exp(-4 * z))
+    return {"z": round(z, 4), "p_long": round(p_long, 4), "alpha": round(math.sqrt(p_long), 4),
+            "beta": round(math.sqrt(1 - p_long), 4)}
+
+
+def _apprendre(pos, gain):
+    """Après une clôture (vraie ou fantôme) : les signaux qui avaient vu juste pèsent un peu plus, les autres moins."""
+    sig = pos.get("signaux")
+    if not sig:
+        return
+    cl = pos.get("classe", classe(pos["symbole"]))
+    poids = poids_effectifs(cl)
+    d = 1 if pos["sens"] == "long" else -1
+    y = 1 if gain > 0 else -1
+    appris = charger()["apprentissage"].setdefault(cl, {})
+    for k, v in sig.items():
+        if k in poids:
+            appris[k] = round(_borne(appris.get(k, 1.0) * math.exp(0.15 * y * d * poids[k][0] * v), 0.3, 3.0), 4)
+
+
+# ---------------------------------------------------------------- signaux crypto -----------------------------
+
+def signaux_crypto(symbole):
+    """Les 5 signaux d'une crypto, chacun entre -1 (pousse à la baisse) et +1 (pousse à la hausse), bruts."""
     b1 = bougies(symbole, "1m", 60)
     b5 = bougies(symbole, "5m", 288)
     s, details = {}, {}
@@ -155,12 +261,13 @@ def signaux(symbole):
     achat = sum(b["achat"] for b in b1[-30:])
     s["flux"] = _borne((2 * achat / vol - 1) * 4)
     details["flux"] = f"{achat / vol:.0%} d'achats agressifs (30 min)"
-    # 2. volatilité : rendement des 4 dernières heures rapporté à la volatilité normale (une tendance « propre »)
+    # 2. volatilité : rendement des dernières 24 h rapporté à la volatilité normale (sur ~80 jours, cette mesure a
+    #    plutôt annoncé un retour en arrière : la calibration la lit alors à l'envers)
     rendements = [math.log(b5[i]["c"] / b5[i - 1]["c"]) for i in range(1, len(b5))]
     sigma = (sum(r * r for r in rendements) / len(rendements)) ** 0.5 or 1e-9
-    r4h = math.log(b5[-1]["c"] / b5[-49]["c"])
-    s["volatilite"] = math.tanh(r4h / (sigma * math.sqrt(48)) / 1.5)
-    details["volatilite"] = f"{r4h:+.2%} en 4 h, volatilité {sigma * math.sqrt(288):.1%}/jour"
+    r24 = math.log(b5[-1]["c"] / b5[0]["c"])
+    s["volatilite"] = math.tanh(r24 / (sigma * math.sqrt(len(b5) - 1)) / 1.5)
+    details["volatilite"] = f"{r24:+.2%} en 24 h, volatilité {sigma * math.sqrt(288):.1%}/jour"
     # 3. carnet d'ordres : déséquilibre acheteurs / vendeurs à moins de 0,5 % du prix
     carnet = _spot("/api/v3/depth", symbol=symbole, limit=500)
     milieu = (float(carnet["bids"][0][0]) + float(carnet["asks"][0][0])) / 2
@@ -176,43 +283,139 @@ def signaux(symbole):
     gros_vente = sum(float(e["p"]) * float(e["q"]) for e in echanges if float(e["p"]) * float(e["q"]) >= seuil and e["m"])
     s["baleines"] = _borne((gros_achat - gros_vente) / ((gros_achat + gros_vente) or 1))
     details["baleines"] = _esp(f"grosses transactions ≥ {seuil:,.0f} $ : {gros_achat / 1000:,.0f} k$ achat / {gros_vente / 1000:,.0f} k$ vente")
-    # 5. financement : quand les acheteurs paient cher pour rester (taux positif élevé), la foule est déjà « longue »
-    #    → signal à contre-courant
+    # 5. financement : quand les acheteurs paient cher pour rester, la foule est déjà « longue » → à contre-courant
     taux = _financement(symbole)
     s["financement"] = 0.0 if taux is None else _borne(-math.tanh(taux / 0.0003))
     details["financement"] = "indisponible" if taux is None else f"{taux * 100:+.4f} % toutes les 8 h"
-    return s, details, b5, sigma
+    try:
+        oi = _lire(f"https://fapi.binance.com/futures/data/openInterestHist?symbol={symbole}&period=1h&limit=25")
+        avant, apres = float(oi[0]["sumOpenInterestValue"]), float(oi[-1]["sumOpenInterestValue"])
+        details["interet_ouvert"] = f"{apres / 1e6:,.0f} M$, {apres / avant - 1:+.1%} en 24 h"
+    except Exception:
+        pass
+    return s, details, b5, sigma, taux
 
 
-def etat_quantique(s):
-    """Les 5 signaux → un seul état α|L⟩ + β|S⟩ avec α² + β² = 1. P(long) = α²."""
-    z = sum(POIDS[k] * s[k] for k in SIGNAUX)
-    p_long = 1 / (1 + math.exp(-4 * z))
-    return {"z": round(z, 4), "p_long": round(p_long, 4), "alpha": round(math.sqrt(p_long), 4),
-            "beta": round(math.sqrt(1 - p_long), 4)}
+# ---------------------------------------------------------------- signaux actions -----------------------------
+
+def _ema(valeurs, n):
+    k, sortie, m = 2 / (n + 1), [], valeurs[0]
+    for v in valeurs:
+        m = v * k + m * (1 - k)
+        sortie.append(m)
+    return sortie
 
 
-def monte_carlo(b5, sens, p_dir, sigma, tp, sl, pas=144, tirages=NB_TIRAGES):
-    """80 trajectoires de 12 h (pas de 5 min) en rééchantillonnant les rendements passés, avec une légère pente donnée
-    par l'état (hypothèse : le signal a un peu raison). On compte combien touchent l'objectif avant le stop."""
-    rendements = [math.log(b5[i]["c"] / b5[i - 1]["c"]) for i in range(1, len(b5))]
+def _series_action(b, spy):
+    """Prépare les séries d'une action (bougies jour) pour calculer les signaux à n'importe quel jour i."""
+    c = b["c"]
+    jour_spy = {t // 86400: v for t, v in zip(spy["t"], spy["c"])} if spy else {}
+    spy_aligne, dernier = [], None
+    for t in b["t"]:
+        dernier = jour_spy.get(t // 86400, dernier)
+        spy_aligne.append(dernier)
+    hausses, baisses, rsi = [0.0], [0.0], [50.0]
+    moy_h = moy_b = None
+    for i in range(1, len(c)):
+        d = c[i] - c[i - 1]
+        h, ba = max(d, 0), max(-d, 0)
+        if i < 15:
+            hausses.append(h); baisses.append(ba); rsi.append(50.0)
+            if i == 14:
+                moy_h, moy_b = sum(hausses[1:]) / 14, sum(baisses[1:]) / 14
+            continue
+        moy_h = (moy_h * 13 + h) / 14
+        moy_b = (moy_b * 13 + ba) / 14
+        rsi.append(100 - 100 / (1 + moy_h / moy_b) if moy_b else 100.0)
+    return {"c": c, "v": b["v"], "h": b["h"], "l": b["l"], "ema50": _ema(c, 50), "ema200": _ema(c, 200),
+            "spy": spy_aligne, "rsi": rsi}
+
+
+def _signaux_action_jour(x, i):
+    c, v = x["c"], x["v"]
+    r = [math.log(c[j] / c[j - 1]) for j in range(i - 59, i + 1)]
+    sigma = statistics.pstdev(r) or 1e-4
+    s = {}
+    ecart = (c[i] / x["ema50"][i] - 1) / (sigma * math.sqrt(20))
+    s["tendance"] = _borne(0.6 * math.tanh(ecart) + 0.4 * (1 if x["ema50"][i] > x["ema200"][i] else -1))
+    # momentum « 12-1 » : les 12 derniers mois sans le dernier (le dernier mois a plutôt tendance à se retourner)
+    s["momentum"] = math.tanh(math.log(c[i - 21] / c[i - 252]) / (sigma * math.sqrt(231)) / 1.5)
+    moy50 = sum(v[i - 49:i + 1]) / 50 or 1
+    r5 = math.log(c[i] / c[i - 5])
+    s["volume"] = _borne((sum(v[i - 4:i + 1]) / 5 / moy50 - 1) * (1 if r5 > 0 else -1) * 1.5)
+    if x["spy"][i] and x["spy"][i - 20]:
+        relatif = math.log(c[i] / c[i - 20]) - math.log(x["spy"][i] / x["spy"][i - 20])
+        s["force"] = math.tanh(relatif / (sigma * math.sqrt(20)))
+    else:
+        s["force"] = 0.0
+    s["rsi"] = _borne((50 - x["rsi"][i]) / 30)
+    return s, sigma
+
+
+_spy = {"t": 0, "b": None}
+
+
+def _spy_jour():
+    if not _spy["b"] or time.time() - _spy["t"] > 3600:
+        _spy["b"], _spy["t"] = marche.bougies("SPY", "1d", 600), time.time()
+    return _spy["b"]
+
+
+def analyser_action(symbole):
+    b = marche.bougies(symbole, "1d", 400)
+    if len(b["c"]) < 270:
+        raise RuntimeError("pas assez d'historique")
+    x = _series_action(b, _spy_jour())
+    i = len(b["c"]) - 1
+    s, sigma = _signaux_action_jour(x, i)
+    etat = etat_quantique(s, "action")
+    c = b["c"]
+    details = {"tendance": f"prix {c[i] / x['ema50'][i] - 1:+.1%} vs moyenne 50 j, "
+                           f"{'au-dessus' if x['ema50'][i] > x['ema200'][i] else 'en dessous'} de la moyenne 200 j",
+               "momentum": f"{c[i - 21] / c[i - 252] - 1:+.1%} sur 12 mois (hors dernier mois)",
+               "volume": f"volume 5 j = {sum(x['v'][i - 4:i + 1]) / 5 / (sum(x['v'][i - 49:i + 1]) / 50 or 1):.2f}× la moyenne",
+               "force": "face au S&P 500 sur 20 j" + (f" : {math.log(c[i] / c[i - 20]) - math.log(x['spy'][i] / x['spy'][i - 20]):+.1%}" if x['spy'][i] and x['spy'][i - 20] else ""),
+               "rsi": f"RSI 14 j = {x['rsi'][i]:.0f}"}
+    atr = sum(max(x["h"][j], c[j - 1]) - min(x["l"][j], c[j - 1]) for j in range(i - 13, i + 1)) / 14 / c[i]
+    sl = _borne(atr * 2, 0.015, 0.12)
+    tp = sl * 1.8
+    p_dir = etat["p_long"]
+    mc = monte_carlo(c[-251:], "long", p_dir, sigma, tp, sl, pas=HORIZON_ACTION, tous_les=1, frais=FRAIS["action"])
+    try:
+        horaire = marche.bougies(symbole, "1h", 100)
+        prix, mini = horaire["c"][-1], [round(v, 6) for v in horaire["c"][-96:]]
+    except Exception:
+        prix, mini = c[-1], [round(v, 6) for v in c[-96:]]
+    ouvert, texte_ouvert = extras.ouvert(symbole)
+    return {"symbole": symbole, "classe": "action", "nom": extras.nom(symbole), "signaux": {k: round(v, 3) for k, v in s.items()},
+            "details": details, **etat, "sens": "long", "p_dir": round(p_dir, 4), "mc": mc, "prix": prix,
+            "var24": round((prix / c[-2] - 1) * 100, 2), "t": time.time(), "mini": mini,
+            "ouvert": ouvert, "horaire": texte_ouvert}
+
+
+# ---------------------------------------------------------------- Monte-Carlo et analyse -----------------------
+
+def monte_carlo(fermetures, sens, p_dir, sigma, tp, sl, pas=144, tous_les=6, frais=FRAIS["crypto"], tirages=NB_TIRAGES):
+    """80 trajectoires en rééchantillonnant les rendements passés, avec une légère pente donnée par l'état
+    (hypothèse : le signal a un peu raison). Cryptos : 12 h par pas de 5 min ; actions : 10 jours de Bourse."""
+    rendements = [math.log(fermetures[i] / fermetures[i - 1]) for i in range(1, len(fermetures))]
     moyenne = sum(rendements) / len(rendements)
     centres = [r - moyenne for r in rendements]
-    pente = (p_dir - 0.5) * 0.04 * sigma
+    pente = (p_dir - 0.5) * 0.04 * sigma * math.sqrt(144 / pas)
     gains, pertes, chemins = [], [], []
     graine = random.Random(int(time.time()) // 60)
     haut, bas = math.log(1 + tp), math.log(1 - sl)
-    for n in range(tirages):
+    for _ in range(tirages):
         x, chemin = 0.0, [0.0]
         for k in range(pas):
             x += graine.choice(centres) + pente if sens == "long" else -graine.choice(centres) + pente
-            if k % 6 == 5:
+            if k % tous_les == tous_les - 1:
                 chemin.append(round(x, 5))
             if x >= haut or x <= bas:
                 x = haut if x >= haut else bas
                 chemin.append(round(x, 5))
                 break
-        resultat = math.exp(x) - 1 - 2 * FRAIS            # sinon : fermée au bout des 12 h, au prix du moment
+        resultat = math.exp(x) - 1 - 2 * frais            # sinon : fermée à la fin, au prix du moment
         (gains if resultat > 0 else pertes).append(resultat)
         chemins.append({"c": chemin, "g": resultat > 0})
     p = len(gains) / tirages
@@ -221,21 +424,103 @@ def monte_carlo(b5, sens, p_dir, sigma, tp, sl, pas=144, tirages=NB_TIRAGES):
     b = gain_moyen / perte_moyenne if perte_moyenne > 0 else 0.0
     kelly = p - (1 - p) / b if b > 0 else -1.0             # f* = (p·b − q) / b
     return {"p": round(p, 3), "b": round(b, 2), "kelly": round(max(-1.0, kelly), 4), "chemins": chemins,
-            "tp": round(tp, 4), "sl": round(sl, 4)}
+            "tp": round(tp, 4), "sl": round(sl, 4), "pas": pas}
 
 
-def analyser_piece(symbole):
-    s, details, b5, sigma = signaux(symbole)
-    etat = etat_quantique(s)
+def analyser_crypto(symbole):
+    s, details, b5, sigma, taux = signaux_crypto(symbole)
+    etat = etat_quantique(s, "crypto")
     sens = "long" if etat["p_long"] >= 0.5 else "short"
     p_dir = etat["p_long"] if sens == "long" else 1 - etat["p_long"]
     tr = sum(max(b["h"], c["c"]) - min(b["l"], c["c"]) for b, c in zip(b5[-48:], b5[-49:-1])) / 48 / b5[-1]["c"]
     sl = max(0.004, tr * 4)            # stop ≈ 4 « vraies amplitudes » de 5 min
     tp = sl * 1.8                      # objectif 1,8 fois plus loin que le stop
-    mc = monte_carlo(b5, sens, p_dir, sigma, tp, sl)
-    return {"symbole": symbole, "signaux": {k: round(v, 3) for k, v in s.items()}, "details": details, **etat,
-            "sens": sens, "p_dir": round(p_dir, 4), "mc": mc, "prix": b5[-1]["c"], "t": time.time(),
-            "mini": [round(b["c"], 8) for b in b5[-96:]]}
+    mc = monte_carlo([b["c"] for b in b5], sens, p_dir, sigma, tp, sl)
+    return {"symbole": symbole, "classe": "crypto", "nom": court(symbole), "signaux": {k: round(v, 3) for k, v in s.items()},
+            "details": details, **etat, "sens": sens, "p_dir": round(p_dir, 4), "mc": mc, "prix": b5[-1]["c"],
+            "t": time.time(), "mini": [round(b["c"], 8) for b in b5[-96:]], "taux": taux, "ouvert": True,
+            "sigma": sigma}
+
+
+def analyser(symbole):
+    return analyser_crypto(symbole) if classe(symbole) == "crypto" else analyser_action(symbole)
+
+
+# ---------------------------------------------------------------- calibration quotidienne ------------------
+
+def _rang(x):
+    ordre = sorted(range(len(x)), key=lambda i: x[i])
+    r = [0] * len(x)
+    for k, i in enumerate(ordre):
+        r[i] = k
+    return r
+
+
+def _ic(a, b):
+    if len(a) < 50:
+        return 0.0
+    try:
+        return statistics.correlation(_rang(a), _rang(b))
+    except statistics.StatisticsError:
+        return 0.0
+
+
+def calibrer():
+    """Mesure, sur l'historique récent, si chaque signal a annoncé la bonne direction (corrélation de rang entre le
+    signal et le rendement qui a suivi). Cryptos : ~80 jours en bougies d'1 h, horizon 12 h. Actions : ~2 ans, 10 jours."""
+    if _analyse["calibration"]:
+        return
+    _analyse["calibration"] = True
+    try:
+        res = {"flux": ([], []), "volatilite": ([], [])}
+        for sym in CRYPTOS:
+            try:
+                b, fin = [], None
+                for _ in range(2):
+                    params = dict(symbol=sym, interval="1h", limit=1000)
+                    if fin:
+                        params["endTime"] = fin
+                    lot = _spot("/api/v3/klines", **params)
+                    b, fin = lot + b, lot[0][0] - 1
+            except Exception:
+                continue
+            c = [float(x[4]) for x in b]
+            v = [float(x[5]) for x in b]
+            tb = [float(x[9]) for x in b]
+            r = [math.log(c[i] / c[i - 1]) for i in range(1, len(c))]
+            sig = statistics.pstdev(r) or 1e-9
+            for i in range(30, len(c) - 12, 2):
+                avenir = math.log(c[i + 12] / c[i])
+                res["flux"][0].append(sum(tb[i - 1:i + 1]) / max(1e-12, sum(v[i - 1:i + 1])) - 0.5)
+                res["flux"][1].append(avenir)
+                res["volatilite"][0].append(math.log(c[i] / c[i - 24]) / sig)
+                res["volatilite"][1].append(avenir)
+        cal_crypto = {k: {"ic": round(_ic(*v), 4), "n": len(v[0]), "n_eff": len(v[0]) // 6} for k, v in res.items()}
+        res_a = {k: ([], []) for k in SIGNAUX["action"]}
+        spy = _spy_jour()
+        for sym in liste_actions():
+            try:
+                b = marche.bougies(sym, "1d", 600)
+                x = _series_action(b, spy)
+            except Exception:
+                continue
+            for i in range(260, len(b["c"]) - HORIZON_ACTION, 2):
+                s, _ = _signaux_action_jour(x, i)
+                avenir = math.log(b["c"][i + HORIZON_ACTION] / b["c"][i])
+                for k, val in s.items():
+                    res_a[k][0].append(val)
+                    res_a[k][1].append(avenir)
+        cal_action = {k: {"ic": round(_ic(*v), 4), "n": len(v[0]), "n_eff": len(v[0]) // 5} for k, v in res_a.items()}
+        with _verrou:
+            etat = charger()
+            etat["calibration"] = {"t": time.time(), "crypto": cal_crypto, "action": cal_action}
+            inverses = [f"{k} ({c['ic']:+.3f})" for cl in (cal_crypto, cal_action) for k, c in cl.items()
+                        if c["n"] >= 300 and c["ic"] <= -_seuil_ic(c)]
+            _tracer("coeur", "calibration : " + (("lus à l'envers → " + ", ".join(inverses)) if inverses
+                                                 else "tous les signaux gardent leur sens"))
+            _sauver()
+    finally:
+        _analyse["calibration"] = False
 
 
 # ---------------------------------------------------------------- le compte (positions simulées) --------------
@@ -245,25 +530,80 @@ def _pnl(pos, prix):
     return sens * (prix - pos["entree"]) / pos["entree"] * pos["notionnel"]
 
 
+def _cout_financement(pos):
+    if pos.get("classe") != "crypto" or not pos.get("taux"):
+        return 0.0
+    heures = (time.time() - pos["ouvert_le"]) / 3600
+    return pos["taux"] * pos["notionnel"] * heures / 8 * (1 if pos["sens"] == "long" else -1)
+
+
 def valeur(etat=None):
     etat = etat or charger()
-    return etat["cash"] + sum(p["marge"] + _pnl(p, p.get("prix", p["entree"])) for p in etat["positions"])
+    return etat["cash"] + sum(p["marge"] + _pnl(p, p.get("prix", p["entree"])) - _cout_financement(p)
+                              for p in etat["positions"])
 
 
 def _fermer(pos, prix, motif):
     etat = charger()
-    brut = _pnl(pos, prix)
-    frais = pos["notionnel"] * FRAIS
-    gain = max(-pos["marge"], brut - frais)
+    frais = pos["notionnel"] * FRAIS[pos.get("classe", "crypto")]
+    financement = _cout_financement(pos)
+    gain = max(-pos["marge"], _pnl(pos, prix) - frais - financement)
     etat["cash"] += pos["marge"] + gain
     etat["positions"].remove(pos)
-    fill = {**pos, "sortie": prix, "gain": round(gain, 2), "motif": motif, "ferme_le": time.time()}
+    fill = {**pos, "sortie": prix, "gain": round(gain, 2), "motif": motif, "ferme_le": time.time(),
+            "financement": round(financement, 2)}
     fill.pop("prix", None)
     etat["fills"].append(fill)
-    del etat["fills"][:-200]
-    _tracer("exec", _esp(f"{motif} {pos['symbole'].replace('USDT', '')} {pos['sens']} {pos['levier']}x : "
+    del etat["fills"][:-300]
+    _apprendre(pos, gain)
+    if pos.get("proba_gain") is not None:                 # calibration : Fable et le Monte-Carlo avaient-ils raison ?
+        y = 1.0 if gain > 0 else 0.0
+        etat.setdefault("brier", []).append({"fable": round((pos["proba_gain"] - y) ** 2, 4),
+                                             "mc": round((pos["mc"] - y) ** 2, 4)})
+        del etat["brier"][:-200]
+    _tracer("exec", _esp(f"{motif} {court(pos['symbole'])} {pos['sens']} {pos['levier']}x : "
                          f"{pos['entree']:.6g} → {prix:.6g}, {gain:+,.2f} $"))
+    threading.Thread(target=_tirer_lecon, args=(dict(fill),), daemon=True).start()
     return fill
+
+
+def _nouvelle_position(analyse, decision, marge):
+    prix = analyse["prix"]
+    levier = int(decision["levier"])
+    sens = 1 if decision["sens"] == "long" else -1
+    sl = prix * (1 - sens * decision["sl_pct"] / 100)
+    return {"id": uuid.uuid4().hex[:8], "symbole": analyse["symbole"], "classe": analyse["classe"],
+            "nom": analyse.get("nom"), "sens": decision["sens"], "levier": levier, "entree": prix, "prix": prix,
+            "marge": round(marge, 2), "notionnel": round(marge * levier, 2), "ouvert_le": time.time(),
+            "tp": prix * (1 + sens * decision["tp_pct"] / 100), "sl": sl, "sl_initial": sl,
+            "liquidation": prix * (1 - sens * 0.9 / levier) if levier > 1 else 0.0 if sens > 0 else prix * 10,
+            "raison": decision["raison"], "p_long": analyse["p_long"], "p_dir": analyse["p_dir"],
+            "mc": analyse["mc"]["p"], "kelly": analyse["mc"]["kelly"], "signaux": analyse["signaux"],
+            "taux": analyse.get("taux"), "proba_gain": decision.get("proba_gain")}
+
+
+def _taille(etat, analyse, decision, mc):
+    """La mise (marge engagée), en combinant quatre règles classiques de gestion du risque :
+    1. Kelly fractionnel « rétréci » : f* = (p·b − q) / b, avec p = moyenne du Monte-Carlo et de l'estimation de Fable
+       (deux avis valent mieux qu'un, et Kelly est très sensible à une probabilité surestimée), × la fraction choisie ;
+    2. risque fixe par opération : si le stop est touché, on ne perd pas plus de X % du compte (souvent 1 %) ;
+    3. contrôle du recul : plus le compte est loin de son sommet, plus les mises rétrécissent (au plus /4) ;
+    4. corrélation : déjà 2 positions dans le même sens sur la même famille ? c'est presque le même pari → mise /2."""
+    r, v = etat["reglages"], valeur(etat)
+    p_fable = _borne(float(decision.get("proba_gain") or mc["p"]), 0.05, 0.95)
+    p = (mc["p"] + p_fable) / 2
+    kelly = p - (1 - p) / mc["b"] if mc["b"] > 0 else -1
+    limite = r["mise_max"] if analyse["classe"] == "crypto" else min(0.5, r["mise_max"] * 1.5)
+    mise_kelly = v * min(limite, r["kelly_fraction"] * max(0.0, kelly))
+    mise_risque = v * r["risque_par_operation"] / (decision["sl_pct"] / 100) / decision["levier"]
+    recul = max(0.0, 1 - v / etat["sommet"]) if etat["sommet"] else 0.0
+    f_recul = max(0.25, 1 - recul / r["recul_max"])
+    memes = sum(1 for x in etat["positions"] if x.get("classe") == analyse["classe"] and x["sens"] == decision["sens"])
+    f_corr = 0.5 if memes >= 2 else 1.0
+    mise = min(mise_kelly, mise_risque) * f_recul * f_corr
+    detail = (f"Kelly {kelly:+.3f} (p {p:.2f}) → {mise_kelly:,.0f} $ ; règle des {r['risque_par_operation']:.1%} → "
+              f"{mise_risque:,.0f} $ ; recul ×{f_recul:.2f} ; corrélation ×{f_corr:.1f}")
+    return mise, _esp(detail)
 
 
 def _ouvrir(analyse, decision, verif, mise):
@@ -271,43 +611,97 @@ def _ouvrir(analyse, decision, verif, mise):
     marge = round(min(mise, etat["cash"]), 2)
     if marge < 1:
         return None
-    levier = int(decision["levier"])
-    notionnel = marge * levier
-    etat["cash"] -= marge + notionnel * FRAIS
-    prix = analyse["prix"]
-    sens = 1 if decision["sens"] == "long" else -1
-    pos = {"id": uuid.uuid4().hex[:8], "symbole": analyse["symbole"], "sens": decision["sens"], "levier": levier,
-           "entree": prix, "prix": prix, "marge": marge, "notionnel": notionnel, "ouvert_le": time.time(),
-           "tp": prix * (1 + sens * decision["tp_pct"] / 100), "sl": prix * (1 - sens * decision["sl_pct"] / 100),
-           "liquidation": prix * (1 - sens * 0.9 / levier), "raison": decision["raison"],
-           "verif": verif["score"], "p_long": analyse["p_long"], "mc": analyse["mc"]["p"], "kelly": analyse["mc"]["kelly"]}
+    pos = _nouvelle_position(analyse, decision, marge)
+    pos["verif"] = verif["score"]
+    etat["cash"] -= marge + pos["notionnel"] * FRAIS[pos["classe"]]
     etat["positions"].append(pos)
-    _tracer("exec", _esp(f"OUVERT {analyse['symbole'].replace('USDT', '')} {decision['sens']} {levier}x, marge "
+    _tracer("exec", _esp(f"OUVERT {court(analyse['symbole'])} {decision['sens']} {pos['levier']}x, mise "
                          f"{marge:,.0f} $, objectif {pos['tp']:.6g}, stop {pos['sl']:.6g}"))
     return pos
 
 
-def suivre_positions():
-    """Toutes les 15 s : nouveaux prix, objectif / stop / liquidation / durée, courbe du capital."""
-    prix = _prix_tous()
+def _ombre(analyse, decision, mise, pourquoi):
+    """Une opération refusée est suivie « en fantôme » (sans argent) : on saura si le refus a fait gagner."""
+    pos = _nouvelle_position(analyse, decision, max(mise, 100))
+    pos["pourquoi"] = pourquoi
+    charger()["ombres"].append(pos)
+    del _etat["ombres"][:-20]
+
+
+def _resultat(pos, p):
+    """'OBJECTIF' / 'STOP' / 'LIQUIDÉ' / 'DURÉE' ou None, et met à jour le stop suiveur."""
+    long_ = pos["sens"] == "long"
+    sens = 1 if long_ else -1
+    if pos["levier"] > 1 and ((long_ and p <= pos["liquidation"]) or (not long_ and p >= pos["liquidation"])):
+        return "LIQUIDÉ"
+    if (long_ and p >= pos["tp"]) or (not long_ and p <= pos["tp"]):
+        return "OBJECTIF"
+    if (long_ and p <= pos["sl"]) or (not long_ and p >= pos["sl"]):
+        return "STOP"
+    r = _etat["reglages"]
+    duree = r["duree_max_h"] * 3600 if pos["classe"] == "crypto" else r["duree_max_jours_actions"] * 86400
+    if time.time() - pos["ouvert_le"] > duree:
+        return "DURÉE"
+    if r.get("stop_suiveur", True):
+        risque = abs(pos["entree"] - pos.get("sl_initial", pos["sl"]))
+        avance = sens * (p - pos["entree"])
+        nouveau = None
+        if avance >= 1.5 * risque:
+            nouveau = p - sens * risque                                     # suit le prix à 1 risque de distance
+        elif avance >= risque:
+            nouveau = pos["entree"] * (1 + sens * 2.5 * FRAIS[pos["classe"]])   # au prix d'entrée, frais couverts
+        if nouveau is not None and sens * (nouveau - pos["sl"]) > 0:
+            pos["sl"] = nouveau
+            pos["suiveur"] = True
+    return None
+
+
+def suivre_positions(avec_actions=False):
+    """Toutes les 15 s : prix crypto, objectif / stop / liquidation / durée, stop suiveur, courbe du capital.
+    Actions : toutes les minutes, et seulement Bourse ouverte."""
+    prix = _prix_cryptos()
+    actions = {}
+    if avec_actions:
+        with _verrou:
+            a_suivre = {p["symbole"] for p in charger()["positions"] + _etat["ombres"] if p.get("classe") == "action"}
+        for sym in a_suivre:
+            if extras.ouvert(sym)[0]:
+                try:
+                    actions[sym] = _prix_action(sym)
+                except Exception:
+                    pass
     with _verrou:
         etat = charger()
         for sym, d in prix.items():
             etat["pieces"].setdefault(sym, {}).update(prix=d["prix"], var24=d["var24"])
+        for sym, p in actions.items():
+            etat["pieces"].setdefault(sym, {})["prix"] = p
+        tous = {**{s: d["prix"] for s, d in prix.items()}, **actions}
         for pos in list(etat["positions"]):
-            p = prix.get(pos["symbole"], {}).get("prix")
+            p = tous.get(pos["symbole"])
             if not p:
                 continue
             pos["prix"] = p
-            long_ = pos["sens"] == "long"
-            if (long_ and p <= pos["liquidation"]) or (not long_ and p >= pos["liquidation"]):
-                _fermer(pos, pos["liquidation"], "LIQUIDÉ")
-            elif (long_ and p >= pos["tp"]) or (not long_ and p <= pos["tp"]):
-                _fermer(pos, p, "OBJECTIF")
-            elif (long_ and p <= pos["sl"]) or (not long_ and p >= pos["sl"]):
-                _fermer(pos, p, "STOP")
-            elif time.time() - pos["ouvert_le"] > etat["reglages"]["duree_max_h"] * 3600:
-                _fermer(pos, p, "DURÉE")
+            motif = _resultat(pos, p)
+            if motif:
+                _fermer(pos, pos["liquidation"] if motif == "LIQUIDÉ" else p, motif)
+        for pos in list(etat["ombres"]):
+            p = tous.get(pos["symbole"])
+            if not p:
+                continue
+            pos["prix"] = p
+            motif = _resultat(pos, p)
+            if motif:
+                frais = pos["notionnel"] * FRAIS[pos["classe"]] * 2
+                gain = round(max(-pos["marge"], _pnl(pos, p) - frais), 2)
+                etat["ombres"].remove(pos)
+                etat["ombres_closes"].append({k: pos[k] for k in ("symbole", "classe", "sens", "levier", "entree",
+                                                                   "marge", "pourquoi", "ouvert_le")}
+                                             | {"sortie": p, "gain": gain, "motif": motif, "ferme_le": time.time()})
+                del etat["ombres_closes"][:-200]
+                _apprendre(pos, gain)
+                _tracer("coeur", _esp(f"fantôme {court(pos['symbole'])} {pos['sens']} ({pos['pourquoi']}) : {motif}, "
+                                      f"{gain:+,.2f} $ — le refus {'a évité une perte' if gain < 0 else 'a coûté un gain'}"))
         v = valeur(etat)
         etat["sommet"] = max(etat["sommet"], v)
         etat["pire_recul"] = min(etat["pire_recul"], v - etat["sommet"])
@@ -317,18 +711,32 @@ def suivre_positions():
         _sauver()
 
 
-# ---------------------------------------------------------------- les deux IA -------------------------------
+# ---------------------------------------------------------------- les IA -------------------------------------
 
 SCHEMA_DECISION = {"type": "object", "additionalProperties": False,
-                   "required": ["action", "symbole", "sens", "levier", "tp_pct", "sl_pct", "confiance", "raison"],
+                   "required": ["action", "symbole", "sens", "levier", "tp_pct", "sl_pct", "confiance", "proba_gain",
+                                "raison"],
                    "properties": {"action": {"type": "string", "enum": ["ouvrir", "attendre"]},
                                   "symbole": {"type": "string"}, "sens": {"type": "string", "enum": ["long", "short"]},
                                   "levier": {"type": "integer"}, "tp_pct": {"type": "number"},
                                   "sl_pct": {"type": "number"}, "confiance": {"type": "number"},
-                                  "raison": {"type": "string"}}}
+                                  "proba_gain": {"type": "number"}, "raison": {"type": "string"}}}
 SCHEMA_VERIF = {"type": "object", "additionalProperties": False, "required": ["accord", "score", "critique"],
                 "properties": {"accord": {"type": "boolean"}, "score": {"type": "number"},
                                "critique": {"type": "string"}}}
+
+
+def _cout(modele, u):
+    prix = config.MODELES.get(modele, config.MODELES[DECIDEUR])["prix"]
+    return ((u.input_tokens or 0) * prix[0] + (u.output_tokens or 0) * prix[1]
+            + (getattr(u, "cache_read_input_tokens", 0) or 0) * prix[2]) / 1e6
+
+
+def _ajouter_cout(cout):
+    with _verrou:
+        etat = charger()
+        _jour(etat)
+        etat["appels"]["cout"] = round(etat["appels"]["cout"] + cout, 4)
 
 
 def _appeler(modele, consigne, message, schema, effort):
@@ -337,118 +745,255 @@ def _appeler(modele, consigne, message, schema, effort):
         model=modele, max_tokens=16000, system=consigne, messages=[{"role": "user", "content": message}],
         output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
         betas=["server-side-fallback-2026-07-01"], fallbacks="default")
-    consommation.enregistrer(reponse.model if reponse.model in config.MODELES else modele, reponse.usage)
-    prix = config.MODELES.get(reponse.model, config.MODELES[modele])["prix"]
-    u = reponse.usage
-    cout = ((u.input_tokens or 0) * prix[0] + (u.output_tokens or 0) * prix[1]
-            + (getattr(u, "cache_read_input_tokens", 0) or 0) * prix[2]) / 1e6
-    with _verrou:
-        etat = charger()
-        etat["appels"]["cout"] = round(etat["appels"]["cout"] + cout, 4)
+    servi = reponse.model if reponse.model in config.MODELES else modele
+    consommation.enregistrer(servi, reponse.usage)
+    _ajouter_cout(_cout(servi, reponse.usage))
     if reponse.stop_reason == "refusal":
         raise RuntimeError("l'IA a refusé de répondre")
     texte = next(b.text for b in reponse.content if getattr(b, "type", "") == "text")
     return json.loads(texte), reponse.model
 
 
-def _tableau(pieces):
+def _tirer_lecon(fill):
+    """Claude Haiku tire une leçon courte de l'opération close ; Fable les relit avant de décider."""
+    try:
+        sig = ", ".join(f"{k} {v:+.2f}" for k, v in (fill.get("signaux") or {}).items())
+        message = (f"Opération simulée close : {fill['sens']} {fill['symbole']} levier {fill['levier']}, entrée "
+                   f"{fill['entree']:.6g}, sortie {fill['sortie']:.6g}, motif {fill['motif']}, résultat {fill['gain']:+.2f} $, "
+                   f"durée {(fill['ferme_le'] - fill['ouvert_le']) / 3600:.1f} h. Signaux à l'entrée : {sig}. "
+                   f"P(direction) {fill.get('p_dir', 0):.2f}, Monte-Carlo {fill.get('mc', 0):.0%}. Raison donnée : {fill.get('raison', '')}")
+        client = anthropic.Anthropic()
+        reponse = client.messages.create(
+            model=RAPIDE, max_tokens=2000, output_config={"effort": "low"},
+            system="Tu tires UNE leçon de trading concrète et réutilisable (une phrase, 25 mots maximum, en français) "
+                   "d'une opération close. Pas de banalité ; ne cite que les chiffres fournis.",
+            messages=[{"role": "user", "content": message}])
+        consommation.enregistrer(RAPIDE, reponse.usage)
+        _ajouter_cout(_cout(RAPIDE, reponse.usage))
+        texte = "".join(b.text for b in reponse.content if getattr(b, "type", "") == "text").strip()
+        if texte:
+            with _verrou:
+                charger()["lecons"].append({"t": time.time(), "symbole": fill["symbole"], "gain": fill["gain"], "texte": texte})
+                del _etat["lecons"][:-30]
+                _sauver()
+    except Exception:
+        pass
+
+
+def _ligne(a):
+    s = a["signaux"]
+    sig = " ".join(f"{k} {v:+.2f}" for k, v in s.items())
+    extra = ""
+    if a["classe"] == "crypto":
+        d = a.get("details", {})
+        extra = (f" (financement réel {d.get('financement', '?')}"
+                 + (f", intérêt ouvert {d['interet_ouvert']}" if d.get("interet_ouvert") else "") + ")")
+    else:
+        extra = f" [{a.get('nom')}, {a.get('horaire', '')}]"
+    mc = a["mc"]
+    esperance = mc["p"] * mc["b"] - (1 - mc["p"])            # en unités de perte moyenne, frais compris
+    return (f"- {a['symbole']}{extra} prix {a['prix']:.6g} | {sig} | P(long)={a['p_long']:.2f} | Monte-Carlo "
+            f"({a['sens']}) : {mc['p']:.0%} de trajectoires gagnantes, objectif +{mc['tp']:.2%} / stop -{mc['sl']:.2%}, "
+            f"gain moyen / perte moyenne RÉELS b={mc['b']:.2f} (beaucoup de trajectoires finissent sans toucher "
+            f"l'objectif), espérance E={esperance:+.2f}, Kelly {mc['kelly']:+.3f}")
+
+
+def _fiabilite(etat):
+    """Quand l'état annonçait telle probabilité, combien d'opérations ont vraiment gagné ?"""
     lignes = []
-    for a in pieces:
-        s = a["signaux"]
-        lignes.append(f"- {a['symbole']} prix {a['prix']:.6g} | flux {s['flux']:+.2f} vol {s['volatilite']:+.2f} "
-                      f"carnet {s['carnet']:+.2f} baleines {s['baleines']:+.2f} financement {s['financement']:+.2f} "
-                      f"(taux réel {a.get('details', {}).get('financement', '?')}) | "
-                      f"P(long)={a['p_long']:.2f} | Monte-Carlo ({a['sens']}) : {a['mc']['p']:.0%} de toucher "
-                      f"+{a['mc']['tp']:.2%} avant -{a['mc']['sl']:.2%}, Kelly {a['mc']['kelly']:+.3f}")
-    return "\n".join(lignes)
+    for bas, haut in ((0.5, 0.6), (0.6, 0.7), (0.7, 1.01)):
+        f = [x for x in etat["fills"] if bas <= x.get("p_dir", 0) < haut]
+        if len(f) >= 3:
+            lignes.append(f"P {bas:.1f}-{min(haut, 1):.1f} : {sum(x['gain'] > 0 for x in f)}/{len(f)} gagnantes")
+    b = etat.get("brier") or []
+    if len(b) >= 3:
+        lignes.append(f"score de Brier (plus bas = mieux calibré, 0,25 = pile ou face) : décideur "
+                      f"{sum(x['fable'] for x in b) / len(b):.3f}, Monte-Carlo {sum(x['mc'] for x in b) / len(b):.3f} "
+                      f"sur {len(b)} opérations")
+    o = etat["ombres_closes"]
+    if o:
+        lignes.append(f"opérations refusées suivies en fantôme : {sum(x['gain'] > 0 for x in o)}/{len(o)} auraient gagné, "
+                      f"total {sum(x['gain'] for x in o):+.0f} $")
+    return "; ".join(lignes) or "pas encore assez d'opérations"
+
+
+def _poids_texte(cl, etat):
+    poids = poids_effectifs(cl, etat)
+    cal = etat["calibration"].get(cl, {})
+    morceaux = []
+    for k, (signe, p) in poids.items():
+        ic = cal.get(k, {}).get("ic")
+        net = ic is not None and abs(ic) >= _seuil_ic(cal[k])
+        morceaux.append(f"{k} poids {p:.2f}{' LU À L ENVERS' if signe < 0 else ''}"
+                        + (f" (corrélation historique {ic:+.3f}, {'effet net' if net else 'dans le bruit'})" if ic is not None else ""))
+    return "; ".join(morceaux)
+
+
+def _exposition(etat):
+    """Combien d'argent est engagé à la hausse et à la baisse, par famille (pour voir les paris en double)."""
+    morceaux = []
+    for cl in ("crypto", "action"):
+        hausse = sum(p["notionnel"] for p in etat["positions"] if p.get("classe") == cl and p["sens"] == "long")
+        baisse = sum(p["notionnel"] for p in etat["positions"] if p.get("classe") == cl and p["sens"] == "short")
+        if hausse or baisse:
+            morceaux.append(f"{cl} : {hausse:,.0f} $ à la hausse, {baisse:,.0f} $ à la baisse")
+    return "; ".join(morceaux) or "rien d'engagé"
 
 
 def _contexte(etat, pieces):
     r = etat["reglages"]
     pos = "\n".join(f"- {p['symbole']} {p['sens']} {p['levier']}x entrée {p['entree']:.6g}, actuel {p.get('prix', 0):.6g}, "
                     f"résultat {_pnl(p, p.get('prix', p['entree'])):+.2f} $" for p in etat["positions"]) or "aucune"
-    derniers = etat["fills"][-10:]
-    histo = "\n".join(f"- {f['symbole']} {f['sens']} {f['levier']}x : {f['motif']}, {f['gain']:+.2f} $" for f in derniers) or "aucune"
+    histo = "\n".join(f"- {f['symbole']} {f['sens']} {f['levier']}x : {f['motif']}, {f['gain']:+.2f} $"
+                      for f in etat["fills"][-10:]) or "aucune"
+    lecons = "\n".join(f"- {l['texte']}" for l in etat["lecons"][-6:]) or "aucune"
     gagnes = sum(f["gain"] > 0 for f in etat["fills"])
-    return _esp(f"Date : {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}. Compte simulé : {valeur(etat):,.2f} $ "
-            f"(départ {r['capital_depart']:,.0f} $), {len(etat['fills'])} opérations closes dont {gagnes} gagnantes.\n"
-            f"Règles : levier 1 à {r['levier_max']}, au plus {r['positions_max']} positions, une seule par pièce.\n"
-            f"Positions ouvertes :\n{pos}\nDernières opérations :\n{histo}\n\n"
-            f"Les 12 pièces. Chaque signal est déjà orienté entre -1 (pousse à la baisse) et +1 (pousse à la hausse) ; "
-            f"le signal financement est à contre-courant : positif quand le taux réel est négatif (trop de vendeurs à "
-            f"découvert), négatif quand le taux réel est élevé (trop d'acheteurs).\n{_tableau(pieces)}")
+    cryptos = [a for a in pieces if a["classe"] == "crypto"]
+    actions = [a for a in pieces if a["classe"] == "action"]
+    btc = next((a for a in cryptos if a["symbole"] == "BTCUSDT"), None)
+    regime = (f"Régime du marché crypto : BTC P(long)={btc['p_long']:.2f}, {btc['details'].get('volatilite', '')}. "
+              "Les autres cryptos suivent souvent le bitcoin.\n") if btc else ""
+    texte = (f"Date : {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}. Compte simulé : {valeur(etat):,.2f} $ "
+             f"(départ {r['capital_depart']:,.0f} $), {len(etat['fills'])} opérations closes dont {gagnes} gagnantes.\n"
+             f"Règles : cryptos long ou short, levier 1 à {r['levier_max']} ; actions : ACHAT SEULEMENT (sens long), "
+             f"levier 1, et seulement si leur Bourse est ouverte ; au plus {r['positions_max']} positions, une seule par actif.\n"
+             f"Positions ouvertes :\n{pos}\nExposition : {_exposition(etat)}\nDernières opérations :\n{histo}\n"
+             f"Fiabilité constatée : {_fiabilite(etat)}\nLeçons des opérations passées :\n{lecons}\n\n"
+             "Chaque signal brut est entre -1 et +1 ; P(long) les combine avec des poids CALIBRÉS sur l'historique "
+             "(un signal « lu à l'envers » a annoncé l'inverse de ce qui s'est passé ces dernières semaines).\n"
+             f"Poids crypto : {_poids_texte('crypto', etat)}\nPoids actions : {_poids_texte('action', etat)}\n"
+             f"{regime}\nCRYPTOS (horizon 12 h) :\n" + "\n".join(_ligne(a) for a in cryptos))
+    if actions:
+        texte += "\n\nACTIONS (horizon 10 jours de Bourse) :\n" + "\n".join(_ligne(a) for a in actions)
+    return _esp(texte)
 
+
+METHODE = """MÉTHODE DE RAISONNEMENT (formules du trading quantitatif actuel) :
+1. Espérance après coûts, en unités de risque R (R = distance au stop) : E = p·b − (1 − p) − coûts/R, où p = probabilité
+   de gain, b = gain moyen / perte moyenne. Sans E > 0 nettement, on n'ouvre pas.
+2. Probabilité : pars du taux de base (le Monte-Carlo, et la fiabilité constatée du desk), puis ajuste avec les signaux
+   — modestement : en marché liquide, un avantage réel dépasse rarement 55-60 %. Une probabilité annoncée trop haute
+   fausse Kelly ; ton estimation est notée ensuite (score de Brier) et comparée au Monte-Carlo.
+3. Horizon et régime : sur les cryptos, à quelques heures, les mouvements récents ont plutôt eu tendance à se
+   retourner (retour à la moyenne, mesuré par la calibration) ; la tendance compte davantage sur plusieurs semaines.
+   Les autres cryptos suivent souvent le bitcoin : ne prends pas une alt contre le régime du BTC sans raison forte.
+   Sur les actions : momentum 12 mois hors dernier mois (Jegadeesh-Titman), retournement à 1 mois (RSI), force
+   relative face au S&P 500.
+4. Positionnement (crypto) : un taux de financement extrême et un intérêt ouvert en forte hausse signalent une foule
+   déjà engagée d'un côté — risque de retournement brutal (liquidations). Le financement est aussi un coût : environ
+   taux × levier × (heures / 8) pour la marge.
+5. Taille : le moteur applique Kelly fractionnel f* = (p·b − q)/b × fraction, plafonné par la règle du risque fixe
+   (perte au stop ≤ un % du compte), réduit en cas de recul du compte et si plusieurs positions font le même pari.
+   Le levier n'améliore pas l'espérance : il ne fait que rapprocher la liquidation. Stop au-delà du bruit normal
+   (≈ 2 à 4 fois l'amplitude moyenne), objectif d'au moins 1,5 R.
+6. Pré-mortem : avant de conclure, imagine la raison la plus probable pour laquelle l'opération échouerait."""
 
 CONSIGNE_DECIDEUR = (
-    "Tu es le décideur d'un desk de trading crypto en simulation (argent fictif, prix réels). Un moteur calcule 5 "
-    "signaux par pièce (flux d'ordres, volatilité/tendance, carnet d'ordres, baleines, taux de financement à "
-    "contre-courant), les résume en P(long), puis 80 tirages de Monte-Carlo estiment les chances de toucher l'objectif "
-    "avant le stop, et Kelly la mise. Choisis au plus UNE opération : la meilleure, ou « attendre » si rien n'est "
-    "assez net — attendre est souvent la bonne réponse. N'ouvre jamais une pièce déjà en position. Propose objectif "
-    "(tp_pct) et stop (sl_pct) en pourcentage du prix, en partant de ceux du moteur ; un levier modeste sauf "
-    "conviction forte ; confiance entre 0 et 1. Écris « raison » en français, en 2 phrases simples qu'un débutant "
-    "comprend. Un second modèle vérifiera ta décision avant tout ordre.")
+    "Tu es le décideur d'un desk de trading en simulation (argent fictif, prix réels) : cryptos (long ou short, levier "
+    "possible) et actions (achat seulement, sans levier). Un moteur calcule 5 signaux par actif, les combine avec des "
+    "poids calibrés sur l'historique en P(long), puis 80 tirages de Monte-Carlo estiment les chances de toucher "
+    "l'objectif avant le stop. Le but est de faire croître le compte sur la durée, pas de trader souvent : choisis au "
+    "plus UNE opération, celle dont l'espérance après coûts est la meilleure, ou « attendre » si aucune n'a un vrai "
+    "avantage.\n\n" + METHODE + "\n\nContraintes : n'ouvre jamais un actif déjà en position ; pour une action, sens long, "
+    "levier 1 et Bourse ouverte obligatoirement. Propose objectif (tp_pct) et stop (sl_pct) en % du prix en partant de "
+    "ceux du moteur ; levier modeste sauf conviction forte ; confiance entre 0 et 1 ; proba_gain = TA probabilité que "
+    "l'opération finisse gagnante (entre 0 et 1, honnête). Le symbole doit être exactement celui de la liste. Écris "
+    "« raison » en français, en 2 ou 3 phrases simples qu'un débutant comprend, en citant l'espérance estimée. Un second "
+    "modèle vérifiera ta décision avant tout ordre.")
 CONSIGNE_VERIF = (
-    "Tu es le vérificateur d'un desk de trading crypto en simulation. Un premier modèle propose une opération ; ton "
-    "rôle est de la contre-vérifier avec les mêmes données : signaux cohérents entre eux ? Monte-Carlo et Kelly "
-    "favorables ? levier, objectif et stop raisonnables vu la volatilité ? Donne un score entre 0 (à rejeter) et 1 "
-    "(parfaitement justifiée), accord = true seulement si tu laisserais passer l'ordre, et une critique en français, "
-    "1 ou 2 phrases simples.")
+    "Tu es le vérificateur d'un desk de trading en simulation (cryptos et actions). Un premier modèle propose une "
+    "opération ; contre-vérifie-la avec les mêmes données et la même méthode :\n\n" + METHODE + "\n\nVérifie en "
+    "particulier : l'espérance après coûts (financement compris) est-elle vraiment positive ? sa probabilité est-elle "
+    "réaliste face au Monte-Carlo et à la fiabilité constatée ? le pari va-t-il contre le régime du bitcoin, ou double-t-il "
+    "une position déjà ouverte ? le stop est-il hors du bruit, le levier raisonnable ? Note sur 1 : 0,5 = défendable "
+    "mais sans avantage clair, 0,6-0,7 = espérance positive et risque maîtrisé, 0,8 et plus = avantage net et cohérent. "
+    "accord = true si l'espérance est positive et le risque maîtrisé (tu laisserais passer l'ordre). Critique en "
+    "français, 1 ou 2 phrases simples, avec le principal risque (pré-mortem).")
 
 
-def _compter_appel(etat):
+def _jour(etat):
     jour = date.today().isoformat()
     if etat["appels"]["jour"] != jour:
         etat["appels"] = {"jour": jour, "n": 0, "cout": 0.0}
-    etat["appels"]["n"] += 1
+
+
+def _score(a):
+    if a["classe"] == "action" and (not a.get("ouvert") or a["p_long"] < 0.5):
+        return -1
+    return abs(a["p_long"] - 0.5) + max(0, a["mc"]["kelly"])
+
+
+def _analyser_tout(actions_aussi):
+    pieces = []
+    for sym in CRYPTOS:
+        try:
+            pieces.append(analyser_crypto(sym))
+        except Exception as e:
+            _tracer("coeur", f"{court(sym)} : données indisponibles ({e})")
+    with _verrou:
+        etat = charger()
+        anciennes = [etat["pieces"][s] for s in liste_actions() if etat["pieces"].get(s, {}).get("p_long") is not None]
+    if actions_aussi:
+        nouvelles = []
+        for sym in liste_actions():
+            try:
+                nouvelles.append(analyser_action(sym))
+            except Exception as e:
+                _tracer("coeur", f"{sym} : données indisponibles ({e})")
+        actions = nouvelles
+    else:
+        actions = anciennes
+        for a in actions:
+            a["ouvert"], a["horaire"] = extras.ouvert(a["symbole"])
+    with _verrou:
+        etat = charger()
+        for a in pieces + (actions if actions_aussi else []):
+            etat["pieces"].setdefault(a["symbole"], {}).update(a)
+        if actions_aussi:
+            etat["derniere_analyse_actions"] = time.time()
+        etat["derniere_analyse"] = time.time()
+        if pieces:
+            p = sum(a["p_long"] for a in pieces) / len(pieces)
+            etat["etat_global"] = {"alpha": round(math.sqrt(p), 3), "beta": round(math.sqrt(1 - p), 3), "p_long": round(p, 3)}
+    return pieces + actions
 
 
 def decider(force=False):
-    """Un tour complet : analyse des 12 pièces, puis (si un candidat est assez net) Fable décide et Opus vérifie."""
+    """Un tour complet : analyse de tous les actifs puis, si un candidat est assez net, Fable décide et Opus vérifie."""
     with _verrou:
         if _analyse["en_cours"]:
             return {"ok": False, "message": "Une analyse est déjà en cours."}
         _analyse["en_cours"] = True
     try:
-        pieces = []
-        for sym in PIECES:
-            try:
-                pieces.append(analyser_piece(sym))
-            except Exception as e:
-                _tracer("coeur", f"{sym} : données indisponibles ({e})")
+        etat = charger()
+        actions_aussi = bool(liste_actions()) and time.time() - etat.get("derniere_analyse_actions", 0) > 600
+        pieces = _analyser_tout(actions_aussi)
         if not pieces:
-            return {"ok": False, "message": "Binance est injoignable."}
+            return {"ok": False, "message": "Données de marché injoignables."}
         with _verrou:
             etat = charger()
-            for a in pieces:
-                etat["pieces"].setdefault(a["symbole"], {}).update(a)
             ouvertes = {p["symbole"] for p in etat["positions"]}
-            candidats = sorted((a for a in pieces if a["symbole"] not in ouvertes),
-                               key=lambda a: abs(a["p_long"] - 0.5) + max(0, a["mc"]["kelly"]), reverse=True)
+            candidats = sorted((a for a in pieces if a["symbole"] not in ouvertes), key=_score, reverse=True)
             meilleur = candidats[0] if candidats else pieces[0]
             etat["focus"] = meilleur["symbole"]
-            etat["derniere_analyse"] = time.time()
-            p = sum(a["p_long"] for a in pieces) / len(pieces)
-            etat["etat_global"] = {"alpha": round(math.sqrt(p), 3), "beta": round(math.sqrt(1 - p), 3), "p_long": round(p, 3)}
-            _tracer("coeur", f"état {meilleur['symbole'].replace('USDT', '')} : {meilleur['alpha']:.2f}|L⟩ + "
+            _tracer("coeur", f"état {court(meilleur['symbole'])} : {meilleur['alpha']:.2f}|L⟩ + "
                              f"{meilleur['beta']:.2f}|S⟩ · Monte-Carlo {meilleur['mc']['p']:.0%} · Kelly {meilleur['mc']['kelly']:+.3f}")
             r = etat["reglages"]
-            _compter_appel(etat); etat["appels"]["n"] -= 1          # remet le compteur du jour à zéro si besoin
-            assez_net = any(abs(a["p_long"] - 0.5) >= 0.08 and a["mc"]["kelly"] > 0 for a in candidats)
+            _jour(etat)
+            assez_net = any(_score(a) > 0 and a["mc"]["kelly"] > 0 and abs(a["p_long"] - 0.5) >= 0.08 for a in candidats)
             if not force:
-                if len(etat["positions"]) >= r["positions_max"]:
-                    return {"ok": True, "message": "Nombre maximal de positions atteint."}
-                if not assez_net:
-                    return {"ok": True, "message": "Rien d'assez net : on attend."}
-                if etat["appels"]["n"] >= r["appels_max_jour"]:
-                    return {"ok": True, "message": "Quota de décisions du jour atteint."}
-                if time.time() - etat["derniere_decision"] < r["pause_min"] * 60:
-                    return {"ok": True, "message": "Pause entre deux décisions."}
-            _compter_appel(etat)
+                motif = ("Nombre maximal de positions atteint." if len(etat["positions"]) >= r["positions_max"] else
+                         "Rien d'assez net : on attend." if not assez_net else
+                         "Quota de décisions du jour atteint." if etat["appels"]["n"] >= r["appels_max_jour"] else
+                         "Pause entre deux décisions." if time.time() - etat["derniere_decision"] < r["pause_min"] * 60 else None)
+                if motif:
+                    _sauver()
+                    return {"ok": True, "message": motif}
+            etat["appels"]["n"] += 1
             etat["derniere_decision"] = time.time()
             contexte = _contexte(etat, pieces)
             _sauver()
-        _tracer("fable", "analyse les 12 pièces…")
+        _tracer("fable", f"analyse {len(pieces)} actifs…")
         decision, modele_d = _appeler(DECIDEUR, CONSIGNE_DECIDEUR, contexte, SCHEMA_DECISION, "medium")
         nom_d = config.MODELES.get(modele_d, {}).get("nom", modele_d)
         if decision["action"] != "ouvrir":
@@ -456,25 +1001,40 @@ def decider(force=False):
             with _verrou:
                 _sauver()
             return {"ok": True, "decision": decision}
-        sym = decision["symbole"].upper().replace("/", "")
-        sym = sym if sym.endswith("USDT") else sym + "USDT"
-        analyse = next((a for a in pieces if a["symbole"] == sym), None)
+        sym = decision["symbole"].upper().replace("/", "").strip()
+        analyse = next((a for a in pieces if a["symbole"] == sym or a["symbole"] == sym + "USDT"), None)
         if analyse is None:
-            _tracer("fable", f"pièce inconnue proposée : {decision['symbole']}")
+            _tracer("fable", f"actif inconnu proposé : {decision['symbole']}")
             return {"ok": False}
+        sym = analyse["symbole"]
         with _verrou:
             r = charger()["reglages"]
             if any(p["symbole"] == sym for p in _etat["positions"]) or len(_etat["positions"]) >= r["positions_max"]:
-                _tracer("coeur", f"refusé : {sym} déjà en position ou trop de positions")
+                _tracer("coeur", f"refusé : {court(sym)} déjà en position ou trop de positions")
                 return {"ok": False}
-        decision["levier"] = int(_borne(decision["levier"], 1, r["levier_max"]))
-        decision["tp_pct"] = _borne(float(decision["tp_pct"]), 0.2, 30)
-        decision["sl_pct"] = _borne(float(decision["sl_pct"]), 0.2, min(15, 80 / decision["levier"]))
-        _tracer("fable", f"signal {decision['sens']} {sym.replace('USDT', '')} {decision['levier']}x "
+        if analyse["classe"] == "action":
+            if decision["sens"] != "long" or not extras.ouvert(sym)[0]:
+                _tracer("coeur", f"refusé : {sym} — action en vente à découvert ou Bourse fermée")
+                return {"ok": False}
+            decision["levier"] = 1
+            decision["tp_pct"] = _borne(float(decision["tp_pct"]), 1, 40)
+            decision["sl_pct"] = _borne(float(decision["sl_pct"]), 1, 20)
+        else:
+            decision["levier"] = int(_borne(decision["levier"], 1, r["levier_max"]))
+            decision["tp_pct"] = _borne(float(decision["tp_pct"]), 0.2, 30)
+            decision["sl_pct"] = _borne(float(decision["sl_pct"]), 0.2, min(15, 80 / decision["levier"]))
+        _tracer("fable", f"signal {decision['sens']} {court(sym)} {decision['levier']}x "
                          f"(confiance {decision['confiance']:.2f}{'' if modele_d == DECIDEUR else ', via ' + nom_d}) — {decision['raison']}")
-        mc = monte_carlo(bougies(sym, "5m", 288), decision["sens"],
-                         analyse["p_long"] if decision["sens"] == "long" else 1 - analyse["p_long"],
-                         _sigma(analyse), decision["tp_pct"] / 100, decision["sl_pct"] / 100)
+        p_dir = analyse["p_long"] if decision["sens"] == "long" else 1 - analyse["p_long"]
+        if analyse["classe"] == "crypto":
+            mc = monte_carlo([b["c"] for b in bougies(sym, "5m", 288)], decision["sens"], p_dir, analyse["sigma"],
+                             decision["tp_pct"] / 100, decision["sl_pct"] / 100)
+        else:
+            jours = marche.bougies(sym, "1d", 260)["c"]
+            sigma = statistics.pstdev([math.log(jours[i] / jours[i - 1]) for i in range(len(jours) - 60, len(jours))])
+            mc = monte_carlo(jours, "long", p_dir, sigma, decision["tp_pct"] / 100, decision["sl_pct"] / 100,
+                             pas=HORIZON_ACTION, tous_les=1, frais=FRAIS["action"])
+        analyse = dict(analyse, mc=mc, p_dir=round(p_dir, 4))
         message = (contexte + f"\n\nPROPOSITION DU DÉCIDEUR : {decision['sens']} {sym}, levier {decision['levier']}, "
                    f"objectif +{decision['tp_pct']:.2f} %, stop -{decision['sl_pct']:.2f} %, confiance "
                    f"{decision['confiance']:.2f}. Raison : {decision['raison']}\nMonte-Carlo recalculé pour ces niveaux : "
@@ -486,18 +1046,23 @@ def decider(force=False):
         with _verrou:
             etat = charger()
             r = etat["reglages"]
+            mise, detail_mise = _taille(etat, analyse, decision, mc)
+            refus = None
             if not verif["accord"] or verif["score"] < r["seuil_verif"]:
-                _tracer("coeur", f"pas d'accord (score {verif['score']:.2f} < {r['seuil_verif']}) : aucun ordre")
+                refus = f"veto d'Opus ({verif['score']:.2f})"
+            elif mc["p"] < r["seuil_mc"] or mc["kelly"] <= 0:
+                refus = f"Monte-Carlo défavorable ({mc['p']:.0%}, Kelly {mc['kelly']:+.3f})"
+            if refus:
+                _tracer("coeur", f"{refus} : aucun ordre — suivi en fantôme pour apprendre")
+                _ombre(analyse, decision, mise or valeur(etat) * 0.05, refus)
                 _sauver()
                 return {"ok": True, "decision": decision, "verif": verif, "ordre": None}
-            if mc["p"] < r["seuil_mc"] or mc["kelly"] <= 0:
-                _tracer("coeur", f"Monte-Carlo défavorable ({mc['p']:.0%}, Kelly {mc['kelly']:+.3f}) : aucun ordre")
+            if mise < 10:
+                _tracer("coeur", f"mise trop petite ({mise:.0f} $) : aucun ordre — {detail_mise}")
                 _sauver()
                 return {"ok": True, "decision": decision, "verif": verif, "ordre": None}
-            analyse = dict(analyse, mc=mc)
-            mise = valeur(etat) * min(r["mise_max"], r["kelly_fraction"] * mc["kelly"])
-            _tracer("coeur", _esp(f"état effondré → {decision['sens']} {sym.replace('USDT', '')} {decision['levier']}x, "
-                                  f"Kelly {mc['kelly']:.3f} × {r['kelly_fraction']} → marge {mise:,.0f} $"))
+            _tracer("coeur", _esp(f"état effondré → {decision['sens']} {court(sym)} {decision['levier']}x, mise "
+                                  f"{mise:,.0f} $ — {detail_mise}"))
             pos = _ouvrir(analyse, decision, verif, mise)
             _sauver()
             return {"ok": True, "decision": decision, "verif": verif, "ordre": pos}
@@ -510,13 +1075,11 @@ def decider(force=False):
         _analyse["en_cours"] = False
 
 
-def _sigma(analyse):
-    m = analyse["mini"]
-    r = [math.log(m[i] / m[i - 1]) for i in range(1, len(m)) if m[i - 1]]
-    return (sum(x * x for x in r) / max(1, len(r))) ** 0.5 or 1e-4
-
-
 # ---------------------------------------------------------------- pour l'interface ------------------------
+
+_CHAMPS = ("symbole", "classe", "nom", "prix", "var24", "signaux", "details", "p_long", "alpha", "beta", "sens",
+           "p_dir", "mc", "t", "mini", "ouvert", "horaire")
+
 
 def vue():
     with _verrou:
@@ -526,13 +1089,23 @@ def vue():
         gagnes = sum(f["gain"] > 0 for f in fills)
         v = valeur(etat)
         ouvert = sum(_pnl(p, p.get("prix", p["entree"])) for p in etat["positions"])
-        jour = date.today().isoformat()
-        appels = etat["appels"] if etat["appels"]["jour"] == jour else {"jour": jour, "n": 0, "cout": 0.0}
+        _jour(etat)
         pieces = []
-        for sym in PIECES:
+        for sym in CRYPTOS + liste_actions():
             d = etat["pieces"].get(sym, {})
-            pieces.append({k: d.get(k) for k in ("symbole", "prix", "var24", "signaux", "details", "p_long", "alpha",
-                                                 "beta", "sens", "p_dir", "mc", "t", "mini")} | {"symbole": sym})
+            pieces.append({k: d.get(k) for k in _CHAMPS} | {"symbole": sym, "classe": classe(sym),
+                                                            "nom": d.get("nom") or (court(sym) if classe(sym) == "crypto" else extras.nom(sym))})
+        for p in pieces:
+            if p["classe"] == "action":
+                p["ouvert"], p["horaire"] = extras.ouvert(p["symbole"])
+        o = etat["ombres_closes"]
+        poids = {cl: {k: {"signe": s, "poids": round(w, 3), "ic": etat["calibration"].get(cl, {}).get(k, {}).get("ic"),
+                          "appris": etat["apprentissage"].get(cl, {}).get(k, 1.0)}
+                      for k, (s, w) in poids_effectifs(cl, etat).items()} for cl in SIGNAUX}
+        par_classe = {}
+        for cl in ("crypto", "action"):
+            f = [x for x in fills if x.get("classe", "crypto") == cl]
+            par_classe[cl] = {"n": len(f), "gagnes": sum(x["gain"] > 0 for x in f), "total": round(sum(x["gain"] for x in f), 2)}
         return {"reglages": r, "modeles": {"decideur": {"id": DECIDEUR, "nom": config.MODELES[DECIDEUR]["nom"],
                                                         "prix": config.MODELES[DECIDEUR]["prix"]},
                                            "verificateur": {"id": VERIFICATEUR, "nom": config.MODELES[VERIFICATEUR]["nom"],
@@ -540,12 +1113,19 @@ def vue():
                 "compte": {"valeur": round(v, 2), "depart": r["capital_depart"], "cash": round(etat["cash"], 2),
                            "ouvert": round(ouvert, 2), "operations": len(fills), "gagnes": gagnes,
                            "perdus": len(fills) - gagnes, "reussite": round(gagnes / len(fills), 3) if fills else None,
-                           "pire_recul": round(etat["pire_recul"], 2), "sommet": round(etat["sommet"], 2)},
+                           "pire_recul": round(etat["pire_recul"], 2), "sommet": round(etat["sommet"], 2),
+                           "par_classe": par_classe, "frais_financement": round(sum(x.get("financement", 0) for x in fills), 2)},
                 "courbe": etat["courbe"][-1500:], "pieces": pieces, "focus": etat["focus"],
-                "positions": etat["positions"], "fills": fills[-30:][::-1], "trace": etat["trace"][-40:],
+                "positions": etat["positions"], "fills": fills[-40:][::-1], "trace": etat["trace"][-50:],
                 "etat_global": etat["etat_global"], "en_cours": _analyse["en_cours"],
                 "derniere_analyse": etat["derniere_analyse"], "derniere_decision": etat["derniere_decision"],
-                "appels": appels, "signaux": SIGNAUX, "poids": POIDS, "tirages": NB_TIRAGES}
+                "appels": etat["appels"], "signaux": SIGNAUX, "poids": poids, "tirages": NB_TIRAGES,
+                "calibration_t": etat["calibration"].get("t", 0), "lecons": etat["lecons"][-12:][::-1],
+                "ombres": {"en_cours": len(etat["ombres"]), "n": len(o), "gagnes": sum(x["gain"] > 0 for x in o),
+                           "total": round(sum(x["gain"] for x in o), 2), "dernieres": o[-8:][::-1]},
+                "bourses": {"newyork": extras.ouvert("AAPL"), "paris": extras.ouvert("MC.PA")},
+                "brier": ({"n": len(b), "fable": round(sum(x["fable"] for x in b) / len(b), 3),
+                           "mc": round(sum(x["mc"] for x in b) / len(b), 3)} if (b := etat.get("brier")) else None)}
 
 
 def modifier_reglages(d):
@@ -555,6 +1135,14 @@ def modifier_reglages(d):
             if k == "actif":
                 r["actif"] = bool(v)
                 _tracer("coeur", "desk démarré" if v else "desk en pause")
+            elif k in ("stop_suiveur", "actions_actives"):
+                r[k] = bool(v)
+            elif k == "actions":
+                liste = [s.strip().upper() for s in (v.split(",") if isinstance(v, str) else v or [])]
+                liste = [s for s in dict.fromkeys(liste) if s and len(s) <= 12 and all(c.isalnum() or c in ".-^" for c in s)
+                         and not marche.est_crypto(s)][:20]
+                r["actions"] = liste
+                _etat["derniere_analyse_actions"] = 0
             elif k in BORNES:
                 a, b = BORNES[k]
                 try:
@@ -569,9 +1157,11 @@ def modifier_reglages(d):
 def remettre_a_zero(capital=None):
     global _etat
     with _verrou:
-        ancien = charger()["reglages"]
-        _etat = _neuf(capital or ancien["capital_depart"])
-        _etat["reglages"].update({k: v for k, v in ancien.items() if k != "capital_depart"}, actif=False)
+        ancien = charger()
+        reglages, calibration, appris = ancien["reglages"], ancien["calibration"], ancien["apprentissage"]
+        _etat = _neuf(capital or reglages["capital_depart"])
+        _etat["reglages"].update({k: v for k, v in reglages.items() if k != "capital_depart"}, actif=False)
+        _etat["calibration"], _etat["apprentissage"] = calibration, appris   # ce qui a été appris est gardé
         _tracer("coeur", _esp(f"compte remis à zéro : {_etat['cash']:,.0f} $"))
         _sauver()
 
@@ -594,18 +1184,35 @@ def lancer_analyse(force=True):
     return True
 
 
+def resume_texte():
+    """Pour l'outil vocal de Néo."""
+    v = vue()
+    c = v["compte"]
+    pos = "; ".join(f"{p.get('nom') or court(p['symbole'])} {p['sens']} {p['levier']}x ({_pnl(p, p.get('prix', p['entree'])):+.0f} $)"
+                    for p in v["positions"]) or "aucune position ouverte"
+    return _esp(f"Desk IA (Fable 5.2 décide, Opus 5.5 vérifie, argent fictif) : {c['valeur']:,.2f} $ pour un départ de "
+                f"{c['depart']:,.0f} $, {c['operations']} opérations closes dont {c['gagnes']} gagnantes ; {pos}. "
+                f"Desk {'en marche' if v['reglages']['actif'] else 'en pause'}.")
+
+
 def boucle():
-    """Fil de fond : prix et positions toutes les 15 s ; analyse des 12 pièces toutes les 2 min quand le desk tourne
-    (les signaux seuls ne coûtent rien ; les IA ne sont appelées que si un candidat est assez net)."""
-    dernier_scan = 0
+    """Fil de fond : prix et positions toutes les 15 s ; analyse toutes les 2 min quand le desk tourne (les signaux
+    ne coûtent rien ; les IA ne sont appelées que si un candidat est assez net) ; calibration une fois par jour."""
+    dernier_scan = dernier_actions = 0
     while True:
         try:
-            suivre_positions()
-            r = charger()["reglages"]
+            avec_actions = time.time() - dernier_actions > 60
+            if avec_actions:
+                dernier_actions = time.time()
+            suivre_positions(avec_actions)
+            etat = charger()
+            r = etat["reglages"]
+            if time.time() - etat["calibration"].get("t", 0) > 86400 and not _analyse["calibration"]:
+                threading.Thread(target=calibrer, daemon=True).start()
             if r["actif"] and time.time() - dernier_scan > 120 and not _analyse["en_cours"]:
                 dernier_scan = time.time()
                 threading.Thread(target=decider, daemon=True).start()
-            elif not r["actif"] and time.time() - charger()["derniere_analyse"] > 600 and not _analyse["en_cours"]:
+            elif not r["actif"] and time.time() - etat["derniere_analyse"] > 600 and not _analyse["en_cours"]:
                 threading.Thread(target=_analyser_sans_ia, daemon=True).start()   # l'écran reste vivant, gratuitement
         except Exception as e:
             _tracer("coeur", f"suivi : {e}")
@@ -617,23 +1224,14 @@ def _analyser_sans_ia():
         return
     _analyse["en_cours"] = True
     try:
-        for sym in PIECES:
-            try:
-                a = analyser_piece(sym)
-                with _verrou:
-                    charger()["pieces"].setdefault(sym, {}).update(a)
-            except Exception:
-                pass
+        etat = charger()
+        actions_aussi = bool(liste_actions()) and time.time() - etat.get("derniere_analyse_actions", 0) > 1800
+        pieces = _analyser_tout(actions_aussi)
         with _verrou:
-            etat = charger()
-            etat["derniere_analyse"] = time.time()
-            ps = [etat["pieces"][s]["p_long"] for s in PIECES if "p_long" in etat["pieces"].get(s, {})]
-            if ps:
-                p = sum(ps) / len(ps)
-                etat["etat_global"] = {"alpha": round(math.sqrt(p), 3), "beta": round(math.sqrt(1 - p), 3), "p_long": round(p, 3)}
-                meilleur = max((etat["pieces"][s] for s in PIECES if "p_long" in etat["pieces"].get(s, {})),
-                               key=lambda a: abs(a["p_long"] - 0.5) + max(0, a["mc"]["kelly"]))
-                etat["focus"] = meilleur["symbole"]
+            if pieces:
+                ouvertes = {p["symbole"] for p in _etat["positions"]}
+                meilleur = max((a for a in pieces if a["symbole"] not in ouvertes), key=_score, default=pieces[0])
+                _etat["focus"] = meilleur["symbole"]
             _sauver()
     finally:
         _analyse["en_cours"] = False

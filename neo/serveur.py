@@ -2069,7 +2069,7 @@ def trading_desk_fermer(ident):
 @app.get("/trading/desk/bougies/<symbole>")
 def trading_desk_bougies(symbole):
     s = _symbole(symbole)
-    if s not in trading_desk.PIECES:
+    if s not in trading_desk.CRYPTOS + trading_desk.liste_actions():
         abort(404)
     try:
         return jsonify(trading_desk.bougies(s, "5m", 144))
@@ -2247,6 +2247,6 @@ def lancer(ouvrir_fenetre=True):
     threading.Thread(target=agents.boucle, daemon=True, args=(
         lambda t: threading.Thread(target=_executer_tache, args=(t,), daemon=True).start(),)).start()
     trading.annonceur = _annoncer_alerte_trading
-    threading.Thread(target=trading.boucle, daemon=True).start()   # Néo Trading : pilote automatique, leçons
+    # L'ancien pilote de Néo Trading (trading.boucle) n'est plus lancé : le Desk IA le remplace (décembre 2026).
     threading.Thread(target=trading_desk.boucle, daemon=True).start()   # le Desk : prix, positions, Fable × Opus
     app.run(host=HOTE, port=PORT, threaded=True)

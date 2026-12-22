@@ -7,7 +7,6 @@
   color: #d9f3ff; font: 12px var(--mono); padding: 8px;
 }
 body.desk-ouvert #desk { display: grid; }
-body.desk-ouvert #app { visibility: hidden; }
 #desk { grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: min-content; gap: 8px; align-content: start; }
 .d-bloc { background: var(--d-fond); border: 1px solid var(--d-bord); border-radius: 9px; position: relative; min-width: 0;
           box-shadow: inset 0 0 30px rgba(95, 216, 255, 0.03); }
@@ -49,7 +48,11 @@ body.desk-ouvert #app { visibility: hidden; }
 .d-badge-simu small { display: block; font-size: 8.5px; letter-spacing: 0.05em; opacity: 0.8; }
 
 /* Bandeau des 12 pièces */
-#d-bandeau { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 0; padding: 6px 4px; }
+#d-bandeau, #d-bandeau-actions { grid-column: 1 / -1; display: grid; grid-template-columns: 74px repeat(12, minmax(0, 1fr));
+  gap: 0; padding: 6px 4px; align-items: center; }
+.d-rubrique { font-size: 10.5px; letter-spacing: 0.12em; color: #bfeaff; padding: 0 8px; line-height: 1.3; }
+.d-rubrique small { display: block; font-size: 9px; letter-spacing: 0.04em; color: #6f8fa3; }
+.d-piece.en-position { box-shadow: inset 0 -2px 0 var(--d-long); }
 .d-piece { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 6px; padding: 2px 8px;
            border-right: 1px solid rgba(95, 216, 255, 0.08); cursor: pointer; border-radius: 6px; }
 .d-piece:hover, .d-piece.focus { background: rgba(95, 216, 255, 0.07); }
@@ -63,7 +66,6 @@ body.desk-ouvert #app { visibility: hidden; }
 #d-compte { grid-column: span 5; padding-bottom: 10px; }
 #d-courbe { grid-column: span 7; }
 #d-courbe canvas { height: 168px; }
-body.desk-ouvert #visite { display: none !important; }
 #d-valeur { font-size: 46px; font-weight: 700; color: var(--d-long); padding: 0 14px; letter-spacing: 0.02em;
             text-shadow: 0 0 22px rgba(47, 227, 160, 0.35); line-height: 1.1; }
 #d-valeur.d-baisse { color: var(--d-short); text-shadow: 0 0 22px rgba(255, 92, 122, 0.35); }
@@ -114,6 +116,19 @@ body.desk-ouvert #visite { display: none !important; }
 .d-trace-ligne.coeur .qui { color: var(--d-core); } .d-trace-ligne.exec .qui { color: var(--d-long); }
 .d-trace-ligne:last-child .texte::after { content: "▌"; animation: clignote-simu 1s infinite; color: var(--d-long); }
 
+/* Fantômes + leçons */
+#d-fantomes, #d-lecons { grid-column: span 6; }
+.d-liste { max-height: 190px; overflow-y: auto; padding: 0 12px 10px; }
+.d-mini-ligne { display: grid; grid-template-columns: 92px 60px 1fr auto; gap: 10px; padding: 4px 0; font-size: 11.5px;
+                border-bottom: 1px solid rgba(95, 216, 255, 0.06); align-items: baseline; }
+.d-mini-ligne.lecon { grid-template-columns: 92px 60px 1fr; color: #cfe9f6; line-height: 1.45; }
+.d-verdict { padding: 7px 10px; margin-bottom: 6px; border-radius: 6px; background: rgba(169, 139, 255, 0.08);
+             border: 1px solid rgba(169, 139, 255, 0.25); font-size: 11.5px; line-height: 1.5; }
+#d-classes { font-size: 10.5px; }
+#d-reglages label.case { flex-direction: row; align-items: center; gap: 8px; grid-column: 1 / -1; }
+#d-reglages label.case input { width: auto; }
+#d-reglages label.large { grid-column: 1 / -1; }
+
 /* Réglages */
 #d-reglages { position: fixed; top: 74px; right: 18px; width: 380px; z-index: 70; padding: 12px 14px; display: none;
               background: rgba(6, 14, 24, 0.97); border: 1px solid rgba(95, 216, 255, 0.35); border-radius: 10px;
@@ -128,7 +143,8 @@ body.desk-ouvert #visite { display: none !important; }
 @media (max-width: 1200px) {
   #d-compte, #d-courbe, .d-prix, #d-fills, #d-trace { grid-column: 1 / -1; }
   #d-circuit, #d-proba, #d-mc { grid-column: 1 / -1; }
-  #d-bandeau { grid-template-columns: repeat(6, minmax(0, 1fr)); row-gap: 6px; }
+  #d-bandeau, #d-bandeau-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 6px; }
+  #d-fantomes, #d-lecons { grid-column: 1 / -1; }
   .d-nom h1 { font-size: 18px; }
   #d-tete { flex-wrap: wrap; }
 }
