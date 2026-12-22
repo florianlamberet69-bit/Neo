@@ -130,13 +130,14 @@
           <label>Score mini d'Opus<input type="number" data-r="seuil_verif" min="0.5" max="0.99" step="0.01"></label>
           <label>Monte-Carlo mini (part gagnante)<input type="number" data-r="seuil_mc" min="0.3" max="0.9" step="0.01"></label>
           <label>Décisions de Fable max / jour<input type="number" data-r="appels_max_jour" min="0" max="200" step="1"></label>
-          <label>Pause entre décisions (min)<input type="number" data-r="pause_min" min="5" max="720" step="5"></label>
+          <label>Tour de routine toutes les (min)<input type="number" data-r="pause_min" min="5" max="720" step="5"></label>
           <label>Durée max crypto (heures)<input type="number" data-r="duree_max_h" min="1" max="168" step="1"></label>
           <label>Durée max action (jours)<input type="number" data-r="duree_max_jours_actions" min="1" max="90" step="1"></label>
           <label>Perte max si stop touché (part du compte)<input type="number" data-r="risque_par_operation" min="0.002" max="0.05" step="0.001"></label>
           <label>Recul max avant mises réduites (part)<input type="number" data-r="recul_max" min="0.05" max="0.5" step="0.01"></label>
           <label class="case"><input type="checkbox" data-c="stop_suiveur"> Stop suiveur (protège les gains)</label>
           <label class="case"><input type="checkbox" data-c="actions_actives"> Acheter aussi des actions</label>
+          <label class="case"><input type="checkbox" data-c="veille_web"> Chercher les actualités sur le web (Sonnet)</label>
           <label class="large">Actions suivies (symboles Yahoo, séparés par des virgules — ex. AAPL, MC.PA)<input type="text" id="d-actions"></label>
           <label>Capital de départ ($)<input type="number" id="d-capital" min="100" step="100"></label>
         </div>

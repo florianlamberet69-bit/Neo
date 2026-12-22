@@ -38,6 +38,12 @@ FICHIER = config.DOSSIER_DATA / "desk.json"
 DECIDEUR = "claude-fable-5-2"           # le plus puissant d'Anthropic
 VERIFICATEUR = "claude-opus-5-5"
 RAPIDE = "claude-haiku-5-5"             # les leçons après chaque opération
+DOCUMENTALISTE = "claude-sonnet-5-5"    # cherche les actualités sur le web avant que Fable décide
+NB_CANDIDATS = 5                        # Fable ne voit que les 5 meilleurs actifs selon le moteur
+NB_VEILLE = 3                           # ... dont les 3 premiers sont recherchés sur le web
+VEILLE_DUREE = 3 * 3600                 # une recherche reste valable 3 h
+REVOIR_APRES = 3 * 3600                 # un actif déjà soumis à Fable ne redéclenche pas tout seul avant 3 h
+PAUSE_OCCASION = 5 * 60                 # nouvelle occasion : on n'attend que 5 min depuis la dernière décision
 CRYPTOS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT", "AVAXUSDT",
            "LINKUSDT", "SUIUSDT", "LTCUSDT", "BNBUSDT", "ADAUSDT", "ZECUSDT"]
 PIECES = CRYPTOS                         # (ancien nom)
@@ -60,7 +66,7 @@ REGLAGES = {
     "seuil_mc": 0.4,         # part minimale de trajectoires gagnantes (Monte-Carlo)
     "positions_max": 4,
     "appels_max_jour": 24,   # décisions de Fable au maximum par jour (c'est lui qui coûte)
-    "pause_min": 20,         # minutes au moins entre deux décisions automatiques
+    "pause_min": 60,         # minutes entre deux tours « de routine » (une nouvelle occasion n'attend que 5 min)
     "duree_max_h": 24,       # une position crypto est fermée au bout de ce temps
     "duree_max_jours_actions": 15,
     "stop_suiveur": True,    # stop remonté au prix d'entrée puis qui suit le prix
@@ -68,6 +74,7 @@ REGLAGES = {
     "recul_max": 0.15,       # les mises rétrécissent à mesure que le compte s'approche de -15 % depuis son sommet
     "actions_actives": True,
     "actions": list(ACTIONS_DEFAUT),
+    "veille_web": True,      # recherche des actualités sur le web avant chaque décision
 }
 BORNES = {"capital_depart": (100, 10_000_000), "levier_max": (1, 20), "kelly_fraction": (0.1, 1),
           "mise_max": (0.02, 0.5), "seuil_verif": (0.5, 0.99), "seuil_mc": (0.3, 0.9), "positions_max": (1, 10),
@@ -96,7 +103,8 @@ def _neuf(capital=None):
             "focus": "BTCUSDT", "sommet": capital, "pire_recul": 0.0, "appels": {"jour": "", "n": 0, "cout": 0.0},
             "derniere_decision": 0, "derniere_analyse": 0, "derniere_analyse_actions": 0, "etat_global": None,
             "calibration": {"t": 0, "crypto": {}, "action": {}},
-            "apprentissage": {"crypto": {}, "action": {}}, "ombres": [], "ombres_closes": [], "lecons": [], "version": 3}
+            "apprentissage": {"crypto": {}, "action": {}}, "ombres": [], "ombres_closes": [], "lecons": [], "veille": {}, "vus": {},
+            "version": 4}
 
 
 def charger():
@@ -117,6 +125,10 @@ def charger():
                         _etat["reglages"]["seuil_verif"] = 0.6
                     _etat["reglages"]["positions_max"] = max(4, _etat["reglages"].get("positions_max", 4))
                     _etat["version"] = 3
+                if version < 4:                  # décisions sur occasion : 60 min entre deux tours « de routine »
+                    if _etat["reglages"].get("pause_min") == 20:
+                        _etat["reglages"]["pause_min"] = 60
+                    _etat["version"] = 4
             except (OSError, ValueError):
                 _etat = _neuf()
         return _etat
@@ -729,8 +741,11 @@ SCHEMA_VERIF = {"type": "object", "additionalProperties": False, "required": ["a
 
 def _cout(modele, u):
     prix = config.MODELES.get(modele, config.MODELES[DECIDEUR])["prix"]
+    outils = getattr(u, "server_tool_use", None)
+    recherches = (getattr(outils, "web_search_requests", 0) or 0) if outils else 0
     return ((u.input_tokens or 0) * prix[0] + (u.output_tokens or 0) * prix[1]
-            + (getattr(u, "cache_read_input_tokens", 0) or 0) * prix[2]) / 1e6
+            + (getattr(u, "cache_read_input_tokens", 0) or 0) * prix[2]
+            + (getattr(u, "cache_creation_input_tokens", 0) or 0) * prix[0] * 2) / 1e6 + recherches * 0.01
 
 
 def _ajouter_cout(cout):
@@ -743,7 +758,8 @@ def _ajouter_cout(cout):
 def _appeler(modele, consigne, message, schema, effort):
     client = anthropic.Anthropic()
     reponse = client.beta.messages.create(
-        model=modele, max_tokens=16000, system=consigne, messages=[{"role": "user", "content": message}],
+        model=modele, max_tokens=16000, messages=[{"role": "user", "content": message}],
+        system=[{"type": "text", "text": consigne, "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
         output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
         betas=["server-side-fallback-2026-07-01"], fallbacks="default")
     servi = reponse.model if reponse.model in config.MODELES else modele
@@ -753,6 +769,82 @@ def _appeler(modele, consigne, message, schema, effort):
         raise RuntimeError("l'IA a refusé de répondre")
     texte = next(b.text for b in reponse.content if getattr(b, "type", "") == "text")
     return json.loads(texte), reponse.model
+
+
+SCHEMA_VEILLE = {"type": "object", "additionalProperties": False, "required": ["actifs", "macro"],
+                 "properties": {"actifs": {"type": "array", "items": {
+                     "type": "object", "additionalProperties": False,
+                     "required": ["symbole", "actualite", "prochain_evenement", "risque_evenement"],
+                     "properties": {"symbole": {"type": "string"}, "actualite": {"type": "string"},
+                                    "prochain_evenement": {"type": "string"}, "risque_evenement": {"type": "boolean"}}}},
+                     "macro": {"type": "string"}}}
+CONSIGNE_VEILLE = (
+    "Tu es le documentaliste d'un desk de trading. Utilise OBLIGATOIREMENT l'outil web_search (au moins une recherche par actif, plus une pour le calendrier macro) ; ne réponds jamais de mémoire. Pour chaque actif demandé, cherche : 1) les nouvelles "
+    "des 72 dernières heures qui peuvent faire bouger son prix (résultats, prévisions, rachats, procès, régulateur, "
+    "piratage, ETF, déblocage de jetons, mise à jour du réseau…) ; 2) la date du prochain événement important "
+    "(publication de résultats pour une action ; déblocage, vote ou mise à jour pour une crypto). Puis, dans « macro », "
+    "les annonces économiques des 48 prochaines heures (inflation, emploi, Fed, BCE) et leur heure. Sois factuel et "
+    "daté, 2 phrases maximum par actif, en français. risque_evenement = true si un événement majeur tombe dans les "
+    "3 prochains jours. N'invente rien : si tu ne trouves rien, écris « rien de notable ». Recopie le symbole exact.")
+
+
+def _veille(etat, candidats):
+    """Sonnet cherche les actualités des meilleurs candidats (et le calendrier macro), gardées 3 h."""
+    maintenant = time.time()
+    veille = etat.setdefault("veille", {})
+    a_chercher = [a for a in candidats[:NB_VEILLE]
+                  if maintenant - veille.get(a["symbole"], {}).get("t", 0) > VEILLE_DUREE]
+    macro_vieille = maintenant - veille.get("_macro", {}).get("t", 0) > VEILLE_DUREE
+    if not a_chercher and not macro_vieille:
+        return
+    noms = "\n".join(f"- {a['symbole']} ({a.get('nom') or court(a['symbole'])}, "
+                     f"{'crypto' if a['classe'] == 'crypto' else 'action'})" for a in a_chercher) or "- aucun (macro seulement)"
+    message = [{"role": "user", "content": f"Date : {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}.\nActifs :\n{noms}"}]
+    client = anthropic.Anthropic(timeout=240)
+    _tracer("veille", "recherche les actualités : " + (", ".join(court(a["symbole"]) for a in a_chercher) or "calendrier macro"))
+    for _ in range(4):                                   # « pause_turn » : la recherche continue côté serveur
+        reponse = client.messages.create(
+            model=DOCUMENTALISTE, max_tokens=8000, system=CONSIGNE_VEILLE, messages=message,
+            tools=[{"type": "web_search_20260209", "name": "web_search", "max_uses": 2 + 2 * len(a_chercher)}],
+            output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA_VEILLE}})
+        consommation.enregistrer(DOCUMENTALISTE, reponse.usage)
+        _ajouter_cout(_cout(DOCUMENTALISTE, reponse.usage))
+        if reponse.stop_reason != "pause_turn":
+            break
+        message = message[:1] + [{"role": "assistant", "content": reponse.content}]
+    texte = "".join(b.text for b in reponse.content if getattr(b, "type", "") == "text")
+    try:
+        trouve = json.loads(texte[texte.index("{"):texte.rindex("}") + 1])
+    except ValueError:
+        _tracer("veille", "réponse illisible, on décide sans les actualités")
+        return
+    with _verrou:
+        for x in trouve.get("actifs", []):
+            sym = next((a["symbole"] for a in a_chercher
+                        if x["symbole"].upper().replace("/", "") in (a["symbole"], court(a["symbole"]))), None)
+            if sym:
+                veille[sym] = {"t": maintenant, "actualite": x["actualite"], "evenement": x["prochain_evenement"],
+                               "risque": bool(x["risque_evenement"])}
+                _tracer("veille", f"{court(sym)}{' ⚠' if x['risque_evenement'] else ''} : {x['actualite']} "
+                                  f"· prochain événement : {x['prochain_evenement']}")
+        if trouve.get("macro"):
+            veille["_macro"] = {"t": maintenant, "texte": trouve["macro"]}
+            _tracer("veille", f"macro : {trouve['macro']}")
+        for k in [k for k, v in veille.items() if maintenant - v.get("t", 0) > 86400]:
+            del veille[k]
+
+
+def _veille_texte(etat, candidats):
+    v = etat.get("veille", {})
+    lignes = []
+    for a in candidats:
+        x = v.get(a["symbole"])
+        if x:
+            lignes.append(f"- {a['symbole']}{' [ÉVÉNEMENT PROCHE]' if x['risque'] else ''} (il y a "
+                          f"{(time.time() - x['t']) / 3600:.1f} h) : {x['actualite']} Prochain événement : {x['evenement']}")
+    if v.get("_macro"):
+        lignes.append(f"- Macro (48 h) : {v['_macro']['texte']}")
+    return "\n".join(lignes)
 
 
 def _tirer_lecon(fill):
@@ -841,7 +933,7 @@ def _exposition(etat):
     return "; ".join(morceaux) or "rien d'engagé"
 
 
-def _contexte(etat, pieces):
+def _contexte(etat, pieces, candidats=None):
     r = etat["reglages"]
     pos = "\n".join(f"- {p['symbole']} {p['sens']} {p['levier']}x entrée {p['entree']:.6g}, actuel {p.get('prix', 0):.6g}, "
                     f"résultat {_pnl(p, p.get('prix', p['entree'])):+.2f} $" for p in etat["positions"]) or "aucune"
@@ -849,9 +941,11 @@ def _contexte(etat, pieces):
                       for f in etat["fills"][-10:]) or "aucune"
     lecons = "\n".join(f"- {l['texte']}" for l in etat["lecons"][-6:]) or "aucune"
     gagnes = sum(f["gain"] > 0 for f in etat["fills"])
-    cryptos = [a for a in pieces if a["classe"] == "crypto"]
-    actions = [a for a in pieces if a["classe"] == "action"]
-    btc = next((a for a in cryptos if a["symbole"] == "BTCUSDT"), None)
+    btc = next((a for a in pieces if a["symbole"] == "BTCUSDT"), None)
+    montres = candidats[:NB_CANDIDATS] if candidats else pieces
+    cryptos = [a for a in montres if a["classe"] == "crypto"]
+    actions = [a for a in montres if a["classe"] == "action"]
+    ecartes = [court(a["symbole"]) for a in pieces if a not in montres]
     regime = (f"Régime du marché crypto : BTC P(long)={btc['p_long']:.2f}, {btc['details'].get('volatilite', '')}. "
               "Les autres cryptos suivent souvent le bitcoin.\n") if btc else ""
     texte = (f"Date : {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}. Compte simulé : {valeur(etat):,.2f} $ "
@@ -863,9 +957,17 @@ def _contexte(etat, pieces):
              "Chaque signal brut est entre -1 et +1 ; P(long) les combine avec des poids CALIBRÉS sur l'historique "
              "(un signal « lu à l'envers » a annoncé l'inverse de ce qui s'est passé ces dernières semaines).\n"
              f"Poids crypto : {_poids_texte('crypto', etat)}\nPoids actions : {_poids_texte('action', etat)}\n"
-             f"{regime}\nCRYPTOS (horizon 12 h) :\n" + "\n".join(_ligne(a) for a in cryptos))
+             f"{regime}")
+    if ecartes:
+        texte += (f"\nLe moteur a présélectionné les {len(montres)} meilleurs actifs sur {len(pieces)} ; écartés (signaux "
+                  f"trop faibles, déjà en position ou Bourse fermée) : {', '.join(ecartes)}.\n")
+    if cryptos:
+        texte += "\nCRYPTOS (horizon 12 h) :\n" + "\n".join(_ligne(a) for a in cryptos)
     if actions:
         texte += "\n\nACTIONS (horizon 10 jours de Bourse) :\n" + "\n".join(_ligne(a) for a in actions)
+    infos = _veille_texte(etat, montres)
+    if infos:
+        texte += ("\n\nACTUALITÉS ET CALENDRIER (recherche web, à croiser avec les chiffres) :\n" + infos)
     return _esp(texte)
 
 
@@ -887,7 +989,10 @@ METHODE = """MÉTHODE DE RAISONNEMENT (formules du trading quantitatif actuel) :
    (perte au stop ≤ un % du compte), réduit en cas de recul du compte et si plusieurs positions font le même pari.
    Le levier n'améliore pas l'espérance : il ne fait que rapprocher la liquidation. Stop au-delà du bruit normal
    (≈ 2 à 4 fois l'amplitude moyenne), objectif d'au moins 1,5 R.
-6. Pré-mortem : avant de conclure, imagine la raison la plus probable pour laquelle l'opération échouerait."""
+6. Événements : une publication de résultats sous 3 jours, ou une annonce macro majeure (inflation, Fed) sous 24 h,
+   peut faire sauter le prix au-delà du stop (écart d'ouverture) : le Monte-Carlo ne le voit pas. N'ouvre alors que
+   si l'événement fait partie du pari, sinon attends. Une nouvelle déjà connue est en général déjà dans le prix.
+7. Pré-mortem : avant de conclure, imagine la raison la plus probable pour laquelle l'opération échouerait."""
 
 CONSIGNE_DECIDEUR = (
     "Tu es le décideur d'un desk de trading en simulation (argent fictif, prix réels) : cryptos (long ou short, levier "
@@ -981,20 +1086,39 @@ def decider(force=False):
                              f"{meilleur['beta']:.2f}|S⟩ · Monte-Carlo {meilleur['mc']['p']:.0%} · Kelly {meilleur['mc']['kelly']:+.3f}")
             r = etat["reglages"]
             _jour(etat)
-            assez_net = any(_score(a) > 0 and a["mc"]["kelly"] > 0 and abs(a["p_long"] - 0.5) >= 0.08 for a in candidats)
+            nets = [a for a in candidats if _score(a) > 0 and a["mc"]["kelly"] > 0 and abs(a["p_long"] - 0.5) >= 0.08]
+            vus = etat.setdefault("vus", {})
+            nouvelles = [a for a in nets[:NB_CANDIDATS] if time.time() - vus.get(a["symbole"], 0) > REVOIR_APRES]
+            depuis = time.time() - etat["derniere_decision"]
             if not force:
                 motif = ("Nombre maximal de positions atteint." if len(etat["positions"]) >= r["positions_max"] else
-                         "Rien d'assez net : on attend." if not assez_net else
+                         "Rien d'assez net : on attend." if not nets else
                          "Quota de décisions du jour atteint." if etat["appels"]["n"] >= r["appels_max_jour"] else
-                         "Pause entre deux décisions." if time.time() - etat["derniere_decision"] < r["pause_min"] * 60 else None)
+                         None if nouvelles and depuis >= PAUSE_OCCASION else
+                         None if depuis >= r["pause_min"] * 60 else
+                         "Pause entre deux décisions.")
                 if motif:
                     _sauver()
                     return {"ok": True, "message": motif}
+            if nouvelles and not force:
+                _tracer("coeur", "nouvelle occasion : " + ", ".join(court(a["symbole"]) for a in nouvelles))
             etat["appels"]["n"] += 1
             etat["derniere_decision"] = time.time()
-            contexte = _contexte(etat, pieces)
+            choix = (nets + [a for a in candidats if _score(a) > 0 and a not in nets])[:NB_CANDIDATS] or candidats[:NB_CANDIDATS]
+            for a in choix:
+                vus[a["symbole"]] = time.time()
+            for k in [k for k, t in vus.items() if time.time() - t > 86400]:
+                del vus[k]
             _sauver()
-        _tracer("fable", f"analyse {len(pieces)} actifs…")
+        if r.get("veille_web", True):
+            try:
+                _veille(etat, choix)
+            except Exception as e:
+                _tracer("veille", f"recherche impossible ({e}) : on décide sans")
+        with _verrou:
+            contexte = _contexte(charger(), pieces, choix)
+            _sauver()
+        _tracer("fable", f"étudie les {len(choix)} meilleurs actifs sur {len(pieces)}…")
         decision, modele_d = _appeler(DECIDEUR, CONSIGNE_DECIDEUR, contexte, SCHEMA_DECISION, "medium")
         nom_d = config.MODELES.get(modele_d, {}).get("nom", modele_d)
         if decision["action"] != "ouvrir":
@@ -1125,6 +1249,7 @@ def vue():
                 "ombres": {"en_cours": len(etat["ombres"]), "n": len(o), "gagnes": sum(x["gain"] > 0 for x in o),
                            "total": round(sum(x["gain"] for x in o), 2), "dernieres": o[-8:][::-1]},
                 "bourses": {"newyork": extras.ouvert("AAPL"), "paris": extras.ouvert("MC.PA")},
+                "veille": etat.get("veille", {}),
                 "brier": ({"n": len(b), "fable": round(sum(x["fable"] for x in b) / len(b), 3),
                            "mc": round(sum(x["mc"] for x in b) / len(b), 3)} if (b := etat.get("brier")) else None)}
 
@@ -1136,7 +1261,7 @@ def modifier_reglages(d):
             if k == "actif":
                 r["actif"] = bool(v)
                 _tracer("coeur", "desk démarré" if v else "desk en pause")
-            elif k in ("stop_suiveur", "actions_actives"):
+            elif k in ("stop_suiveur", "actions_actives", "veille_web"):
                 r[k] = bool(v)
             elif k == "actions":
                 liste = [s.strip().upper() for s in (v.split(",") if isinstance(v, str) else v or [])]
@@ -1197,8 +1322,9 @@ def resume_texte():
 
 
 def boucle():
-    """Fil de fond : prix et positions toutes les 15 s ; analyse toutes les 2 min quand le desk tourne (les signaux
-    ne coûtent rien ; les IA ne sont appelées que si un candidat est assez net) ; calibration une fois par jour."""
+    """Fil de fond : prix et positions toutes les 15 s ; signaux recalculés chaque minute quand le desk tourne
+    (gratuit) ; les IA ne sont appelées que pour une nouvelle occasion (5 min après la dernière décision au plus tôt)
+    ou toutes les « pause_min » minutes si des candidats restent nets ; calibration une fois par jour."""
     dernier_scan = dernier_actions = 0
     while True:
         try:
@@ -1210,7 +1336,7 @@ def boucle():
             r = etat["reglages"]
             if time.time() - etat["calibration"].get("t", 0) > 86400 and not _analyse["calibration"]:
                 threading.Thread(target=calibrer, daemon=True).start()
-            if r["actif"] and time.time() - dernier_scan > 120 and not _analyse["en_cours"]:
+            if r["actif"] and time.time() - dernier_scan > 60 and not _analyse["en_cours"]:
                 dernier_scan = time.time()
                 threading.Thread(target=decider, daemon=True).start()
             elif not r["actif"] and time.time() - etat["derniere_analyse"] > 600 and not _analyse["en_cours"]:
