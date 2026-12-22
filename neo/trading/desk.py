@@ -805,7 +805,7 @@ def _veille(etat, candidats):
     for _ in range(4):                                   # « pause_turn » : la recherche continue côté serveur
         reponse = client.messages.create(
             model=DOCUMENTALISTE, max_tokens=8000, system=CONSIGNE_VEILLE, messages=message,
-            tools=[{"type": "web_search_20260209", "name": "web_search", "max_uses": 2 + 2 * len(a_chercher)}],
+            tools=[{"type": "web_search_20260209", "name": "web_search", "max_uses": 14}],
             output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA_VEILLE}})
         consommation.enregistrer(DOCUMENTALISTE, reponse.usage)
         _ajouter_cout(_cout(DOCUMENTALISTE, reponse.usage))
