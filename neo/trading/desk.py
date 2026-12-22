@@ -96,7 +96,7 @@ def _neuf(capital=None):
             "focus": "BTCUSDT", "sommet": capital, "pire_recul": 0.0, "appels": {"jour": "", "n": 0, "cout": 0.0},
             "derniere_decision": 0, "derniere_analyse": 0, "derniere_analyse_actions": 0, "etat_global": None,
             "calibration": {"t": 0, "crypto": {}, "action": {}},
-            "apprentissage": {"crypto": {}, "action": {}}, "ombres": [], "ombres_closes": [], "lecons": [], "version": 2}
+            "apprentissage": {"crypto": {}, "action": {}}, "ombres": [], "ombres_closes": [], "lecons": [], "version": 3}
 
 
 def charger():
@@ -105,17 +105,18 @@ def charger():
         if _etat is None:
             try:
                 _etat = json.loads(FICHIER.read_text(encoding="utf-8"))
+                version = _etat.get("version", 1)              # lue avant que _neuf() n'ajoute « version »
                 for k, v in _neuf().items():
                     _etat.setdefault(k, v)
                 for k, v in REGLAGES.items():
                     _etat["reglages"].setdefault(k, v)
                 for p in _etat["positions"] + _etat["fills"]:
                     p.setdefault("classe", classe(p["symbole"]))
-                if _etat.get("version", 1) < 2:                # 0,8 bloquait toutes les opérations
+                if version < 3:              # 0,8 bloquait toutes les opérations
                     if _etat["reglages"].get("seuil_verif") == 0.8:
                         _etat["reglages"]["seuil_verif"] = 0.6
                     _etat["reglages"]["positions_max"] = max(4, _etat["reglages"].get("positions_max", 4))
-                    _etat["version"] = 2
+                    _etat["version"] = 3
             except (OSError, ValueError):
                 _etat = _neuf()
         return _etat
