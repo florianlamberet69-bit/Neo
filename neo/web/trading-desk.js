@@ -56,6 +56,11 @@
     simulation: ["Simulation", "Tout se passe avec de l'argent fictif, mais aux vrais prix du marché. Tu apprends et testes sans rien risquer."],
     desk_cout: ["Coût des IA", "Décisions prises aujourd'hui (les deux desks ensemble) sur le maximum autorisé, et ce qu'elles ont coûté : Fable, Opus, la recherche web de Sonnet et les leçons de Haiku."],
     desk_desks: ["Deux desks, un compte", "Le desk CRYPTOS (24 h/24, hausse ou baisse, levier possible) et le desk BOURSE (actions et ETF en achat seul ; futures d'indices et de matières premières en achat ou en vente, sans levier) décident en parallèle, chacun avec son duo Fable + Opus, sur le même argent. Les actifs sont vérifiés en continu (gratuit) ; les IA ne sont appelées que pour une vraie occasion."],
+    desk_positions: ["Positions ouvertes", "Toutes les positions des trois desks. La jauge va du stop (perte maximale prévue, à gauche) à l'objectif (à droite) ; le point = le prix actuel, le trait blanc = le prix d'entrée. Les positions du desk tendance sont regroupées : clique sur la ligne pour les voir."],
+    desk_repartition: ["Où est l'argent", "La valeur du compte découpée : l'argent libre (cash), ce qui est engagé par chaque desk (mise + résultat en cours). Dessous : combien est parié à la hausse et à la baisse."],
+    desk_risque: ["Risque aux stops", "Ce que le compte perdrait, depuis les prix actuels, si TOUS les stops des desks IA étaient touchés en même temps (le pire cas prévu). Le desk tendance n'a qu'un stop de catastrophe à 35 % : il n'est pas compté."],
+    desk_exposition: ["Exposition", "Montant total parié à la hausse (▲) et à la baisse (▼), tous desks confondus. « Net » = hausse − baisse, en part du compte : un chiffre proche de 0 veut dire que les paris se compensent."],
+    desk_graphe: ["Le graphique", "Choisis l'unité de temps (une bougie = 5 min, 15 min, 1 h, 4 h ou 1 jour) et les indicateurs. Molette = zoom, glisser = remonter dans le temps, double-clic = revenir au présent. Survole une bougie pour lire son ouverture, ses plus haut / plus bas, sa clôture et son volume. MM = moyenne mobile ; Bollinger = l'enveloppe des variations habituelles ; RSI > 70 = surachat, < 30 = survente ; MACD = l'élan (histogramme vert = l'élan monte)."],
     desk_jauge: ["Stop → objectif", "Où en est le prix entre le stop (à gauche, la perte maximale prévue) et l'objectif (à droite). Le trait blanc = le prix d'entrée. 🛡 = le stop a été remonté (stop suiveur) : la position ne peut plus perdre, ou presque."],
     desk_fil: ["Fil des décisions", "Chaque carte = un tour d'un desk : la recherche d'actualités, la proposition de Fable, l'avis d'Opus et le résultat. Clique sur une carte pour lire tout le raisonnement."],
     desk_coeur: ["Le cœur « quantique »", "Une mise en scène de l'actif étudié : à gauche Fable (les ondes s'agitent quand il réfléchit), au centre la flèche penche vers LONG (hausse) ou SHORT/ÉVITER (baisse) selon la probabilité, à droite Opus et l'orbite des actifs de la même famille (vert = penche à la hausse, rouge = à la baisse). Rien de quantique : c'est une image de la probabilité calculée par le moteur."],
@@ -120,9 +125,17 @@
 
       <section class="d-onglet" id="o-bord">
         <div id="b-kpi" class="d-bloc"></div>
-        <div id="b-desks" data-aide="desk_desks"></div>
-        ${bloc("d-courbe", "Courbe du capital", "", "<canvas></canvas>")}
-        ${bloc("b-fil", "Fil des décisions", "desk_fil", '<div id="b-fil-liste"></div>')}
+        <div id="b-desks"></div>
+        <div id="b-gauche">
+          ${bloc("b-positions", "Positions ouvertes", "desk_positions", '<div id="b-positions-corps"></div>')}
+          ${bloc("d-courbe", "Courbe du capital", "", "<canvas></canvas>")}
+          ${bloc("b-fil", "Fil des décisions", "desk_fil", '<div id="b-fil-liste"></div>')}
+        </div>
+        <div id="b-droite">
+          ${bloc("b-repartition", "Où est l'argent", "desk_repartition", '<div id="b-repartition-corps"></div>')}
+          ${bloc("b-climat", "Climat du marché", "desk_macro", '<div id="b-climat-corps"></div>')}
+          ${bloc("b-avenir", "À venir", "", '<div id="b-avenir-corps"></div>')}
+        </div>
       </section>
 
       <section class="d-onglet" id="o-analyse">
@@ -138,7 +151,7 @@
             <div class="d-etiquette" id="d-et-coeur"></div>
             <div class="d-etiquette" id="d-et-opus"></div>
           </div>
-          ${bloc("a-prix", "Prix", "", "<canvas></canvas>", "d-prix")}
+          ${bloc("a-prix", "Prix", "desk_graphe", '<div id="g-outils"></div><div id="g-ohlc"></div><canvas></canvas>', "d-prix")}
           ${bloc("a-verdict", "Le verdict du moteur", "desk_verdict", '<div id="a-verdict-corps"></div>')}
           ${bloc("a-signaux", "Ce qui pousse le prix · signaux pondérés", "desk_signaux", '<div id="a-signaux-corps"></div>')}
           ${bloc("a-mc", "Monte-Carlo · 80 avenirs simulés", "desk_mc", '<canvas></canvas><div id="a-mc-texte"></div>')}
@@ -201,6 +214,7 @@
           <button class="d-bouton" id="d-fermer-reglages" type="button">Fermer</button></div>
       </div>`;
     document.body.appendChild(zone);
+    setTimeout(brancherGraphe, 0);
 
     el("d-onglets").onclick = (e) => { const b = e.target.closest("[data-onglet]"); if (b) choisirOnglet(b.dataset.onglet); };
     el("d-marche").onclick = async () => {
@@ -249,6 +263,9 @@
       }
       const ep = e.target.closest("[data-episode]");
       if (ep) { const k = ep.dataset.episode; ouverts.has(k) ? ouverts.delete(k) : ouverts.add(k); return rendreFil(); }
+      if (e.target.closest("#b-groupe-tendance")) { tendanceOuverte = !tendanceOuverte; return rendreBord(); }
+      const ol = e.target.closest("[data-onglet-lien]");
+      if (ol) return choisirOnglet(ol.dataset.ongletLien);
       const an = e.target.closest("[data-annuler]");
       if (an) {
         e.stopPropagation();
@@ -279,7 +296,7 @@
       const bt = e.target.closest("[data-bilan]");
       if (bt) { const k = bt.dataset.bilan; bilansOuverts.has(k) ? bilansOuverts.delete(k) : bilansOuverts.add(k); return rendreConseil(); }
       const s = e.target.closest("[data-sel]");
-      if (s) { sel = s.dataset.sel; localStorage.setItem("desk-sel", sel); choisirOnglet("analyse"); }
+      if (s) { sel = s.dataset.sel; localStorage.setItem("desk-sel", sel); G.recul = 0; G.n = 120; choisirOnglet("analyse"); }
     });
   }
 
@@ -386,82 +403,163 @@
     reglages();
   }
 
+  const minuitLocal = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
+  const prochainUTC = (h, m) => { const d = new Date(); d.setUTCHours(h, m, 0, 0); if (d < new Date()) d.setUTCDate(d.getUTCDate() + 1); return d.getTime() / 1000; };
+  const dans = (t) => { const s = t - Date.now() / 1000; return s <= 60 ? "maintenant" : "dans " + duree(s); };
+  const val = (x, dec = 0) => `<span class="${x >= 0 ? "d-hausse" : "d-baisse"}">${signe(x, dec)}</span>`;
+  const risqueStop = (p) => Math.max(0, p.notionnel * (p.sens === "long" ? (p.prix || p.entree) - p.sl : p.sl - (p.prix || p.entree)) / (p.prix || p.entree));
+
+  function etatCourt(d, r) {
+    if (d.en_cours) return ["analyse", "Fable et Opus analysent…"];
+    if (!r.actif) return ["pause", "en pause"];
+    const t = d.balayage ? d.balayage.texte.split(" · ").slice(-1)[0] : "";
+    const m = t.match(/dans (\d+) min/);
+    if (/appel de Fable/.test(t)) return ["analyse", "Fable décide…"];
+    if (/maximal de positions/.test(t)) return ["plein", "complet : plus de place"];
+    if (/Bourses fermées/.test(t)) return ["pause", "marchés fermés"];
+    if (/quota/.test(t)) return ["pause", "quota du jour atteint"];
+    if (/rien d'assez net/.test(t)) return ["veille", "aucun signal net : il surveille"];
+    if (/nouvelle occasion/.test(t)) return ["veille", "occasion repérée · Fable " + (m ? "dans " + m[1] + " min" : "bientôt")];
+    if (m) return ["veille", "il surveille · prochain avis de Fable ≤ " + m[1] + " min"];
+    return ["veille", t || "premier passage…"];
+  }
+
   function rendreBord() {
-    const c = D.compte, r = D.reglages, perf = c.valeur - c.depart, b = D.bourses;
+    const c = D.compte, r = D.reglages, perf = c.valeur - c.depart, P = D.positions;
+    const ia = P.filter((p) => !p.tendance), td = P.filter((p) => p.tendance);
+    const debutJour = minuitLocal(), pj = D.courbe.find((x) => x[0] >= debutJour) || D.courbe[0];
+    const jour = pj ? c.valeur - pj[1] : 0;
+    const hausse = P.filter((p) => p.sens === "long").reduce((a, p) => a + p.notionnel, 0);
+    const baisse = P.filter((p) => p.sens !== "long").reduce((a, p) => a + p.notionnel, 0);
+    const risque = ia.reduce((a, p) => a + risqueStop(p), 0);
+    const realise = c.par_classe.crypto.total + c.par_classe.action.total + ((c.par_classe.tendance || {}).total || 0);
     el("b-kpi").innerHTML = `
       <div class="k grand"><small>VALEUR DU COMPTE</small><b class="${perf < 0 ? "d-baisse" : "d-hausse"}">${dollars(c.valeur)}</b>
-        <span class="${perf >= 0 ? "d-hausse" : "d-baisse"}">${signe(perf)} (${(perf / c.depart * 100).toFixed(2)} %) depuis le départ</span></div>
-      <div class="k"><small>EN COURS</small><b class="${c.ouvert >= 0 ? "d-hausse" : "d-baisse"}">${signe(c.ouvert)}</b><span>${D.positions.length} position${D.positions.length > 1 ? "s" : ""} ouverte${D.positions.length > 1 ? "s" : ""}</span></div>
-      <div class="k"><small>CASH DISPONIBLE</small><b>${dollars(c.cash, 0)}</b><span>${pct(c.cash / c.valeur)} du compte</span></div>
-      <div class="k"><small>OPÉRATIONS FINIES</small><b>${c.operations}</b><span>${c.reussite == null ? "pas encore de bilan" : pct(c.reussite) + " gagnantes"}</span></div>
-      <div class="k" data-aide="desk_cout"><small>IA AUJOURD'HUI</small><b>${dollars(D.appels.cout, 2)}</b><span>${D.appels.n}/${r.appels_max_jour} décisions</span></div>
-      <div class="k"><small>BOURSES</small><b style="font-size:14px"><span class="${b.newyork[0] ? "d-hausse" : "d-gris"}" title="${esc(b.newyork[1])}">● New York</span><br><span class="${b.paris[0] ? "d-hausse" : "d-gris"}" title="${esc(b.paris[1])}">● Paris</span></b><span>cryptos : 24 h/24</span></div>`;
+        <span>${val(perf, 2)} (${(perf / c.depart * 100).toFixed(2)} %) depuis le départ (${dollars(c.depart, 0)})</span></div>
+      <div class="k"><small>AUJOURD'HUI</small><b class="${jour >= 0 ? "d-hausse" : "d-baisse"}">${signe(jour)}</b><span>${(jour / (c.valeur - jour) * 100).toFixed(2)} % depuis minuit</span></div>
+      <div class="k"><small>EN COURS</small><b class="${c.ouvert >= 0 ? "d-hausse" : "d-baisse"}">${signe(c.ouvert)}</b><span>${P.length} position${P.length > 1 ? "s" : ""} · cash ${pct(c.cash / c.valeur)}</span></div>
+      <div class="k" data-aide="desk_exposition"><small>EXPOSITION</small><b><span class="d-hausse">▲${dollars(hausse, 0)}</span> <span class="d-baisse">▼${dollars(baisse, 0)}</span></b>
+        <span>net ${((hausse - baisse) / c.valeur * 100).toFixed(0)} % du compte</span></div>
+      <div class="k" data-aide="desk_risque"><small>RISQUE AUX STOPS</small><b class="${risque > 0 ? "d-baisse" : ""}">${risque > 0 ? "−" + dollars(risque, 0) : "aucun"}</b>
+        <span>${pct(risque / c.valeur, 1)} du compte au pire</span></div>
+      <div class="k"><small>OPÉRATIONS FINIES</small><b>${c.operations}</b><span>${c.gagnes} gagnée${c.gagnes > 1 ? "s" : ""} · ${c.perdus} perdue${c.perdus > 1 ? "s" : ""} · ${val(realise)}</span></div>
+      <div class="k" data-aide="desk_cout"><small>IA AUJOURD'HUI</small><b>${dollars(D.appels.cout, 2)}</b><span>${D.appels.n}/${r.appels_max_jour} décisions</span></div>`;
+
+    // ---- les trois desks, même présentation
     const eps = episodes();
-    el("b-desks").innerHTML = [["crypto", "DESK CRYPTOS", "24 h/24 · hausse ou baisse · levier"], ["action", "DESK BOURSE", "actions · ETF · futures & matières premières"]].map(([cl, titre, sous]) => {
-      const d = (D.desks || {})[cl] || {}, pos = D.positions.filter((p) => p.classe === cl);
-      const cands = (D.classement?.liste || []).filter((x) => x.classe === cl && x.code !== "position").slice(0, 5);
-      const dernier = eps.find((e) => e.desk === cl);
-      const etat = d.en_cours ? "analyse en cours…" : !r.actif ? "desk en pause" : d.balayage ? d.balayage.texte.split(" · ").slice(-1)[0] : "premier balayage…";
-      return `<div class="d-bloc d-carte-desk ${cl}${d.en_cours ? " actif" : ""}">
-        <div class="d-carte-tete"><b>${d.en_cours ? "◉" : r.actif ? "●" : "○"} ${titre}</b><span class="d-gris">${sous}</span>
-          <span class="d-droite">${pos.length}/${r.positions_max} positions</span></div>
-        <div class="d-etat">${esc(etat)}${d.balayage && !d.en_cours ? ` <span class="d-gris">· vérifié à ${heure(d.balayage.t)}</span>` : ""}</div>
-        <div class="d-sous-titre">Positions ouvertes</div>
-        ${pos.map(lignePosition).join("") || `<div class="d-vide">Aucune position : le desk attend une occasion avec une espérance positive.</div>`}
-        <div class="d-sous-titre">Meilleurs candidats <span class="d-gris">(clique pour analyser)</span></div>
-        <div class="d-cands">${cands.map((x) => `<div class="d-cand ${x.code}" data-sel="${x.symbole}" title="${esc(x.statut)}">
-          <b>${esc(libelle(x))}</b><span class="${x.sens === "long" ? "d-hausse" : "d-baisse"}">${x.sens === "long" ? "▲" : "▼"} ${pct(x.mc)}</span><small>${esc(x.statut)}</small></div>`).join("") || `<div class="d-vide">—</div>`}</div>
-        <div class="d-sous-titre">Dernière décision</div>
-        ${dernier ? carteEpisode(dernier, true) : `<div class="d-vide">Pas encore de décision aujourd'hui.</div>`}
+    const tuile = (cl, nom, sous, coul) => {
+      const d = (D.desks || {})[cl] || {}, pos = ia.filter((p) => p.classe === cl), [code, etat] = etatCourt(d, r);
+      const latent = pos.reduce((a, p) => a + gainPos(p), 0), res = c.par_classe[cl] || { total: 0, n: 0 };
+      const auj = eps.filter((e) => e.desk === cl && !e.evenement && e.t >= debutJour).length;
+      const cands = (D.classement?.liste || []).filter((x) => x.classe === cl && x.code !== "position" && x.code !== "ferme" && x.code !== "faible").slice(0, 4);
+      const der = eps.find((e) => e.desk === cl && !e.evenement), rd = der ? resumeEpisode(der) : null;
+      return `<div class="d-bloc b-desk ${cl}" style="--c:${coul}">
+        <div class="b-desk-tete"><i class="b-pt ${code}"></i><b>${nom}</b><span class="d-gris">${sous}</span></div>
+        <div class="b-desk-etat" title="${esc(d.balayage?.texte || "")}">${esc(etat)}${d.balayage ? ` <span class="d-gris">· ${heure(d.balayage.t)}</span>` : ""}</div>
+        <div class="b-chiffres"><div><small>positions</small><b>${pos.length}/${r.positions_max}</b></div><div><small>en cours</small><b>${val(latent)}</b></div>
+          <div><small>réalisé</small><b>${val(res.total)}</b></div><div><small>décisions auj.</small><b>${auj}</b></div></div>
+        <div class="b-ligne"><small>À l'étude</small>${cands.map((x) => `<span class="b-cand ${x.code}" data-sel="${x.symbole}" title="${esc(x.statut)}">${esc(libelle(x))} <span class="${x.sens === "long" ? "d-hausse" : "d-baisse"}">${x.sens === "long" ? "▲" : "▼"}${pct(x.mc)}</span></span>`).join("") || '<span class="d-gris">rien de net pour l\'instant</span>'}</div>
+        <div class="b-ligne"><small>Dernier tour</small>${rd ? `<span class="b-der ${rd.etat}">${heure(der.t)} · ${rd.titre.replace(/<[^>]+>/g, "")} → ${rd.resultat.replace(/<[^>]+>/g, "")}${rd.note != null ? ` · Opus ${rd.note.toFixed(2)}` : ""}</span>` : '<span class="d-gris">aucun aujourd\'hui</span>'}</div>
       </div>`;
-    }).join("");
-    el("b-desks").insertAdjacentHTML("beforeend", carteTendance());
-    el("d-courbe-info").innerHTML = c.pire_recul < 0 ? `pire recul <span class="d-baisse">${signe(c.pire_recul, 0)}</span> · sommet ${dollars(c.sommet, 0)}` : "";
+    };
+    const T = D.tendance || {}, resT = c.par_classe.tendance || { total: 0 };
+    const latT = td.reduce((a, p) => a + gainPos(p), 0), engT = td.reduce((a, p) => a + p.notionnel, 0);
+    const fortes = Object.entries(T.cibles || {}).sort((a, b) => Math.abs(b[1].tendance) - Math.abs(a[1].tendance)).slice(0, 4);
+    const tuileTendance = `<div class="d-bloc b-desk tendance" style="--c:#ffd479" data-aide="desk_tendance">
+        <div class="b-desk-tete"><i class="b-pt ${r.tendance_active ? "veille" : "pause"}"></i><b>DESK TENDANCE</b><span class="d-gris">sans IA · ${D.tendance_jours} jours · ${pct(r.tendance_part)} du compte</span></div>
+        <div class="b-desk-etat">${!r.tendance_active ? "arrêté" : T.t ? `rééquilibré à ${heure(T.t)} · prochain ${dans(prochainUTC(0, 5))}` : "premier rééquilibrage imminent"}</div>
+        <div class="b-chiffres"><div><small>positions</small><b>${td.length} <span class="d-gris" style="font-size:11px">${td.filter((p) => p.sens === "long").length}▲ ${td.filter((p) => p.sens !== "long").length}▼</span></b></div>
+          <div><small>en cours</small><b>${val(latT)}</b></div><div><small>réalisé</small><b>${val(resT.total)}</b></div><div><small>engagé</small><b>${dollars(engT, 0)}</b></div></div>
+        <div class="b-ligne"><small>Plus fortes tendances</small>${fortes.map(([sym, x]) => `<span class="b-cand" data-sel="${sym}">${esc(court(sym))} <span class="${x.tendance >= 0 ? "d-hausse" : "d-baisse"}">${x.tendance >= 0 ? "▲" : "▼"}${Math.abs(x.tendance * 100).toFixed(0)} %</span></span>`).join("") || '<span class="d-gris">—</span>'}</div>
+        <div class="b-ligne"><small>Règle</small><span class="d-gris">chaque crypto dans le sens de sa tendance sur ${D.tendance_jours} j, taille selon son agitation</span></div>
+      </div>`;
+    el("b-desks").innerHTML = tuile("crypto", "DESK CRYPTOS", "Fable + Opus · 24 h/24 · levier", "#ff9d6c")
+      + tuile("action", "DESK BOURSE", "Fable + Opus · actions, ETF, futures", "#c3b1ff") + tuileTendance;
+
+    rendrePositions(ia, td);
+    rendreRepartition(P, c);
+    rendreClimat();
+    rendreAvenir();
+    el("d-courbe-info").innerHTML = `sommet ${dollars(c.sommet, 0)}` + (c.pire_recul < 0 ? ` · pire recul <span class="d-baisse">${signe(c.pire_recul, 0)}</span>` : "");
     rendreFil(eps);
     dessinerCourbe();
   }
 
-  function carteTendance() {
-    const r = D.reglages, T = D.tendance || {}, pos = D.positions.filter((p) => p.tendance);
-    const res = (D.compte.par_classe.tendance || { total: 0, n: 0 });
-    const latent = pos.reduce((a, p) => a + gainPos(p), 0), engage = pos.reduce((a, p) => a + p.notionnel, 0);
-    const cibles = Object.entries(T.cibles || {}).sort((a, b) => Math.abs(b[1].poids) - Math.abs(a[1].poids));
-    const lignes = cibles.map(([sym, c]) => {
-      const p = pos.find((x) => x.symbole === sym), g = p ? gainPos(p) : null;
-      return `<div class="t-ligne" data-sel="${sym}"><b>${esc(court(sym))}</b>
-        <span class="${c.tendance >= 0 ? "d-hausse" : "d-baisse"}">${c.tendance >= 0 ? "▲" : "▼"} ${(c.tendance * 100).toFixed(1)} %</span>
-        <span class="d-gris">${Math.round(c.vol * 100)} %/an</span>
-        <span>${p ? `${p.sens === "long" ? "achat" : "vente"} ${dollars(p.notionnel, 0)}` : '<span class="d-gris">—</span>'}</span>
-        <span class="${g == null ? "d-gris" : g >= 0 ? "d-hausse" : "d-baisse"}">${g == null ? "" : signe(g, 0)}</span></div>`;
-    }).join("");
-    return `<div class="d-bloc d-carte-desk tendance" data-aide="desk_tendance">
-      <div class="d-carte-tete"><b>${r.tendance_active ? "●" : "○"} DESK TENDANCE</b><span class="d-gris">sans IA · ${D.tendance_jours} jours · hausse ou baisse · rééquilibré chaque jour</span>
-        <span class="d-droite">${r.tendance_active ? `budget ${pct(r.tendance_part)} du compte` : "arrêté"}</span></div>
-      <div class="d-etat">${!r.tendance_active ? "Desk arrêté (réglages ⚙)." : T.t ? `Rééquilibré le ${jourHeure(T.t)} · engagé ${dollars(engage, 0)} · en cours <span class="${latent >= 0 ? "d-hausse" : "d-baisse"}">${signe(latent, 0)}</span> · opérations finies <span class="${res.total >= 0 ? "d-hausse" : "d-baisse"}">${signe(res.total, 0)}</span>` : "Premier rééquilibrage dans moins d'une minute…"}</div>
-      ${lignes ? `<div class="t-table"><div class="t-ligne t-tete"><span>Crypto</span><span>Tendance ${D.tendance_jours} j</span><span>Agitation</span><span>Position</span><span>En cours</span></div>${lignes}</div>` : ""}
-    </div>`;
+  let tendanceOuverte = false;
+  function rendrePositions(ia, td) {
+    const ligne = (p) => {
+      const g = gainPos(p), px = p.prix || p.entree;
+      const v = (x) => p.sens === "long" ? (x - p.sl) / ((p.tp - p.sl) || 1) : (p.sl - x) / ((p.sl - p.tp) || 1);
+      const ici = Math.max(0, Math.min(1, v(px))), entree = Math.max(0, Math.min(1, v(p.entree)));
+      const desk = p.tendance ? "tendance" : p.classe;
+      return `<div class="b-pos" data-sel="${p.symbole}" title="${esc(p.raison)}">
+        <span><i style="color:${couleur(p)}">●</i> <b>${esc(libelle(p))}</b></span>
+        <span class="d-tag ${desk}">${desk === "action" ? "bourse" : desk === "crypto" ? "crypto" : "tendance"}</span>
+        <span class="${p.sens === "long" ? "d-hausse" : "d-baisse"}">${sensTxt(p)}</span>
+        <span>${dollars(p.notionnel, 0)}</span>
+        <span class="d-gris">${prixTxt(p.entree)} → <span style="color:#e9fbff">${prixTxt(px)}</span></span>
+        <span><b class="${g >= 0 ? "d-hausse" : "d-baisse"}">${signe(g)}</b> <small class="d-gris">${(g / p.marge * 100).toFixed(1)} %</small></span>
+        ${p.tendance ? `<span class="d-gris">${esc((p.raison || "").split(",")[0])}</span>` : `<span class="d-jauge" data-aide="desk_jauge"><span class="d-j-sl">${p.suiveur ? "🛡" : ""}${prixTxt(p.sl)}</span>
+          <span class="d-j-barre"><i class="d-j-entree" style="left:${entree * 100}%"></i><i class="d-j-prix ${g >= 0 ? "haut" : "bas"}" style="left:${ici * 100}%"></i></span>
+          <span class="d-j-tp">${prixTxt(p.tp)}</span></span>`}
+        <span class="d-gris">${duree(Date.now() / 1000 - p.ouvert_le)}</span>
+        <span>${p.tendance ? "" : `<button data-fermer="${p.id}" title="Fermer maintenant">✕</button>`}</span></div>`;
+    };
+    const latT = td.reduce((a, p) => a + gainPos(p), 0), engT = td.reduce((a, p) => a + p.notionnel, 0);
+    el("b-positions-info").textContent = `${ia.length + td.length} ouvertes`;
+    el("b-positions-corps").innerHTML = (ia.length + td.length ? `<div class="b-pos b-pos-tete"><span>Actif</span><span>Desk</span><span>Sens</span><span>Taille</span>
+        <span>Entrée → prix</span><span>Résultat</span><span>Stop → objectif</span><span>Depuis</span><span></span></div>` : "")
+      + (ia.map(ligne).join("") || `<div class="d-vide">Aucune position des desks IA : ils attendent une occasion avec une espérance positive.</div>`)
+      + (td.length ? `<div class="b-pos b-groupe" id="b-groupe-tendance"><span><i style="color:#ffd479">●</i> <b>${td.length} cryptos</b></span><span class="d-tag tendance">tendance</span>
+          <span><span class="d-hausse">${td.filter((p) => p.sens === "long").length}▲</span> <span class="d-baisse">${td.filter((p) => p.sens !== "long").length}▼</span></span>
+          <span>${dollars(engT, 0)}</span><span class="d-gris">rééquilibré chaque jour</span><span><b class="${latT >= 0 ? "d-hausse" : "d-baisse"}">${signe(latT)}</b></span>
+          <span class="d-gris">${tendanceOuverte ? "▴ replier" : "▾ voir les " + td.length}</span><span></span><span></span></div>`
+          + (tendanceOuverte ? td.sort((a, b) => gainPos(a) - gainPos(b)).map(ligne).join("") : "") : "");
   }
 
-  function lignePosition(p) {
-    const g = gainPos(p), px = p.prix || p.entree;
-    // jauge : 0 = stop, 1 = objectif (dans le sens de la position)
-    const v = (x) => p.sens === "long" ? (x - p.sl) / ((p.tp - p.sl) || 1) : (p.sl - x) / ((p.sl - p.tp) || 1);
-    const ici = Math.max(0, Math.min(1, v(px))), entree = Math.max(0, Math.min(1, v(p.entree)));
-    return `<div class="d-pos" data-sel="${p.symbole}" title="${esc(p.raison)}">
-      <div class="d-pos-l1"><span style="color:${couleur(p)}">●</span> <b>${esc(libelle(p))}</b>
-        <span class="${p.sens === "long" ? "d-hausse" : "d-baisse"}">${sensTxt(p)}</span>
-        <span class="d-gris">${quantite(p)} ${p.classe === "action" ? (p.symbole.endsWith("=F") ? "unités" : "part" + (p.notionnel / p.entree >= 2 ? "s" : "")) : esc(court(p.symbole))} · depuis ${duree(Date.now() / 1000 - p.ouvert_le)}</span>
-        <span class="d-droite"><b class="${g >= 0 ? "d-hausse" : "d-baisse"}">${signe(g)}</b> <span class="d-gris">(${(g / p.marge * 100).toFixed(1)} %)</span>
-        <button data-fermer="${p.id}" title="Fermer maintenant">✕</button></span></div>
-      <div class="d-jauge" data-aide="desk_jauge"><span class="d-j-sl">${p.suiveur ? "🛡 " : ""}stop ${prixTxt(p.sl)}</span>
-        <div class="d-j-barre"><i class="d-j-entree" style="left:${entree * 100}%"></i><i class="d-j-prix ${g >= 0 ? "haut" : "bas"}" style="left:${ici * 100}%"></i></div>
-        <span class="d-j-tp">objectif ${prixTxt(p.tp)}</span></div></div>`;
+  function rendreRepartition(P, c) {
+    const part = (f) => P.filter(f).reduce((a, p) => a + p.marge + gainPos(p), 0);
+    const morceaux = [["Cash libre", Math.max(0, c.cash), "#3d5a6c"], ["Desk cryptos", part((p) => !p.tendance && p.classe === "crypto"), "#ff9d6c"],
+      ["Desk bourse", part((p) => !p.tendance && p.classe === "action"), "#c3b1ff"], ["Desk tendance", part((p) => p.tendance), "#ffd479"]];
+    const tot = morceaux.reduce((a, m) => a + Math.max(0, m[1]), 0) || 1;
+    const hausse = P.filter((p) => p.sens === "long").reduce((a, p) => a + p.notionnel, 0), baisse = P.filter((p) => p.sens !== "long").reduce((a, p) => a + p.notionnel, 0);
+    const hb = hausse + baisse || 1;
+    el("b-repartition-corps").innerHTML = `<div class="b-barre">${morceaux.map((m) => `<i style="width:${Math.max(0, m[1]) / tot * 100}%;background:${m[2]}" title="${m[0]}"></i>`).join("")}</div>
+      ${morceaux.map((m) => `<div class="b-leg"><i style="background:${m[2]}"></i><span>${m[0]}</span><b>${dollars(m[1], 0)}</b><span class="d-gris">${pct(m[1] / tot)}</span></div>`).join("")}
+      <div class="d-sous-titre">Paris à la hausse / à la baisse</div>
+      <div class="b-barre"><i style="width:${hausse / hb * 100}%;background:var(--d-long)"></i><i style="width:${baisse / hb * 100}%;background:var(--d-short)"></i></div>
+      <div class="b-leg2"><span class="d-hausse">▲ ${dollars(hausse, 0)}</span><span class="d-baisse">▼ ${dollars(baisse, 0)}</span></div>`;
+  }
+
+  function rendreClimat() {
+    const m = D.macro || {}, L = m.liste || [];
+    const pick = ["^GSPC", "^NDX", "^FCHI", "^VIX", "^TNX", "DX-Y.NYB", "GC=F", "CL=F"].map((s) => L.find((x) => x.symbole === s)).filter(Boolean);
+    const vix = L.find((x) => x.symbole === "^VIX"), spx = L.find((x) => x.symbole === "^GSPC");
+    const humeur = vix ? (vix.prix < 15 ? ["calme", "d-hausse"] : vix.prix < 20 ? ["normal", ""] : vix.prix < 30 ? ["nerveux", "d-baisse"] : ["panique", "d-baisse"]) : null;
+    el("b-climat-info").innerHTML = m.t ? `<span class="b-lien" data-onglet-lien="marches">détails →</span>` : "";
+    el("b-climat-corps").innerHTML = pick.length ? `${humeur ? `<div class="b-humeur">Marché <b class="${humeur[1]}">${humeur[0]}</b> (VIX ${vix.prix.toFixed(1)})${spx ? ` · S&P 500 ${spx.moy50 >= 0 ? '<span class="d-hausse">au-dessus</span>' : '<span class="d-baisse">en dessous</span>'} de sa moyenne 50 j` : ""}</div>` : ""}
+      <div class="b-climat">${pick.map((x) => `<div><span>${esc(x.nom.replace(/ \((future|ETF|peur)\)/, ""))}</span><b>${x.symbole === "^TNX" ? x.prix.toFixed(2) + " %" : prixTxt(x.prix).replace("$", "")}</b>${val0(x.j1)}</div>`).join("")}</div>`
+      : `<div class="d-vide">Premier relevé dans quelques minutes…</div>`;
+  }
+  const val0 = (x) => `<span class="${x >= 0 ? "d-hausse" : "d-baisse"}">${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)} %</span>`;
+
+  function rendreAvenir() {
+    const r = D.reglages, cs = D.conseil || {}, b = D.bourses, items = [];
+    const bilanFait = cs.dernier && cs.dernier >= minuitLocal();
+    items.push(["🧠", "Bilan du soir (Fable × Opus)", cs.en_cours ? "en cours…" : r.conseil_actif === false ? "désactivé" : (bilanFait ? `fait à ${heure(cs.dernier)} · prochain ` : "") + dans(prochainUTC(21, 30)), "conseil"]);
+    if (r.tendance_active) items.push(["↻", "Rééquilibrage du desk tendance", dans(prochainUTC(0, 5)), null]);
+    items.push(["🏛", "Bourse de New York", (b.newyork[0] ? "ouverte" : "fermée") + " — " + b.newyork[1], null]);
+    items.push(["🏛", "Bourse de Paris", (b.paris[0] ? "ouverte" : "fermée") + " — " + b.paris[1], null]);
+    const macro = (D.veille || {})._macro;
+    if (macro && macro.texte) items.push(["📅", "Calendrier économique", macro.texte.length > 170 ? macro.texte.slice(0, 170) + "…" : macro.texte, "marches"]);
+    if ((cs.consignes || []).length) items.push(["📌", `${cs.consignes.length} consigne(s) du conseil en vigueur`, cs.consignes[0].slice(0, 110) + (cs.consignes[0].length > 110 ? "…" : ""), "conseil"]);
+    el("b-avenir-corps").innerHTML = items.map(([i, t, d, lien]) => `<div class="b-avenir"${lien ? ` data-onglet-lien="${lien}"` : ""}><span>${i}</span><div><b>${esc(t)}</b><p>${esc(d)}</p></div></div>`).join("");
   }
 
   function rendreFil(eps) {
     eps = eps || episodes();
     el("b-fil-info").textContent = eps.length ? `${eps.filter((e) => !e.evenement).length} tours récents` : "";
-    el("b-fil-liste").innerHTML = eps.slice(0, 40).map((e) => carteEpisode(e)).join("")
+    el("b-fil-liste").innerHTML = eps.slice(0, 25).map((e) => carteEpisode(e)).join("")
       || `<div class="d-vide">Rien encore : démarre le desk, ou clique sur ⚡ Décider.</div>`;
   }
 
@@ -505,7 +603,7 @@
     // le prix
     const zp = el("a-prix");
     zp.dataset.sym = sel;
-    el("a-prix-info").textContent = (f.classe === "action" ? "bougies 1 h" : "bougies 5 min") + (pos ? " · entrée, stop et objectif de la position" : mc ? " · stop et objectif que proposerait le moteur" : "");
+    el("a-prix-info").textContent = pos && !pos.tendance ? "entrée, stop et objectif de la position" : pos ? "position du desk tendance (pas de stop serré)" : mc ? "stop et objectif que proposerait le moteur" : "";
     zp.querySelector(".d-titre").firstChild.textContent = "Prix · " + (f.classe === "action" ? libelle(f) : court(sel) + "-PERP") + " ";
     chargerBougies(sel);
 
@@ -762,13 +860,219 @@
     el("d-cout-info").textContent = `Aujourd'hui : ${D.appels.n} décision(s) sur ${r.appels_max_jour}, coût des IA ≈ ${dollars(D.appels.cout, 3)}.`;
   }
 
-  function chargerBougies(sym) {
-    const cache = bougiesCache[sym];
-    if (cache && Date.now() - cache.t < 60000) return;
-    bougiesCache[sym] = { t: Date.now(), donnees: cache?.donnees };
-    fetch("/trading/desk/bougies/" + encodeURIComponent(sym)).then((r) => r.json()).then((d) => {
-      if (Array.isArray(d)) { bougiesCache[sym].donnees = d; if (onglet === "analyse") dessinerPrix(el("a-prix")); }
+  // ------------------------------------------------------------------ le graphique des prix ----------------
+  const UNITES = [["5m", "5 min"], ["15m", "15 min"], ["1h", "1 h"], ["4h", "4 h"], ["1d", "1 jour"]];
+  const INDICS = [["mm20", "MM 20", "#e9fbff"], ["mm50", "MM 50", "#ffd479"], ["mm200", "MM 200", "#c3b1ff"], ["boll", "Bollinger", "#5fd8ff"],
+                  ["vol", "Volume", "#6f8fa3"], ["rsi", "RSI", "#ff9d6c"], ["macd", "MACD", "#2fe3a0"]];
+  const G = { unite: JSON.parse(localStorage.getItem("desk-unite") || "{}"), ind: new Set(JSON.parse(localStorage.getItem("desk-indics") || '["mm20","mm50","vol","rsi","macd"]')),
+              n: 120, recul: 0, survol: null, glisse: null };
+  const uniteDe = (sym) => G.unite[piece(sym).classe || "crypto"] || (piece(sym).classe === "action" ? "1h" : "15m");
+
+  function outilsGraphe(sym) {
+    const u = uniteDe(sym), cl = piece(sym).classe;
+    el("g-outils").innerHTML = `<div class="g-groupe">${UNITES.filter(([k]) => !(k === "5m" && cl === "action")).map(([k, n]) => `<button class="g-b${k === u ? " actif" : ""}" data-unite="${k}">${n}</button>`).join("")}</div>
+      <div class="g-groupe">${INDICS.map(([k, n, c]) => `<button class="g-b${G.ind.has(k) ? " actif" : ""}" data-indic="${k}" style="--c:${c}">${n}</button>`).join("")}</div>`;
+  }
+
+  function chargerBougies(sym, force = false) {
+    const u = uniteDe(sym), cle = sym + "|" + u, cache = bougiesCache[cle];
+    if (!force && cache && Date.now() - cache.t < (u === "5m" || u === "15m" ? 30000 : 120000)) return;
+    bougiesCache[cle] = { t: Date.now(), donnees: cache?.donnees };
+    fetch("/trading/desk/bougies/" + encodeURIComponent(sym) + "?i=" + u).then((r) => r.json()).then((d) => {
+      if (Array.isArray(d)) { bougiesCache[cle].donnees = d; if (onglet === "analyse" && sel === sym) dessinerPrix(el("a-prix")); }
     }).catch(() => {});
+  }
+
+  // indicateurs (calculés sur toute la série, puis on n'en montre qu'une fenêtre)
+  const mm = (v, n) => v.map((_, i) => i < n - 1 ? null : v.slice(i - n + 1, i + 1).reduce((a, x) => a + x, 0) / n);
+  const mme = (v, n) => { const k = 2 / (n + 1), r = []; v.forEach((x, i) => r.push(i ? x * k + r[i - 1] * (1 - k) : x)); return r; };
+  function calculs(b) {
+    const c = b.map((x) => x.c), m20 = mm(c, 20);
+    const ec = c.map((_, i) => i < 19 ? null : Math.sqrt(c.slice(i - 19, i + 1).reduce((a, x) => a + (x - m20[i]) ** 2, 0) / 20));
+    const rsi = [null]; let mh = 0, mb = 0;
+    for (let i = 1; i < c.length; i++) {
+      const d = c[i] - c[i - 1], h = Math.max(d, 0), ba = Math.max(-d, 0);
+      if (i <= 14) { mh += h / 14; mb += ba / 14; rsi.push(i < 14 ? null : mb ? 100 - 100 / (1 + mh / mb) : 100); continue; }
+      mh = (mh * 13 + h) / 14; mb = (mb * 13 + ba) / 14; rsi.push(mb ? 100 - 100 / (1 + mh / mb) : 100);
+    }
+    const e12 = mme(c, 12), e26 = mme(c, 26), macd = c.map((_, i) => e12[i] - e26[i]), sig = mme(macd, 9);
+    return { mm20: m20, mm50: mm(c, 50), mm200: mm(c, 200), haut: m20.map((m, i) => m == null ? null : m + 2 * ec[i]),
+             bas: m20.map((m, i) => m == null ? null : m - 2 * ec[i]), rsi, macd: macd.map((x, i) => i < 26 ? null : x),
+             sig: sig.map((x, i) => i < 34 ? null : x), volmm: mm(b.map((x) => x.v), 20) };
+  }
+
+  function dateCourte(t, u) {
+    const d = new Date(t * 1000);
+    return u === "1d" ? d.toLocaleDateString("fr-FR", { day: "2-digit", month: "short" })
+      : u === "4h" ? d.toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit" }) + "h"
+      : d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  }
+
+  function dessinerPrix(zone) {
+    const sym = zone.dataset.sym, u = uniteDe(sym), tout = bougiesCache[sym + "|" + u]?.donnees;
+    if (!el("g-outils").dataset.sym || el("g-outils").dataset.sym !== sym + u + [...G.ind].join()) { outilsGraphe(sym); el("g-outils").dataset.sym = sym + u + [...G.ind].join(); }
+    const { ctx, l, h } = toile(zone.querySelector("canvas"));
+    if (!tout || tout.length < 5) { ctx.fillStyle = COUL.gris; ctx.font = "12px Consolas"; ctx.fillText("Chargement des bougies…", 14, h / 2); el("g-ohlc").innerHTML = ""; return; }
+    const K = calculs(tout);
+    G.n = Math.max(20, Math.min(tout.length, G.n)); G.recul = Math.max(0, Math.min(tout.length - G.n, G.recul));
+    const i0 = tout.length - G.n - G.recul, i1 = tout.length - G.recul, b = tout.slice(i0, i1);
+    const pos = D.positions.find((p) => p.symbole === sym), f = piece(sym), der = tout[tout.length - 1].c;
+    // niveaux : ceux de la position (desks IA), sinon ceux que proposerait le moteur ; jamais les bornes « de catastrophe » du desk tendance
+    let niveaux = null;
+    if (pos && !pos.tendance) niveaux = { tp: pos.tp, sl: pos.sl, entree: pos.entree, propose: false };
+    else if (pos) niveaux = { entree: pos.entree, propose: false };
+    else if (f.mc) niveaux = f.sens === "long" ? { tp: der * (1 + f.mc.tp), sl: der * (1 - f.mc.sl), propose: true }
+                                              : { tp: der * (1 - f.mc.tp), sl: der * (1 + f.mc.sl), propose: true };
+    // panneaux
+    const avecRSI = G.ind.has("rsi"), avecMACD = G.ind.has("macd"), axeT = 18;
+    const hRSI = avecRSI ? 62 : 0, hMACD = avecMACD ? 70 : 0;
+    const basPrix = h - axeT - hRSI - hMACD - 6, droite = l - 74, pas = droite / b.length;
+    let mn = Math.min(...b.map((x) => x.l)), mx = Math.max(...b.map((x) => x.h));
+    const ecart = mx - mn || mx * 0.01;
+    const dedans = (v) => v != null && v > mn - ecart * 0.6 && v < mx + ecart * 0.6;    // un niveau trop loin n'écrase pas les bougies
+    if (niveaux) ["tp", "sl", "entree"].forEach((k) => { if (dedans(niveaux[k])) { mn = Math.min(mn, niveaux[k]); mx = Math.max(mx, niveaux[k]); } });
+    if (G.ind.has("boll")) b.forEach((_, j) => { const i = i0 + j; if (K.haut[i] != null) { mn = Math.min(mn, K.bas[i]); mx = Math.max(mx, K.haut[i]); } });
+    const marge = (mx - mn) * 0.06; mn -= marge; mx += marge;
+    const Y = (v) => 8 + (1 - (v - mn) / ((mx - mn) || 1)) * (basPrix - 8);
+    const X = (j) => j * pas + pas / 2;
+    ctx.font = "10px Consolas";
+    // grille + axe des prix
+    ctx.textAlign = "right";
+    for (let k = 0; k <= 5; k++) {
+      const v = mn + (mx - mn) * k / 5;
+      ctx.strokeStyle = COUL.grille; ctx.beginPath(); ctx.moveTo(0, Y(v)); ctx.lineTo(droite, Y(v)); ctx.stroke();
+      ctx.fillStyle = COUL.gris; ctx.fillText(prixTxt(v).replace("$", ""), l - 4, Y(v) + 3);
+    }
+    // axe du temps
+    ctx.textAlign = "center"; ctx.fillStyle = COUL.gris;
+    const tous = Math.max(1, Math.round(b.length / Math.max(2, Math.floor(droite / 90))));
+    for (let j = Math.ceil(30 / pas); j < b.length; j += tous) {
+      ctx.strokeStyle = COUL.grille; ctx.beginPath(); ctx.moveTo(X(j), 4); ctx.lineTo(X(j), h - axeT); ctx.stroke();
+      ctx.fillText(dateCourte(b[j].t, u), X(j), h - 5);
+    }
+    // zones de gain / perte
+    if (niveaux && niveaux.tp != null) {
+      const e = niveaux.entree ?? der;
+      if (dedans(niveaux.tp)) { ctx.fillStyle = "rgba(47, 227, 160, 0.06)"; ctx.fillRect(0, Math.min(Y(niveaux.tp), Y(e)), droite, Math.abs(Y(niveaux.tp) - Y(e))); }
+      if (dedans(niveaux.sl)) { ctx.fillStyle = "rgba(255, 92, 122, 0.06)"; ctx.fillRect(0, Math.min(Y(niveaux.sl), Y(e)), droite, Math.abs(Y(niveaux.sl) - Y(e))); }
+    }
+    // Bollinger
+    const ligne = (serie, coul, larg = 1.2, tirets = null) => {
+      ctx.strokeStyle = coul; ctx.lineWidth = larg; if (tirets) ctx.setLineDash(tirets); ctx.beginPath(); let debut = true;
+      b.forEach((_, j) => { const v = serie[i0 + j]; if (v == null) return; debut ? ctx.moveTo(X(j), Y(v)) : ctx.lineTo(X(j), Y(v)); debut = false; });
+      ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
+    };
+    if (G.ind.has("boll")) {
+      ctx.fillStyle = "rgba(95, 216, 255, 0.05)"; ctx.beginPath(); let premier = true;
+      b.forEach((_, j) => { const v = K.haut[i0 + j]; if (v == null) return; premier ? ctx.moveTo(X(j), Y(v)) : ctx.lineTo(X(j), Y(v)); premier = false; });
+      for (let j = b.length - 1; j >= 0; j--) { const v = K.bas[i0 + j]; if (v != null) ctx.lineTo(X(j), Y(v)); }
+      ctx.fill(); ligne(K.haut, "rgba(95, 216, 255, 0.55)", 1, [3, 3]); ligne(K.bas, "rgba(95, 216, 255, 0.55)", 1, [3, 3]);
+    }
+    // volume (en bas du panneau des prix)
+    if (G.ind.has("vol")) {
+      const vmax = Math.max(...b.map((x) => x.v)) || 1, hv = (basPrix - 8) * 0.18;
+      b.forEach((x, j) => { ctx.fillStyle = x.c >= x.o ? "rgba(47, 227, 160, 0.22)" : "rgba(255, 92, 122, 0.22)";
+        ctx.fillRect(X(j) - pas * 0.35, basPrix - x.v / vmax * hv, pas * 0.7, x.v / vmax * hv); });
+      ctx.strokeStyle = "rgba(233, 251, 255, 0.35)"; ctx.beginPath(); let d0 = true;
+      b.forEach((_, j) => { const v = K.volmm[i0 + j]; if (v == null) return; const y = basPrix - v / vmax * hv; d0 ? ctx.moveTo(X(j), y) : ctx.lineTo(X(j), y); d0 = false; });
+      ctx.stroke();
+    }
+    // bougies
+    b.forEach((x, j) => {
+      const cx = X(j), haut = x.c >= x.o, larg = Math.max(1, pas * 0.68);
+      ctx.strokeStyle = ctx.fillStyle = haut ? COUL.long : COUL.short;
+      ctx.beginPath(); ctx.moveTo(cx, Y(x.h)); ctx.lineTo(cx, Y(x.l)); ctx.stroke();
+      const y0 = Math.min(Y(x.o), Y(x.c)), hb = Math.max(1, Math.abs(Y(x.o) - Y(x.c)));
+      if (haut && pas > 5) { ctx.fillStyle = "rgba(47, 227, 160, 0.25)"; ctx.fillRect(cx - larg / 2, y0, larg, hb); ctx.strokeRect(cx - larg / 2 + 0.5, y0 + 0.5, larg - 1, hb - 1); }
+      else ctx.fillRect(cx - larg / 2, y0, larg, hb);
+    });
+    // moyennes mobiles
+    if (G.ind.has("mm20")) ligne(K.mm20, "rgba(233, 251, 255, 0.75)");
+    if (G.ind.has("mm50")) ligne(K.mm50, "rgba(255, 212, 121, 0.85)");
+    if (G.ind.has("mm200")) ligne(K.mm200, "rgba(195, 177, 255, 0.85)");
+    // niveaux
+    const etiquette = (v, texte, coul, plein) => {
+      if (!dedans(v) && !plein) return;
+      ctx.setLineDash([4, 4]); ctx.strokeStyle = coul; ctx.beginPath(); ctx.moveTo(0, Y(v)); ctx.lineTo(droite, Y(v)); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = plein ? coul : "rgba(4, 10, 18, 0.92)"; ctx.fillRect(droite + 2, Y(v) - 8, 70, 16); ctx.strokeRect(droite + 2, Y(v) - 8, 70, 16);
+      ctx.fillStyle = plein ? "#04121c" : coul; ctx.textAlign = "center"; ctx.fillText(texte, droite + 37, Y(v) + 4);
+    };
+    if (niveaux) {
+      if (niveaux.entree) etiquette(niveaux.entree, "ENTRÉE", "#e9fbff");
+      if (niveaux.tp != null) etiquette(niveaux.tp, niveaux.propose ? "objectif ?" : "OBJECTIF", COUL.long);
+      if (niveaux.sl != null) etiquette(niveaux.sl, niveaux.propose ? "stop ?" : pos.suiveur ? "STOP 🛡" : "STOP", COUL.short);
+    }
+    if (!G.recul) etiquette(der, prixTxt(der).replace("$", ""), der >= b[0].c ? COUL.long : COUL.short, true);
+    // panneaux RSI et MACD
+    let haut = basPrix + 6;
+    const panneau = (hp, titre) => { ctx.strokeStyle = "rgba(95, 216, 255, 0.14)"; ctx.beginPath(); ctx.moveTo(0, haut); ctx.lineTo(l, haut); ctx.stroke();
+      ctx.fillStyle = COUL.gris; ctx.textAlign = "left"; ctx.fillText(titre, 4, haut + 11); const y0 = haut; haut += hp; return y0; };
+    if (avecRSI) {
+      const y0 = panneau(hRSI, "RSI 14"), YR = (v) => y0 + 4 + (1 - v / 100) * (hRSI - 8);
+      ctx.fillStyle = "rgba(255, 157, 108, 0.06)"; ctx.fillRect(0, YR(70), droite, YR(30) - YR(70));
+      [30, 70].forEach((v) => { ctx.setLineDash([2, 4]); ctx.strokeStyle = "rgba(233, 251, 255, 0.25)"; ctx.beginPath(); ctx.moveTo(0, YR(v)); ctx.lineTo(droite, YR(v)); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = COUL.gris; ctx.textAlign = "right"; ctx.fillText(v, l - 4, YR(v) + 3); });
+      ctx.strokeStyle = "#ff9d6c"; ctx.lineWidth = 1.3; ctx.beginPath(); let d0 = true;
+      b.forEach((_, j) => { const v = K.rsi[i0 + j]; if (v == null) return; d0 ? ctx.moveTo(X(j), YR(v)) : ctx.lineTo(X(j), YR(v)); d0 = false; }); ctx.stroke(); ctx.lineWidth = 1;
+      const rv = K.rsi[i1 - 1]; if (rv != null) { ctx.fillStyle = rv > 70 ? COUL.short : rv < 30 ? COUL.long : "#ff9d6c"; ctx.textAlign = "left"; ctx.fillText(rv.toFixed(0) + (rv > 70 ? " surachat" : rv < 30 ? " survente" : ""), 50, y0 + 11); }
+    }
+    if (avecMACD) {
+      const y0 = panneau(hMACD, "MACD 12/26/9");
+      const vals = b.map((_, j) => [K.macd[i0 + j], K.sig[i0 + j]]).flat().filter((v) => v != null);
+      const am = Math.max(...vals.map(Math.abs), 1e-12), YM = (v) => y0 + hMACD / 2 - v / am * (hMACD / 2 - 6);
+      ctx.strokeStyle = "rgba(233, 251, 255, 0.2)"; ctx.beginPath(); ctx.moveTo(0, YM(0)); ctx.lineTo(droite, YM(0)); ctx.stroke();
+      b.forEach((_, j) => { const m = K.macd[i0 + j], sg = K.sig[i0 + j]; if (m == null || sg == null) return; const hist = m - sg, prec = (K.macd[i0 + j - 1] ?? m) - (K.sig[i0 + j - 1] ?? sg);
+        ctx.fillStyle = hist >= 0 ? (hist >= prec ? "rgba(47, 227, 160, 0.7)" : "rgba(47, 227, 160, 0.35)") : (hist <= prec ? "rgba(255, 92, 122, 0.7)" : "rgba(255, 92, 122, 0.35)");
+        ctx.fillRect(X(j) - pas * 0.3, Math.min(YM(0), YM(hist)), Math.max(1, pas * 0.6), Math.abs(YM(hist) - YM(0))); });
+      ligne2(ctx, b, i0, K.macd, YM, X, "#5fd8ff"); ligne2(ctx, b, i0, K.sig, YM, X, "#ff9d6c");
+    }
+    // survol : réticule + valeurs
+    const j = G.survol != null ? Math.max(0, Math.min(b.length - 1, Math.floor(G.survol.x / pas))) : b.length - 1, x = b[j];
+    if (G.survol) {
+      ctx.strokeStyle = "rgba(233, 251, 255, 0.35)"; ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(X(j), 4); ctx.lineTo(X(j), h - axeT); ctx.stroke();
+      if (G.survol.y < basPrix) { ctx.beginPath(); ctx.moveTo(0, G.survol.y); ctx.lineTo(droite, G.survol.y); ctx.stroke(); ctx.setLineDash([]);
+        const v = mn + (1 - (G.survol.y - 8) / (basPrix - 8)) * (mx - mn);
+        ctx.fillStyle = "#1c3444"; ctx.fillRect(droite + 2, G.survol.y - 8, 70, 16); ctx.fillStyle = "#e9fbff"; ctx.textAlign = "center"; ctx.fillText(prixTxt(v).replace("$", ""), droite + 37, G.survol.y + 4); }
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#1c3444"; const tt = dateCourte(x.t, u === "1d" ? "1d" : "4h") + (u !== "1d" ? " " + new Date(x.t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "");
+      const lt = ctx.measureText(tt).width + 10; ctx.fillRect(X(j) - lt / 2, h - axeT + 1, lt, axeT - 2); ctx.fillStyle = "#e9fbff"; ctx.textAlign = "center"; ctx.fillText(tt, X(j), h - 5);
+    }
+    const varb = (x.c / x.o - 1) * 100, i = i0 + j, fx = (v) => v == null ? "—" : prixTxt(v).replace("$", "");
+    el("g-ohlc").innerHTML = `<span class="d-gris">${new Date(x.t * 1000).toLocaleString("fr-FR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
+      <span>O <b>${fx(x.o)}</b></span><span>H <b>${fx(x.h)}</b></span><span>B <b>${fx(x.l)}</b></span><span>C <b class="${varb >= 0 ? "d-hausse" : "d-baisse"}">${fx(x.c)}</b></span>
+      <span class="${varb >= 0 ? "d-hausse" : "d-baisse"}">${varb >= 0 ? "+" : ""}${varb.toFixed(2)} %</span><span>Vol <b>${x.v >= 1e6 ? (x.v / 1e6).toFixed(2) + " M" : x.v >= 1e3 ? (x.v / 1e3).toFixed(1) + " k" : x.v.toFixed(0)}</b></span>
+      ${G.ind.has("mm20") ? `<span style="color:#e9fbff">MM20 ${fx(K.mm20[i])}</span>` : ""}${G.ind.has("mm50") ? `<span style="color:#ffd479">MM50 ${fx(K.mm50[i])}</span>` : ""}
+      ${G.ind.has("mm200") ? `<span style="color:#c3b1ff">MM200 ${fx(K.mm200[i])}</span>` : ""}${G.ind.has("rsi") && K.rsi[i] != null ? `<span style="color:#ff9d6c">RSI ${K.rsi[i].toFixed(0)}</span>` : ""}
+      ${G.ind.has("macd") && K.macd[i] != null && K.sig[i] != null ? `<span style="color:${K.macd[i] >= K.sig[i] ? "#2fe3a0" : "#ff5c7a"}">MACD ${K.macd[i] >= K.sig[i] ? "▲ élan haussier" : "▼ élan baissier"}</span>` : ""}
+      <span class="d-gris">${b.length} bougies${G.recul ? " · dans le passé (double-clic = présent)" : ""}</span>`;
+    G.geo = { pas, droite, basPrix };
+  }
+  function ligne2(ctx, b, i0, serie, Yf, X, coul) {
+    ctx.strokeStyle = coul; ctx.lineWidth = 1.2; ctx.beginPath(); let d0 = true;
+    b.forEach((_, j) => { const v = serie[i0 + j]; if (v == null) return; d0 ? ctx.moveTo(X(j), Yf(v)) : ctx.lineTo(X(j), Yf(v)); d0 = false; });
+    ctx.stroke(); ctx.lineWidth = 1;
+  }
+
+  function brancherGraphe() {
+    const zone = el("a-prix"), cv = zone.querySelector("canvas");
+    el("g-outils").addEventListener("click", (e) => {
+      const bu = e.target.closest("[data-unite]"), bi = e.target.closest("[data-indic]");
+      if (bu) { const cl = piece(sel).classe || "crypto"; G.unite[cl] = bu.dataset.unite; localStorage.setItem("desk-unite", JSON.stringify(G.unite)); G.recul = 0; G.n = 120; chargerBougies(sel, true); }
+      if (bi) { const k = bi.dataset.indic; G.ind.has(k) ? G.ind.delete(k) : G.ind.add(k); localStorage.setItem("desk-indics", JSON.stringify([...G.ind])); }
+      el("g-outils").dataset.sym = ""; dessinerPrix(zone);
+    });
+    const pt = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    cv.addEventListener("mousemove", (e) => {
+      const p = pt(e);
+      if (G.glisse && G.geo) { const d = Math.round((p.x - G.glisse.x) / G.geo.pas); if (d) { G.recul = Math.max(0, G.recul + d); G.glisse.x = p.x; } }
+      G.survol = G.geo && p.x < G.geo.droite ? p : null; dessinerPrix(zone);
+    });
+    cv.addEventListener("mouseleave", () => { G.survol = null; G.glisse = null; dessinerPrix(zone); });
+    cv.addEventListener("mousedown", (e) => { G.glisse = pt(e); });
+    window.addEventListener("mouseup", () => { G.glisse = null; });
+    cv.addEventListener("wheel", (e) => { e.preventDefault(); G.n = Math.round(G.n * (e.deltaY > 0 ? 1.15 : 0.87)); dessinerPrix(zone); }, { passive: false });
+    cv.addEventListener("dblclick", () => { G.recul = 0; G.n = 120; dessinerPrix(zone); });
   }
 
   // ------------------------------------------------------------------ dessin -------------------------------
@@ -791,15 +1095,18 @@
       return;
     }
     const vs = pts.map((p) => p[1]), mn = Math.min(...vs, D.compte.depart), mx = Math.max(...vs, D.compte.depart), marge = (mx - mn) * 0.1 || 1;
-    const X = (i) => 12 + i / (pts.length - 1) * (l - 70), Y = (v) => 10 + (1 - (v - mn + marge) / (mx - mn + 2 * marge)) * (h - 30);
+    const X = (i) => 12 + i / (pts.length - 1) * (l - 82), Y = (v) => 10 + (1 - (v - mn + marge) / (mx - mn + 2 * marge)) * (h - 30);
     ctx.font = "10px Consolas"; ctx.fillStyle = COUL.gris; ctx.textAlign = "right";
     for (let k = 0; k <= 3; k++) {
       const v = mn - marge + (mx - mn + 2 * marge) * k / 3;
-      ctx.strokeStyle = COUL.grille; ctx.beginPath(); ctx.moveTo(12, Y(v)); ctx.lineTo(l - 58, Y(v)); ctx.stroke();
-      ctx.fillText(v >= 10000 ? (v / 1000).toFixed(1) + "k" : v.toFixed(0), l - 6, Y(v) + 3);
+      ctx.strokeStyle = COUL.grille; ctx.beginPath(); ctx.moveTo(12, Y(v)); ctx.lineTo(l - 70, Y(v)); ctx.stroke();
+      ctx.fillText("$" + Math.round(v).toLocaleString("en-US"), l - 4, Y(v) + 3);
     }
     ctx.setLineDash([2, 5]); ctx.strokeStyle = "rgba(233, 251, 255, 0.35)";
-    ctx.beginPath(); ctx.moveTo(12, Y(D.compte.depart)); ctx.lineTo(l - 58, Y(D.compte.depart)); ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(12, Y(D.compte.depart)); ctx.lineTo(l - 70, Y(D.compte.depart)); ctx.stroke(); ctx.setLineDash([]);
+    const iJour = pts.findIndex((x) => x[0] >= minuitLocal());
+    if (iJour > 0) { ctx.strokeStyle = "rgba(95, 216, 255, 0.25)"; ctx.beginPath(); ctx.moveTo(X(iJour), 10); ctx.lineTo(X(iJour), h - 20); ctx.stroke();
+      ctx.fillStyle = "rgba(95, 216, 255, 0.6)"; ctx.textAlign = "left"; ctx.fillText("minuit", X(iJour) + 4, 20); }
     ctx.fillStyle = "rgba(233, 251, 255, 0.45)"; ctx.textAlign = "left"; ctx.fillText("départ", 16, Y(D.compte.depart) - 4);
     let sommet = vs[0];
     ctx.fillStyle = "rgba(255, 92, 122, 0.18)";
@@ -813,64 +1120,7 @@
     ctx.shadowBlur = 0; ctx.lineWidth = 1;
     ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(X(pts.length - 1), Y(vs[vs.length - 1]), 3, 0, 7); ctx.fill();
     ctx.fillStyle = COUL.gris; ctx.textAlign = "left";
-    ctx.fillText(jourHeure(pts[0][0]), 12, h - 6); ctx.textAlign = "right"; ctx.fillText(jourHeure(pts[pts.length - 1][0]), l - 58, h - 6);
-  }
-
-  function dessinerPrix(zone) {
-    const sym = zone.dataset.sym, b = bougiesCache[sym]?.donnees;
-    const { ctx, l, h } = toile(zone.querySelector("canvas"));
-    if (!b || b.length < 5) { ctx.fillStyle = COUL.gris; ctx.font = "12px Consolas"; ctx.fillText("Chargement des bougies…", 14, h / 2); return; }
-    const pos = D.positions.find((p) => p.symbole === sym), f = piece(sym), der = b[b.length - 1].c;
-    let niveaux = null;                       // sans position : le stop et l'objectif que proposerait le moteur
-    if (pos) niveaux = { tp: pos.tp, sl: pos.sl, entree: pos.entree, propose: false };
-    else if (f.mc) niveaux = f.sens === "long" ? { tp: der * (1 + f.mc.tp), sl: der * (1 - f.mc.sl), propose: true }
-                                              : { tp: der * (1 - f.mc.tp), sl: der * (1 + f.mc.sl), propose: true };
-    const vol = b.map((x) => x.v), vmax = Math.max(...vol) || 1;
-    let mn = Math.min(...b.map((x) => x.l)), mx = Math.max(...b.map((x) => x.h));
-    if (niveaux) { mn = Math.min(mn, niveaux.sl, niveaux.tp); mx = Math.max(mx, niveaux.sl, niveaux.tp); }
-    const bas = h - 34, droite = l - 76, pas = droite / b.length;
-    const Y = (v) => 14 + (1 - (v - mn) / ((mx - mn) || 1)) * (bas - 20);
-    ctx.font = "10px Consolas"; ctx.textAlign = "right";
-    for (let k = 0; k <= 4; k++) {
-      const v = mn + (mx - mn) * k / 4;
-      ctx.strokeStyle = COUL.grille; ctx.beginPath(); ctx.moveTo(0, Y(v)); ctx.lineTo(droite, Y(v)); ctx.stroke();
-      ctx.fillStyle = COUL.gris; ctx.fillText(prixTxt(v).replace("$", ""), l - 4, Y(v) + 3);
-    }
-    if (niveaux) {                                  // zones de gain et de perte
-      ctx.fillStyle = "rgba(47, 227, 160, 0.06)";
-      ctx.fillRect(0, Math.min(Y(niveaux.tp), Y(niveaux.entree ?? der)), droite, Math.abs(Y(niveaux.tp) - Y(niveaux.entree ?? der)));
-      ctx.fillStyle = "rgba(255, 92, 122, 0.06)";
-      ctx.fillRect(0, Math.min(Y(niveaux.sl), Y(niveaux.entree ?? der)), droite, Math.abs(Y(niveaux.sl) - Y(niveaux.entree ?? der)));
-    }
-    b.forEach((x, i) => {
-      const cx = i * pas + pas / 2, haut = x.c >= x.o;
-      ctx.fillStyle = ctx.strokeStyle = haut ? COUL.long : COUL.short;
-      ctx.globalAlpha = 0.35; ctx.fillRect(cx - pas * 0.35, h - 4 - x.v / vmax * 24, pas * 0.7, x.v / vmax * 24); ctx.globalAlpha = 1;
-      ctx.beginPath(); ctx.moveTo(cx, Y(x.h)); ctx.lineTo(cx, Y(x.l)); ctx.stroke();
-      ctx.fillRect(cx - pas * 0.32, Math.min(Y(x.o), Y(x.c)), pas * 0.64, Math.max(1, Math.abs(Y(x.o) - Y(x.c))));
-    });
-    ctx.strokeStyle = "rgba(233, 251, 255, 0.7)"; ctx.lineWidth = 1.2; ctx.beginPath();
-    b.forEach((x, i) => { if (i < 19) return; const m = b.slice(i - 19, i + 1).reduce((s, y) => s + y.c, 0) / 20;
-      const cx = i * pas + pas / 2; i === 19 ? ctx.moveTo(cx, Y(m)) : ctx.lineTo(cx, Y(m)); });
-    ctx.stroke(); ctx.lineWidth = 1;
-    const etiquette = (v, texte, coul, plein) => {
-      ctx.setLineDash([4, 4]); ctx.strokeStyle = coul; ctx.beginPath(); ctx.moveTo(0, Y(v)); ctx.lineTo(droite, Y(v)); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = plein ? coul : "rgba(4, 10, 18, 0.9)"; ctx.fillRect(droite + 2, Y(v) - 8, 72, 16);
-      ctx.strokeRect(droite + 2, Y(v) - 8, 72, 16);
-      ctx.fillStyle = plein ? "#04121c" : coul; ctx.textAlign = "center"; ctx.fillText(texte, droite + 38, Y(v) + 4);
-    };
-    if (niveaux) {
-      if (niveaux.entree) etiquette(niveaux.entree, "ENTRÉE", "#e9fbff");
-      etiquette(niveaux.tp, niveaux.propose ? "objectif ?" : "OBJECTIF", COUL.long);
-      etiquette(niveaux.sl, niveaux.propose ? "stop ?" : pos.suiveur ? "STOP 🛡" : "STOP", COUL.short);
-    }
-    if (pos) {
-      const g = gainPos(pos);
-      ctx.font = "bold 11px Consolas"; ctx.fillStyle = g >= 0 ? COUL.long : COUL.short; ctx.textAlign = "left";
-      ctx.fillText(`${sensTxt(pos).toUpperCase()}  ${signe(g)}`, 8, h - 40);
-    }
-    etiquette(der, prixTxt(der).replace("$", ""), der >= b[0].c ? COUL.long : COUL.short, true);
-    ctx.textAlign = "left";
+    ctx.fillText(jourHeure(pts[0][0]), 12, h - 6); ctx.textAlign = "right"; ctx.fillText(jourHeure(pts[pts.length - 1][0]), l - 70, h - 6);
   }
 
   // ------------------------------------------------------------------ dessins animés ------------------------

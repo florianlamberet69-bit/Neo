@@ -2099,8 +2099,13 @@ def trading_desk_bougies(symbole):
     s = _symbole(symbole)
     if s not in trading_desk.CRYPTOS + trading_desk.liste_actions():
         abort(404)
+    iv = request.args.get("i", "5m")
+    if iv not in ("5m", "15m", "1h", "4h", "1d"):
+        abort(400)
+    if iv == "5m" and s not in trading_desk.CRYPTOS:
+        iv = "15m"                                   # Yahoo n'a pas de bougies de 5 min sur longue durée
     try:
-        return jsonify(trading_desk.bougies(s, "5m", 144))
+        return jsonify(trading_desk.bougies(s, iv, 300))
     except Exception as e:
         return jsonify(erreur=str(e)), 502
 
