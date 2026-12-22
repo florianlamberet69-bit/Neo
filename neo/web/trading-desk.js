@@ -1,14 +1,25 @@
 // Néo Trading · le Desk : Claude Fable 5.2 (le plus puissant d'Anthropic) décide, Claude Opus 5.5 vérifie.
-// Cryptos (Binance) et actions (Yahoo Finance). Tout est dessiné à la main (canvas). Données : /trading/desk.
+// Deux desks en parallèle (cryptos / actions) sur un compte commun. Trois onglets : Tableau de bord, Analyse,
+// Historique & apprentissage. Tout est dessiné à la main (canvas). Données : /trading/desk.
 "use strict";
 (() => {
   const el = (id) => document.getElementById(id);
-  const COUL = { fable: "#ff9d6c", opus: "#5fd8ff", long: "#2fe3a0", short: "#ff5c7a", core: "#a98bff",
+  const COUL = { fable: "#ff9d6c", opus: "#5fd8ff", long: "#2fe3a0", short: "#ff5c7a", core: "#a98bff", veille: "#ffd479",
                  texte: "#d9f3ff", gris: "#6f8fa3", grille: "rgba(95, 216, 255, 0.07)" };
   const PASTILLES = { BTC: "#f7931a", ETH: "#8c9eff", SOL: "#b67cff", XRP: "#cfd8dc", DOGE: "#e1b84a", AVAX: "#ff5c6c",
                       LINK: "#4d7cff", SUI: "#6fbcf0", LTC: "#a6b3c4", BNB: "#f3ba2f", ADA: "#3d8bff", ZEC: "#f4b728" };
-  const NOMS_SIGNAUX = { flux: "FLUX", volatilite: "VOL 24H", carnet: "CARNET", baleines: "BALEINES", financement: "FINANC.",
-                         tendance: "TENDANCE", momentum: "MOMENTUM", volume: "VOLUME", force: "FORCE", rsi: "RSI" };
+  const SIGNAUX_FR = {
+    flux: ["Flux d'ordres", "qui achète ou vend « au marché » ces 30 dernières minutes"],
+    volatilite: ["Tendance 24 h", "le mouvement des dernières 24 h rapporté à l'agitation habituelle"],
+    carnet: ["Carnet d'ordres", "ordres d'achat contre ordres de vente posés près du prix"],
+    baleines: ["Baleines", "les plus grosses transactions : plutôt des achats ou des ventes ?"],
+    financement: ["Financement", "ce que paient les acheteurs à crédit ; trop élevé = foule trop optimiste (lu à contre-courant)"],
+    tendance: ["Tendance", "le prix face à ses moyennes 50 et 200 jours"],
+    momentum: ["Momentum 12 mois", "la hausse sur un an, hors dernier mois (effet le plus documenté en Bourse)"],
+    volume: ["Volume", "l'activité des 5 derniers jours face à la normale, dans le sens du mouvement"],
+    force: ["Force relative", "l'action face au S&P 500 sur 20 jours"],
+    rsi: ["RSI", "surachat (> 70) ou survente (< 30) sur 14 jours, lu comme un rappel élastique"],
+  };
   const court = (s) => String(s || "").replace("USDT", "");
   const couleur = (p) => PASTILLES[court(p.symbole)] || (p.classe === "action" ? "#9fe3c4" : "#9fc0d2");
   const libelle = (p) => p.classe === "action" ? court(p.symbole).replace(/\.PA$/, "") : court(p.symbole);
@@ -16,42 +27,51 @@
   const dollars = (v, dec = 2) => (v == null || isNaN(v)) ? "—" :
     "$" + Number(v).toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
   const signe = (v, dec = 2) => (v >= 0 ? "+" : "-") + dollars(Math.abs(v), dec);
+  const pct = (v, dec = 0) => (v * 100).toFixed(dec) + " %";
   const prixTxt = (v) => { if (v == null) return "—"; const a = Math.abs(v);
     return "$" + v.toLocaleString("en-US", { maximumFractionDigits: a >= 1000 ? 0 : a >= 10 ? 2 : a >= 1 ? 3 : 5,
                                              minimumFractionDigits: a >= 1000 ? 0 : 2 }); };
   const heure = (t) => new Date(t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
   const jourHeure = (t) => new Date(t * 1000).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const duree = (s) => s < 3600 ? Math.round(s / 60) + " min" : s < 86400 * 2 ? (s / 3600).toFixed(1).replace(".0", "") + " h" : Math.round(s / 86400) + " j";
+  const nomDesk = (cl) => cl === "crypto" ? "cryptos" : "actions";
+  const sensTxt = (p) => p.classe === "action" ? "achat" : (p.sens === "long" ? "long" : "short") + " " + p.levier + "x";
+  const gainPos = (p) => (p.sens === "long" ? 1 : -1) * ((p.prix || p.entree) - p.entree) / p.entree * p.notionnel;
+  const quantite = (p) => { const q = p.notionnel / p.entree;
+    return q >= 100 ? Math.round(q).toLocaleString("fr-FR") : q.toLocaleString("fr-FR", { maximumSignificantDigits: 4 }); };
+  const esperance = (mc) => mc ? mc.p * mc.b - (1 - mc.p) : null;
 
-  let D = null;                       // la dernière vue du desk
-  let choixManuel = null;             // pièce cliquée dans le bandeau (prioritaire 2 min)
+  let D = null;                                   // la dernière vue du desk
+  let onglet = ["bord", "analyse", "histo"].includes(location.hash.slice(1)) ? location.hash.slice(1) : localStorage.getItem("desk-onglet") || "bord";
+  let sel = localStorage.getItem("desk-sel") || null;   // l'actif étudié dans l'onglet Analyse
+  const ouverts = new Set();                      // épisodes du fil dépliés
   const bougiesCache = {};
   const t0 = performance.now();
 
-  // L'étoile d'Anthropic (dessinée, pas une image)
   const ETOILE = `<svg viewBox="-12 -12 24 24" fill="currentColor">${Array.from({ length: 12 }, (_, i) =>
     `<rect x="-1.1" y="-11" width="2.2" height="${i % 2 ? 8.5 : 10.5}" rx="1.1" transform="rotate(${i * 30})"/>`).join("")}<circle r="2.4"/></svg>`;
 
   // ------------------------------------------------------------------ aide au survol + message ---------------
   const AIDE = {
     simulation: ["Simulation", "Tout se passe avec de l'argent fictif, mais aux vrais prix du marché. Tu apprends et testes sans rien risquer."],
-    desk_sync: ["SYNC", "À quel point les 12 cryptos sont « d'accord » entre elles : proche de 1 = signaux mélangés, plus bas = le marché penche nettement d'un côté."],
-    desk_kelly: ["Kelly f*", "La part du capital que la formule de Kelly conseille de miser sur l'actif suivi, déjà réduite par la fraction choisie (demi-Kelly par défaut). 0 = ne rien miser."],
-    desk_cout: ["Coût des IA", "Décisions prises aujourd'hui sur le maximum autorisé, et ce qu'elles ont coûté en appels à Claude (Fable, Opus et Haiku pour les leçons)."],
-    desk_reussite: ["Réussite", "La part des opérations closes qui ont gagné de l'argent."],
-    desk_recul: ["Pire recul", "La plus grosse baisse du compte depuis son plus haut. C'est la mesure du « mal de mer »."],
-    desk_etat: ["L'état |ψ⟩", "Malgré le nom, rien de quantique : les 5 signaux sont combinés en une probabilité de hausse. α² = chance de « long » (parier sur la hausse), β² = chance de « short » (parier sur la baisse)."],
-    desk_circuit: ["Circuit des signaux", "Les 5 signaux de l'actif suivi, vert = pousse à la hausse, rouge = à la baisse. La barre à gauche est le poids du signal, calibré chaque jour sur l'historique. « ↺ » = le signal est lu à l'envers, car ces dernières semaines il a annoncé l'inverse de ce qui s'est passé."],
-    desk_mc: ["Monte-Carlo", "On rejoue 80 fois l'avenir proche (12 h pour une crypto, 10 jours de Bourse pour une action) en piochant au hasard dans les variations passées. Vert = trajectoire gagnante, rouge = perdante. TP = objectif, SL = stop."],
+    desk_cout: ["Coût des IA", "Décisions prises aujourd'hui (les deux desks ensemble) sur le maximum autorisé, et ce qu'elles ont coûté : Fable, Opus, la recherche web de Sonnet et les leçons de Haiku."],
+    desk_desks: ["Deux desks, un compte", "Le desk CRYPTOS (24 h/24, hausse ou baisse, levier possible) et le desk ACTIONS (heures de Bourse, achat seul) décident en parallèle, chacun avec son duo Fable + Opus, sur le même argent. Les actifs sont vérifiés en continu (gratuit) ; les IA ne sont appelées que pour une vraie occasion."],
+    desk_jauge: ["Stop → objectif", "Où en est le prix entre le stop (à gauche, la perte maximale prévue) et l'objectif (à droite). Le trait blanc = le prix d'entrée. 🛡 = le stop a été remonté (stop suiveur) : la position ne peut plus perdre, ou presque."],
+    desk_fil: ["Fil des décisions", "Chaque carte = un tour d'un desk : la recherche d'actualités, la proposition de Fable, l'avis d'Opus et le résultat. Clique sur une carte pour lire tout le raisonnement."],
+    desk_coeur: ["Le cœur « quantique »", "Une mise en scène de l'actif étudié : à gauche Fable (les ondes s'agitent quand il réfléchit), au centre la flèche penche vers LONG (hausse) ou SHORT/ÉVITER (baisse) selon la probabilité, à droite Opus et l'orbite des actifs de la même famille (vert = penche à la hausse, rouge = à la baisse). Rien de quantique : c'est une image de la probabilité calculée par le moteur."],
+    desk_signaux: ["Ce qui pousse le prix", "Chaque barre = la contribution d'un signal à la décision : sa valeur × son poids, dans le sens appris sur l'historique. Vers la droite = pousse à la hausse, vers la gauche = à la baisse. « fiable » = son effet passé dépasse le hasard ; « bruit » = pas encore prouvé ; « ↺ » = lu à l'envers, car il a annoncé l'inverse ces dernières semaines."],
+    desk_verdict: ["Le verdict du moteur", "Avant même d'appeler les IA, le moteur estime : la probabilité de hausse (signaux), la part de trajectoires gagnantes (Monte-Carlo), le rapport gain moyen / perte moyenne, et l'espérance E = p × b − (1 − p) : ce qu'on gagne en moyenne pour 1 $ risqué. Sans E > 0, pas d'opération."],
+    desk_mc: ["Monte-Carlo", "On rejoue 80 fois l'avenir proche (12 h pour une crypto, 10 jours de Bourse pour une action) en piochant au hasard dans les variations passées. Les bandes montrent où le prix finit le plus souvent ; la barre de droite compte combien d'avenirs touchent l'objectif, le stop, ou finissent entre les deux."],
+    desk_infos: ["Actualités et historique", "Ce que la veille web (Claude Sonnet) a trouvé sur cet actif, le calendrier économique, et ce que le desk a déjà fait dessus."],
     desk_fantome: ["Opérations fantômes", "Quand Opus refuse une idée de Fable (ou que le Monte-Carlo est défavorable), on la suit quand même, sans argent. Si les fantômes perdent, les refus nous protègent ; s'ils gagnent, on est trop prudents."],
     desk_lecons: ["Leçons", "Après chaque opération close, Claude Haiku en tire une leçon d'une phrase. Fable et Opus relisent les dernières avant chaque décision."],
-    desk_suiveur: ["Stop suiveur", "Quand le prix a avancé d'autant que le risque pris, le stop remonte au prix d'entrée (on ne peut plus perdre) ; plus loin, il suit le prix pour garder une partie du gain."],
-    desk_classement: ["Classement en direct", "Les 24 actifs sont recalculés en continu (gratuit) et triés du plus prometteur au moins prometteur. Le pourcentage = trajectoires gagnantes du Monte-Carlo dans le sens indiqué. Seuls les actifs « à soumettre à Fable » déclenchent un appel aux IA ; un actif déjà étudié n'est re-proposé qu'après 3 h, pour ne pas payer deux fois la même analyse."],
-    desk_brier: ["Score de Brier", "Mesure si les probabilités annoncées étaient justes : (probabilité − résultat)², en moyenne. 0 = parfait, 0,25 = pas mieux que pile ou face. On compare celui de Fable à celui du Monte-Carlo : le plus bas est le plus fiable."],
-    desk_actions: ["Actions", "Des entreprises cotées en Bourse (New York et Paris). Le desk ne fait que les ACHETER (pas de pari à la baisse, pas de levier), et seulement quand leur Bourse est ouverte."],
+    desk_brier: ["Fiabilité des prévisions", "Le score de Brier mesure si les probabilités annoncées étaient justes : (probabilité − résultat)², en moyenne. 0 = parfait, 0,25 = pile ou face. On compare Fable au Monte-Carlo : le plus bas est le plus fiable."],
+    desk_apprentissage: ["Ce que le desk a appris", "Chaque jour, le moteur mesure sur l'historique si chaque signal a vraiment annoncé la suite (corrélation de rang). S'il a annoncé l'inverse de façon nette, il est lu à l'envers. Après chaque opération, les signaux qui avaient raison gagnent un peu de poids (« ajustement »)."],
+    desk_liste: ["Les 24 actifs", "Triés du plus prometteur au moins prometteur, recalculés en continu. Le pourcentage = trajectoires gagnantes du Monte-Carlo dans le sens indiqué (▲ hausse, ▼ baisse). Clique pour étudier un actif."],
   };
-  function toast(t, duree = 4000) {
+  function toast(t, d = 4000) {
     const z = el("toast"); z.textContent = t; z.style.display = "block";
-    clearTimeout(toast.m); toast.m = setTimeout(() => (z.style.display = "none"), duree);
+    clearTimeout(toast.m); toast.m = setTimeout(() => (z.style.display = "none"), d);
   }
   document.addEventListener("mouseover", (e) => {
     const cible = e.target.closest("[data-aide]"), b = el("bulle-aide");
@@ -65,6 +85,9 @@
   });
 
   // ------------------------------------------------------------------ structure HTML ------------------------
+  const bloc = (id, titre, aide, extra = "", classe = "") =>
+    `<div id="${id}" class="d-bloc ${classe}"><div class="d-titre"${aide ? ` data-aide="${aide}"` : ""}>${titre} <span class="d-droite" id="${id}-info"></span></div>${extra}</div>`;
+
   function construire() {
     const zone = document.createElement("section");
     zone.id = "desk";
@@ -72,56 +95,58 @@
       <header id="d-tete" class="d-bloc">
         <div class="d-logos"><div class="d-logo fable" title="Claude Fable 5.2 : décide">${ETOILE}</div>
           <div class="d-logo opus" title="Claude Opus 5.5 : vérifie">${ETOILE}</div></div>
-        <div class="d-nom"><small>NÉO TRADING · DESK À DEUX IA</small>
-          <h1><span class="f">FABLE 5.2</span><span class="x">×</span><span class="o">OPUS 5.5</span></h1>
-          <small style="color:#6f8fa3">ANTHROPIC · CRYPTOS + ACTIONS</small></div>
+        <div class="d-nom"><small>NÉO TRADING · DEUX DESKS · UN COMPTE</small>
+          <h1><span class="f">FABLE 5.2</span><span class="x">×</span><span class="o">OPUS 5.5</span></h1></div>
         <div class="d-badge-simu" data-aide="simulation">SIMULATION<small>argent fictif</small></div>
-        <div class="d-chiffre" data-aide="desk_sync"><small>SYNC</small><b id="d-sync">—</b></div>
-        <div class="d-chiffre" data-aide="desk_kelly"><small>KELLY f*</small><b id="d-kelly">—</b></div>
-        <div class="d-chiffre" data-aide="desk_cout"><small>IA AUJOURD'HUI</small><b id="d-cout">—</b></div>
-        <div class="d-chiffre"><small>BOURSES</small><b id="d-bourses" style="font-size:11.5px">—</b></div>
+        <nav id="d-onglets">
+          <button data-onglet="bord">① Tableau de bord</button>
+          <button data-onglet="analyse">② Analyse</button>
+          <button data-onglet="histo">③ Historique & apprentissage</button>
+        </nav>
         <div class="d-boutons">
           <button class="d-bouton" id="d-marche" type="button">▶ Démarrer</button>
-          <button class="d-bouton" id="d-maintenant" type="button" title="Fable analyse et décide tout de suite (appel payant, ≈ 0,04 $)">⚡ Décider</button>
-          <button class="d-bouton" id="d-bouton-reglages" type="button">⚙ Réglages</button>
+          <button class="d-bouton" id="d-maintenant" type="button" title="Les deux desks font un tour tout de suite (appel payant)">⚡ Décider</button>
+          <button class="d-bouton" id="d-bouton-reglages" type="button">⚙</button>
         </div>
         <div id="d-horloge"></div>
       </header>
-      <div id="d-bandeau" class="d-bloc"></div>
-      <div id="d-bandeau-actions" class="d-bloc"></div>
-      <div id="d-compte" class="d-bloc">
-        <div class="d-titre">Compte papier <span class="d-droite" id="d-perf"></span></div>
-        <div id="d-valeur">—</div>
-        <div class="d-ligne"><span id="d-depart"></span><span id="d-ouvert"></span></div>
-        <div class="d-stats">
-          <div><small>OPÉRATIONS</small><b id="d-nb">—</b><small id="d-nb-detail"></small></div>
-          <div data-aide="desk_reussite"><small>RÉUSSITE</small><b id="d-reussite">—</b></div>
-          <div><small>GAGNÉES / PERDUES</small><b id="d-gp">—</b></div>
-          <div data-aide="desk_recul"><small>PIRE RECUL</small><b id="d-recul" class="d-baisse">—</b></div>
+
+      <section class="d-onglet" id="o-bord">
+        <div id="b-kpi" class="d-bloc"></div>
+        <div id="b-desks" data-aide="desk_desks"></div>
+        ${bloc("d-courbe", "Courbe du capital", "", "<canvas></canvas>")}
+        ${bloc("b-fil", "Fil des décisions", "desk_fil", '<div id="b-fil-liste"></div>')}
+      </section>
+
+      <section class="d-onglet" id="o-analyse">
+        ${bloc("a-liste", "Les 24 actifs", "desk_liste", '<div id="a-liste-corps"></div>')}
+        <div id="a-droite">
+          <div id="a-entete" class="d-bloc"></div>
+          <div id="d-coeur" class="d-bloc">
+            <div class="d-entete-coeur" style="left:14px">◆ FABLE 5.2 · ANNEAU D'ONDES<br><small id="d-prix-fable"></small></div>
+            <div class="d-entete-coeur" style="left:50%;transform:translateX(-50%);text-align:center" data-aide="desk_coeur">CŒUR « QUANTIQUE »<br><span id="d-psi" style="font-size:13px;color:#e9fbff"></span></div>
+            <div class="d-entete-coeur" style="right:14px;text-align:right">OPUS 5.5 · ORBITE <span id="d-orbite-classe">DES CRYPTOS</span> ◆<br><small id="d-prix-opus"></small></div>
+            <canvas></canvas>
+            <div class="d-etiquette" id="d-et-fable"></div>
+            <div class="d-etiquette" id="d-et-coeur"></div>
+            <div class="d-etiquette" id="d-et-opus"></div>
+          </div>
+          ${bloc("a-prix", "Prix", "", "<canvas></canvas>", "d-prix")}
+          ${bloc("a-verdict", "Le verdict du moteur", "desk_verdict", '<div id="a-verdict-corps"></div>')}
+          ${bloc("a-signaux", "Ce qui pousse le prix · signaux pondérés", "desk_signaux", '<div id="a-signaux-corps"></div>')}
+          ${bloc("a-mc", "Monte-Carlo · 80 avenirs simulés", "desk_mc", '<canvas></canvas><div id="a-mc-texte"></div>')}
+          ${bloc("a-infos", "Actualités et historique de l'actif", "desk_infos", '<div id="a-infos-corps" class="d-liste"></div>')}
         </div>
-        <div class="d-ligne" id="d-classes"></div>
-        <div id="d-portefeuille"></div>
-      </div>
-      <div id="d-courbe" class="d-bloc"><div class="d-titre">Courbe du capital <span class="d-droite" id="d-courbe-info"></span></div><canvas></canvas></div>
-      <div id="d-coeur" class="d-bloc">
-        <div class="d-entete-coeur" style="left:14px">◆ FABLE 5.2 · ANNEAU D'ONDES<br><small id="d-prix-fable"></small></div>
-        <div class="d-entete-coeur" style="left:50%;transform:translateX(-50%);text-align:center" data-aide="desk_etat">CŒUR « QUANTIQUE »<br><span id="d-psi" style="font-size:13px;color:#e9fbff"></span></div>
-        <div class="d-entete-coeur" style="right:14px;text-align:right">OPUS 5.5 · ORBITE <span id="d-orbite-classe">DES CRYPTOS</span> ◆<br><small id="d-prix-opus"></small></div>
-        <canvas></canvas>
-        <div class="d-etiquette" id="d-et-fable"></div>
-        <div class="d-etiquette" id="d-et-coeur"></div>
-        <div class="d-etiquette" id="d-et-opus"></div>
-      </div>
-      <div class="d-bloc d-prix" id="d-prix-1"><div class="d-titre"></div><canvas></canvas></div>
-      <div class="d-bloc d-prix" id="d-prix-2"><div class="d-titre"></div><canvas></canvas></div>
-      <div id="d-circuit" class="d-bloc"><div class="d-titre" data-aide="desk_circuit">Circuit des signaux · poids calibrés <span class="d-droite" id="d-calib"></span></div><canvas></canvas></div>
-      <div id="d-proba" class="d-bloc"><div class="d-titre" data-aide="desk_etat">Probabilité |ψ|² <span class="d-droite" id="d-mesure">mesure…</span></div><canvas></canvas></div>
-      <div id="d-mc" class="d-bloc"><div class="d-titre" data-aide="desk_mc">Monte-Carlo · 80 tirages <span class="d-droite" id="d-mc-p"></span></div><canvas></canvas></div>
-      <div id="d-fills" class="d-bloc"><div class="d-titre">Opérations · papier <span class="d-droite">LONG ⇄ SHORT · survol = la raison</span></div><div id="d-fills-liste"></div></div>
-      <div id="d-trace" class="d-bloc"><div class="d-titre">Liaison des agents · trace <span class="d-droite" id="d-trace-info"></span></div><div id="d-trace-liste"></div></div>
-      <div id="d-classement" class="d-bloc"><div class="d-titre" data-aide="desk_classement">Vue d'ensemble · deux desks en parallèle, un seul compte <span class="d-droite" id="d-classement-info"></span></div><div id="d-desks"></div><div id="d-classement-liste"></div></div>
-      <div id="d-fantomes" class="d-bloc"><div class="d-titre" data-aide="desk_fantome">Le veto d'Opus · opérations fantômes <span class="d-droite" id="d-fantomes-info"></span></div><div id="d-fantomes-liste" class="d-liste"></div></div>
-      <div id="d-lecons" class="d-bloc"><div class="d-titre" data-aide="desk_lecons">Leçons tirées · Claude Haiku <span class="d-droite" id="d-lecons-info"></span></div><div id="d-lecons-liste" class="d-liste"></div></div>
+      </section>
+
+      <section class="d-onglet" id="o-histo">
+        <div id="h-resume" class="d-bloc"></div>
+        ${bloc("h-fills", "Opérations terminées", "", '<div id="h-fills-liste" class="d-liste"></div>')}
+        ${bloc("h-appris", "Ce que le desk a appris · poids des signaux", "desk_apprentissage", '<div id="h-appris-corps"></div>')}
+        ${bloc("d-fantomes", "Le veto d'Opus · opérations fantômes", "desk_fantome", '<div id="d-fantomes-liste" class="d-liste"></div>')}
+        ${bloc("d-lecons", "Leçons tirées · Claude Haiku", "desk_lecons", '<div id="d-lecons-liste" class="d-liste"></div>')}
+      </section>
+
       <div id="d-reglages">
         <h3>RÉGLAGES DU DESK</h3>
         <div class="grille">
@@ -138,23 +163,24 @@
           <label>Perte max si stop touché (part du compte)<input type="number" data-r="risque_par_operation" min="0.002" max="0.05" step="0.001"></label>
           <label>Recul max avant mises réduites (part)<input type="number" data-r="recul_max" min="0.05" max="0.5" step="0.01"></label>
           <label class="case"><input type="checkbox" data-c="stop_suiveur"> Stop suiveur (protège les gains)</label>
-          <label class="case"><input type="checkbox" data-c="actions_actives"> Acheter aussi des actions</label>
+          <label class="case"><input type="checkbox" data-c="actions_actives"> Desk actions actif</label>
           <label class="case"><input type="checkbox" data-c="veille_web"> Chercher les actualités sur le web (Sonnet)</label>
           <label class="large">Actions suivies (symboles Yahoo, séparés par des virgules — ex. AAPL, MC.PA)<input type="text" id="d-actions"></label>
           <label>Capital de départ ($)<input type="number" id="d-capital" min="100" step="100"></label>
         </div>
         <p id="d-cout-info"></p>
         <p>Les signaux, la calibration et le Monte-Carlo sont gratuits (données publiques de Binance et Yahoo Finance).
-          Seules les décisions appellent les IA : Fable 5.2 décide, Opus 5.5 vérifie — et seulement quand un signal est assez net.</p>
+          Seules les décisions appellent les IA : Fable 5.2 décide, Opus 5.5 vérifie — et seulement quand un actif est assez net.</p>
         <div class="d-boutons"><button class="d-bouton" id="d-zero" type="button">↺ Remettre le compte à zéro</button>
           <button class="d-bouton" id="d-fermer-reglages" type="button">Fermer</button></div>
       </div>`;
     document.body.appendChild(zone);
 
+    el("d-onglets").onclick = (e) => { const b = e.target.closest("[data-onglet]"); if (b) choisirOnglet(b.dataset.onglet); };
     el("d-marche").onclick = async () => {
       if (!D) return;
       const actif = !D.reglages.actif;
-      if (actif && !confirm("Démarrer le desk ? Fable 5.2 et Opus 5.5 décideront seuls (argent fictif). " +
+      if (actif && !confirm("Démarrer les deux desks ? Fable 5.2 et Opus 5.5 décideront seuls (argent fictif). " +
         `Au plus ${D.reglages.appels_max_jour} décisions par jour, environ 0,15 à 0,30 $ chacune (recherche web comprise).`)) return;
       await envoyer("/trading/desk/reglages", { actif });
       charger();
@@ -162,7 +188,7 @@
     el("d-maintenant").onclick = async () => {
       el("d-maintenant").disabled = true;
       const r = await envoyer("/trading/desk/maintenant", {});
-      toast(r && r.lance ? "Fable 5.2 analyse tous les actifs… (30 s à 1 min)" : "Une analyse est déjà en cours.");
+      toast(r && r.lance ? "Les desks analysent… (30 s à 1 min 30)" : "Une analyse est déjà en cours.");
       setTimeout(charger, 1500);
     };
     el("d-bouton-reglages").onclick = () => el("d-reglages").classList.toggle("ouvert");
@@ -185,19 +211,28 @@
       await envoyer("/trading/desk/zero", { capital });
       charger();
     };
-    el("d-fills-liste").addEventListener("click", async (e) => {
-      const id = e.target.dataset.fermer;
-      if (!id || !confirm("Fermer cette position maintenant, au prix du marché ?")) return;
-      await envoyer("/trading/desk/fermer/" + id, {});
-      charger();
+    zone.addEventListener("click", async (e) => {
+      const f = e.target.closest("[data-fermer]");
+      if (f) {
+        e.stopPropagation();
+        if (!confirm("Fermer cette position maintenant, au prix du marché ?")) return;
+        await envoyer("/trading/desk/fermer/" + f.dataset.fermer, {});
+        return charger();
+      }
+      const ep = e.target.closest("[data-episode]");
+      if (ep) { const k = ep.dataset.episode; ouverts.has(k) ? ouverts.delete(k) : ouverts.add(k); return rendreFil(); }
+      const s = e.target.closest("[data-sel]");
+      if (s) { sel = s.dataset.sel; localStorage.setItem("desk-sel", sel); choisirOnglet("analyse"); }
     });
-    for (const id of ["d-bandeau", "d-bandeau-actions"]) el(id).addEventListener("click", (e) => {
-      const p = e.target.closest("[data-sym]");
-      if (!p || !D) return;
-      D.focus = p.dataset.sym;
-      choixManuel = { sym: p.dataset.sym, t: Date.now() };
-      rendre();
-    });
+  }
+
+  function choisirOnglet(o) {
+    onglet = o;
+    localStorage.setItem("desk-onglet", o);
+    document.querySelectorAll("#d-onglets [data-onglet]").forEach((b) => b.classList.toggle("actif", b.dataset.onglet === o));
+    document.querySelectorAll(".d-onglet").forEach((s) => s.classList.toggle("visible", s.id === "o-" + o));
+    el("desk").scrollTop = 0;
+    rendre();
   }
 
   async function envoyer(url, corps) {
@@ -215,182 +250,303 @@
       if (!r.ok) throw new Error("erreur " + r.status);
       D = await r.json();
     } catch (e) { return; }
-    if (choixManuel && Date.now() - choixManuel.t < 120000) D.focus = choixManuel.sym;
+    if (!sel || !D.pieces.some((p) => p.symbole === sel)) sel = D.focus;
     rendre();
   }
 
   const piece = (sym) => (D && D.pieces.find((p) => p.symbole === sym)) || {};
-  const classeFocus = () => piece(D.focus).classe || "crypto";
-  function second() {
-    const autre = D.positions.find((p) => p.symbole !== D.focus);
-    if (autre) return autre.symbole;
-    return classeFocus() === "action" ? (D.focus === "BTCUSDT" ? "ETHUSDT" : "BTCUSDT") :
-      (D.pieces.find((p) => p.classe === "action" && p.p_long != null)?.symbole || (D.focus === "BTCUSDT" ? "ETHUSDT" : "BTCUSDT"));
+  const rang = (sym) => (D.classement?.liste || []).find((c) => c.symbole === sym);
+
+  // ------------------------------------------------------------------ le fil : la trace regroupée en tours ---
+  function episodes() {
+    const liste = [], courant = {};
+    const fin = (l) => (l.qui === "exec" && /^OUVERT/.test(l.texte)) || (l.qui === "fable" && /^(attendre|actif inconnu)/.test(l.texte))
+      || (l.qui === "coeur" && /(aucun ordre|refusé|erreur)/.test(l.texte));
+    for (const l of D.trace) {
+      const k = l.desk || "";
+      const debut = (l.qui === "veille" && /^recherche/.test(l.texte)) || (l.qui === "fable" && /^(étudie|analyse)/.test(l.texte));
+      if (debut && !(courant[k] && l.qui === "fable" && !courant[k].lignes.some((x) => x.qui === "fable"))) {
+        courant[k] = { cle: k + l.t, desk: l.desk, t: l.t, lignes: [] };
+        liste.push(courant[k]);
+      }
+      if (l.desk && courant[k]) {
+        courant[k].lignes.push(l);
+        if (fin(l)) courant[k] = null;
+      } else if (!l.desk && l.qui !== "balayage") {
+        liste.push({ cle: "e" + l.t, evenement: l, t: l.t });
+      }
+    }
+    return liste.reverse();
   }
 
-  // ------------------------------------------------------------------ rendu (texte) -------------------------
-  function bandeau(pieces, vide) {
-    if (!pieces.length) return `<div class="d-gris" style="padding:8px 12px">${vide}</div>`;
-    return pieces.map((p) => {
-      const v = p.var24, n = libelle(p);
-      const pos = D.positions.find((x) => x.symbole === p.symbole);
-      return `<div class="d-piece${p.symbole === D.focus ? " focus" : ""}${pos ? " en-position" : ""}" data-sym="${p.symbole}" title="${esc(p.nom || p.symbole)}${p.horaire ? " · " + esc(p.horaire) : ""}">
-        <div class="pastille" style="background:${couleur(p)}">${n.slice(0, 4)}</div>
-        <b>${n}<em class="${v >= 0 ? "d-hausse" : "d-baisse"}" style="font-style:normal;font-weight:400">${v == null ? "" : (v >= 0 ? "+" : "") + v.toFixed(2) + "%"}</em></b>
-        <span>${prixTxt(p.prix)}<canvas data-mini="${p.symbole}"></canvas></span></div>`;
-    }).join("");
+  function resumeEpisode(ep) {
+    const L = ep.lignes, trouve = (qui, re) => L.find((x) => x.qui === qui && re.test(x.texte));
+    const prop = trouve("fable", /^signal /), opus = trouve("opus", /^score /), ordre = trouve("exec", /^OUVERT/);
+    const attente = trouve("fable", /^attendre/), refus = trouve("coeur", /(aucun ordre|refusé)/), err = trouve("coeur", /erreur/);
+    let titre = "Fable étudie les meilleurs candidats…", etat = "encours", resultat = "en cours";
+    if (prop) {
+      const m = prop.texte.match(/^signal (long|short) (\S+) (\d+)x/);
+      titre = m ? `Fable propose : ${ep.desk === "action" ? "achat" : m[1] + " " + m[3] + "x"} <b>${esc(m[2])}</b>` : esc(prop.texte.slice(0, 60));
+    }
+    if (ordre) { etat = "ok"; resultat = "✔ ordre passé · " + esc(ordre.texte.replace(/^OUVERT \S+ \S+ \S+, /, "").split(", objectif")[0]); }
+    else if (refus) { etat = "non"; resultat = "✗ " + esc(refus.texte.split(" : ")[0]); }
+    else if (attente) { etat = "attente"; titre = "Fable préfère attendre"; resultat = "aucune opération"; }
+    else if (err) { etat = "non"; resultat = esc(err.texte.slice(0, 80)); }
+    const note = opus ? opus.texte.match(/^score ([\d.]+)/) : null;
+    return { titre, etat, resultat, note: note ? Number(note[1]) : null };
   }
 
+  function carteEpisode(ep, compact = false) {
+    if (ep.evenement) {
+      const l = ep.evenement;
+      return `<div class="d-evt ${l.qui}"><span class="d-gris">${heure(l.t)}</span> ${esc(l.texte)}</div>`;
+    }
+    const r = resumeEpisode(ep), ouvert = !compact && ouverts.has(ep.cle);
+    const corps = ouvert ? `<div class="d-ep-corps">${ep.lignes.map((l) => `<div class="d-ep-ligne ${l.qui}"><span class="qui">${
+      { fable: "Fable", opus: "Opus", coeur: "Moteur", exec: "Ordre", veille: "Veille" }[l.qui] || l.qui}</span><span>${esc(l.texte)}</span></div>`).join("")}</div>` : "";
+    return `<div class="d-ep ${r.etat}${compact ? " compact" : ""}" ${compact ? "" : `data-episode="${ep.cle}"`}>
+      <div class="d-ep-tete"><span class="d-gris">${heure(ep.t)}</span><span class="d-tag ${ep.desk}">${nomDesk(ep.desk)}</span>
+        <span class="d-ep-titre">${r.titre}</span>${r.note != null ? `<span class="d-note ${r.note >= D.reglages.seuil_verif ? "ok" : "non"}" title="note d'Opus">Opus ${r.note.toFixed(2)}</span>` : ""}</div>
+      <div class="d-ep-res">${r.resultat}${compact ? "" : ` <span class="d-gris">${ouvert ? "▴ replier" : "▾ lire le raisonnement"}</span>`}</div>${corps}</div>`;
+  }
+
+  // ------------------------------------------------------------------ rendu --------------------------------
   function rendre() {
     if (!D) return;
-    const c = D.compte, r = D.reglages, f = piece(D.focus);
-    // en-tête
+    const r = D.reglages;
     const marche = el("d-marche");
     marche.textContent = r.actif ? "EN MARCHE · pause" : "▶ Démarrer";
     marche.classList.toggle("marche", r.actif);
     el("d-maintenant").disabled = D.en_cours;
     el("d-maintenant").textContent = D.en_cours ? "… analyse" : "⚡ Décider";
-    const ps = D.pieces.filter((p) => p.classe === "crypto" && p.p_long != null);
-    const sync = ps.length ? Math.abs(ps.reduce((s, p) => s + (p.p_long - 0.5) * 2, 0) / ps.length) : null;
-    el("d-sync").textContent = sync == null ? "—" : (1 - Math.min(1, sync)).toFixed(2);
-    el("d-kelly").textContent = f.mc ? Math.max(0, f.mc.kelly * r.kelly_fraction).toFixed(3) : "—";
-    el("d-cout").textContent = `${D.appels.n}/${r.appels_max_jour} · ${dollars(D.appels.cout, 2)}`;
-    const b = D.bourses;
-    el("d-bourses").innerHTML = `<span class="${b.newyork[0] ? "d-hausse" : "d-gris"}" title="${esc(b.newyork[1])}">● NY</span> ` +
-      `<span class="${b.paris[0] ? "d-hausse" : "d-gris"}" title="${esc(b.paris[1])}">● PARIS</span>`;
-    // bandeaux
-    el("d-bandeau").innerHTML = `<div class="d-rubrique">CRYPTOS<small>24 h/24</small></div>` +
-      bandeau(D.pieces.filter((p) => p.classe === "crypto"), "");
-    el("d-bandeau-actions").innerHTML = `<div class="d-rubrique" data-aide="desk_actions">ACTIONS<small>achat seul</small></div>` +
-      bandeau(D.pieces.filter((p) => p.classe === "action"), r.actions_actives ? "Aucune action suivie : ajoute-en dans ⚙ Réglages." : "Achat d'actions désactivé dans ⚙ Réglages.");
-    document.querySelectorAll("#desk canvas[data-mini]").forEach((cv) => miniCourbe(cv, piece(cv.dataset.mini).mini));
-    const gainPos = (p) => (p.sens === "long" ? 1 : -1) * ((p.prix || p.entree) - p.entree) / p.entree * p.notionnel;
-    const quantite = (p) => {
-      const q = p.notionnel / p.entree;
-      return q >= 100 ? Math.round(q).toLocaleString("fr-FR") : q.toLocaleString("fr-FR", { maximumSignificantDigits: 4 });
-    };
-    // compte
-    const perf = c.valeur - c.depart;
-    el("d-valeur").textContent = dollars(c.valeur);
-    el("d-valeur").className = perf < 0 ? "d-baisse" : "";
-    el("d-perf").innerHTML = `<span class="${perf >= 0 ? "d-hausse" : "d-baisse"}">${signe(perf)} (${(perf / c.depart * 100).toFixed(2)} %)</span>`;
-    el("d-depart").innerHTML = `DÉPART ${dollars(c.depart, 0)} → ${dollars(c.sommet, 0)} <span class="d-gris">(sommet)</span>`;
-    el("d-ouvert").innerHTML = `EN COURS <b class="${c.ouvert >= 0 ? "d-hausse" : "d-baisse"}">${signe(c.ouvert)}</b>`;
-    el("d-nb").textContent = c.operations + D.positions.length;
-    el("d-nb-detail").textContent = `${D.positions.length} en cours · ${c.operations} finie${c.operations > 1 ? "s" : ""}`;
-    // portefeuille : ce qu'on détient maintenant
-    el("d-portefeuille").innerHTML = D.positions.length
-      ? `<div class="d-titre">Portefeuille · ${D.positions.length} position${D.positions.length > 1 ? "s" : ""} <span class="d-droite">cash ${dollars(c.cash, 0)}</span></div>` +
-        D.positions.map((p) => {
-          const px = p.prix || p.entree, g = gainPos(p);
-          return `<div class="d-pf-ligne" title="${esc(p.raison)}"><b>${esc(libelle(p))}</b>
-            <span>${quantite(p)} ${p.classe === "action" ? "action" + (p.notionnel / p.entree >= 2 ? "s" : "") : esc(court(p.symbole))}</span>
-            <span class="d-gris">${p.classe === "action" ? "achat" : p.sens + " " + p.levier + "x"} · ${prixTxt(p.entree)} → ${prixTxt(px)}</span>
-            <span>${dollars(p.marge + g, 0)}</span><span class="${g >= 0 ? "d-hausse" : "d-baisse"}">${signe(g)}</span></div>`;
-        }).join("")
-      : `<div class="d-gris" style="padding:6px 14px 0;font-size:11px">Rien en portefeuille pour l'instant · cash ${dollars(c.cash, 0)}</div>`;
-    el("d-reussite").textContent = c.reussite == null ? "—" : (c.reussite * 100).toFixed(1) + " %";
-    el("d-gp").textContent = `${c.gagnes} / ${c.perdus}`;
-    el("d-recul").textContent = "-" + dollars(Math.abs(c.pire_recul), 0);
-    const pc = c.par_classe;
-    const classeTxt = (cl, nom) => {
-      const x = pc[cl], enCours = D.positions.filter((p) => p.classe === cl).length;
-      return `<span title="${enCours} en cours ; ${x.gagnes} gagnée(s) sur ${x.n} terminée(s) ; gain des terminées">${nom} · ${enCours} en cours · ` +
-        `${x.gagnes}/${x.n} gagnées <b class="${x.total >= 0 ? "d-hausse" : "d-baisse"}">${signe(x.total, 0)}</b></span>`;
-    };
-    el("d-classes").innerHTML = `${classeTxt("crypto", "CRYPTOS")}
-      ${classeTxt("action", "ACTIONS")}
-      <span class="d-gris">financement ${signe(-c.frais_financement, 0)}</span>
-      <span data-aide="desk_brier">BRIER ${D.brier ? `Fable ${D.brier.fable.toFixed(3)} · MC ${D.brier.mc.toFixed(3)}` : "—"}</span>`;
-    // étiquettes du cœur
-    const dernier = (qui) => [...D.trace].reverse().find((l) => l.qui === qui);
-    const df = dernier("fable"), dopus = dernier("opus");
-    el("d-et-fable").innerHTML = `<b>FABLE 5.2</b>${esc(df ? df.texte.slice(0, 80) : "en attente")}`;
-    el("d-et-opus").innerHTML = `<b>OPUS 5.5</b>${esc(dopus ? dopus.texte.slice(0, 80) : "en attente")}`;
-    el("d-et-coeur").innerHTML = `<b>${D.en_cours ? "SUPERPOSITION" : r.actif ? "VEILLE ACTIVE" : "DESK EN PAUSE"}</b>${D.en_cours ? "ANALYSE" : "FOCUS"} ${esc(f.nom || court(D.focus))}…`;
-    el("d-orbite-classe").textContent = classeFocus() === "action" ? "DES ACTIONS" : "DES CRYPTOS";
-    const m = D.modeles;
-    el("d-prix-fable").textContent = `${m.decideur.id} · ${m.decideur.prix[0]} $ entrée · ${m.decideur.prix[1]} $ sortie / 1M`;
-    el("d-prix-opus").textContent = `${m.verificateur.id} · ${m.verificateur.prix[0]} $ · ${m.verificateur.prix[1]} $ / 1M`;
-    el("d-psi").textContent = f.alpha != null ? `|ψ⟩ = ${f.alpha.toFixed(2)}|L⟩ + ${f.beta.toFixed(2)}|S⟩` : "|ψ⟩ = α|L⟩ + β|S⟩";
-    el("d-mc-p").innerHTML = f.mc ? `<span class="${f.mc.kelly > 0 ? "d-hausse" : "d-baisse"}">P ${(f.mc.p * 100).toFixed(0)} %</span> · ${f.sens} ${esc(libelle(f))}` : "";
-    el("d-calib").textContent = D.calibration_t ? "calibré " + jourHeure(D.calibration_t) : "calibration en cours…";
-    el("d-courbe-info").innerHTML = c.pire_recul < 0 ? `<span class="d-baisse">▼ RECUL MAX ${signe(c.pire_recul, 0)}</span>` : "";
-    // opérations (ouvertes puis closes)
-    const nomPos = (p) => `<span style="color:${couleur(p)}">●</span> ${esc(libelle(p))}`;
-    const lignes = D.positions.map((p) => {
-      const g = gainPos(p);
-      return `<div class="d-fill ${g >= 0 ? "gagne" : "perdu"}" title="${esc(p.raison)}"><span class="motif OUVERT">OUVERT</span>
-        <b>${nomPos(p)}</b>
-        <span class="${p.sens === "long" ? "d-hausse" : "d-baisse"}">${p.classe === "action" ? "achat" : p.sens + " " + p.levier + "x"} · ${quantite(p)}${p.suiveur ? ' <span data-aide="desk_suiveur" title="stop suiveur actif">🛡</span>' : ""}</span>
-        <span>${prixTxt(p.entree)} → ${prixTxt(p.prix)}</span><span class="gain ${g >= 0 ? "d-hausse" : "d-baisse"}">${signe(g)}</span>
-        <button data-fermer="${p.id}" title="Fermer maintenant">✕</button></div>`;
-    }).concat(D.fills.map((x) => `<div class="d-fill ${x.gain >= 0 ? "gagne" : "perdu"}" title="${esc(x.raison)}">
-        <span class="motif ${x.motif}">${x.motif === "OBJECTIF" ? "TP" : x.motif === "STOP" ? (x.suiveur ? "SL 🛡" : "SL") : x.motif}</span>
-        <b>${nomPos(x)}</b>
-        <span class="${x.sens === "long" ? "d-hausse" : "d-baisse"}">${x.classe === "action" ? "achat" : x.sens + " " + x.levier + "x"}</span>
-        <span>${prixTxt(x.entree)} → ${prixTxt(x.sortie)}</span><span class="gain ${x.gain >= 0 ? "d-hausse" : "d-baisse"}">${signe(x.gain)}</span><span></span></div>`));
-    el("d-fills-liste").innerHTML = lignes.join("") || `<div class="d-gris" style="padding:14px">Aucune opération pour l'instant. Démarre le desk ou clique sur ⚡ Décider.</div>`;
-    // trace
-    const liste = el("d-trace-liste");
-    const enBas = liste.scrollTop + liste.clientHeight >= liste.scrollHeight - 20;
-    liste.innerHTML = D.trace.map((l) => `<div class="d-trace-ligne ${l.qui}"><span class="d-gris">${heure(l.t)}</span>
-      <span class="qui">${{ fable: "fable", opus: "opus", coeur: "cœur", exec: "ordre", veille: "veille" }[l.qui] || l.qui}${l.desk ? `<small class="d-tag-desk ${l.desk}">${l.desk === "crypto" ? "crypto" : "actions"}</small>` : ""}</span><span class="texte">${esc(l.texte)}</span></div>`).join("");
-    if (enBas) liste.scrollTop = liste.scrollHeight;
-    const desks = D.desks || {};
-    el("d-desks").innerHTML = [["crypto", "DESK CRYPTOS", "24 h/24 · long ou short"], ["action", "DESK ACTIONS", "heures de Bourse · achat seul"]].map(([k, titre, sous]) => {
-      const d = desks[k] || {};
-      return `<div class="d-desk ${d.en_cours ? "actif" : ""}"><b>${d.en_cours ? "◉" : "○"} ${titre}</b> <span class="d-gris">${sous} · ${d.positions || 0}/${r.positions_max} positions</span>
-        <div>${d.en_cours ? "analyse en cours…" : esc(d.balayage ? d.balayage.texte : "en attente du premier balayage")}${d.balayage && !d.en_cours ? ` <span class="d-gris">(${heure(d.balayage.t)})</span>` : ""}</div></div>`;
+    document.querySelectorAll("#d-onglets [data-onglet]").forEach((b) => b.classList.toggle("actif", b.dataset.onglet === onglet));
+    document.querySelectorAll(".d-onglet").forEach((s) => s.classList.toggle("visible", s.id === "o-" + onglet));
+    if (onglet === "bord") rendreBord();
+    else if (onglet === "analyse") rendreAnalyse();
+    else rendreHisto();
+    reglages();
+  }
+
+  function rendreBord() {
+    const c = D.compte, r = D.reglages, perf = c.valeur - c.depart, b = D.bourses;
+    el("b-kpi").innerHTML = `
+      <div class="k grand"><small>VALEUR DU COMPTE</small><b class="${perf < 0 ? "d-baisse" : "d-hausse"}">${dollars(c.valeur)}</b>
+        <span class="${perf >= 0 ? "d-hausse" : "d-baisse"}">${signe(perf)} (${(perf / c.depart * 100).toFixed(2)} %) depuis le départ</span></div>
+      <div class="k"><small>EN COURS</small><b class="${c.ouvert >= 0 ? "d-hausse" : "d-baisse"}">${signe(c.ouvert)}</b><span>${D.positions.length} position${D.positions.length > 1 ? "s" : ""} ouverte${D.positions.length > 1 ? "s" : ""}</span></div>
+      <div class="k"><small>CASH DISPONIBLE</small><b>${dollars(c.cash, 0)}</b><span>${pct(c.cash / c.valeur)} du compte</span></div>
+      <div class="k"><small>OPÉRATIONS FINIES</small><b>${c.operations}</b><span>${c.reussite == null ? "pas encore de bilan" : pct(c.reussite) + " gagnantes"}</span></div>
+      <div class="k" data-aide="desk_cout"><small>IA AUJOURD'HUI</small><b>${dollars(D.appels.cout, 2)}</b><span>${D.appels.n}/${r.appels_max_jour} décisions</span></div>
+      <div class="k"><small>BOURSES</small><b style="font-size:14px"><span class="${b.newyork[0] ? "d-hausse" : "d-gris"}" title="${esc(b.newyork[1])}">● New York</span><br><span class="${b.paris[0] ? "d-hausse" : "d-gris"}" title="${esc(b.paris[1])}">● Paris</span></b><span>cryptos : 24 h/24</span></div>`;
+    const eps = episodes();
+    el("b-desks").innerHTML = [["crypto", "DESK CRYPTOS", "24 h/24 · hausse ou baisse · levier"], ["action", "DESK ACTIONS", "heures de Bourse · achat seul"]].map(([cl, titre, sous]) => {
+      const d = (D.desks || {})[cl] || {}, pos = D.positions.filter((p) => p.classe === cl);
+      const cands = (D.classement?.liste || []).filter((x) => x.classe === cl && x.code !== "position").slice(0, 5);
+      const dernier = eps.find((e) => e.desk === cl);
+      const etat = d.en_cours ? "analyse en cours…" : !r.actif ? "desk en pause" : d.balayage ? d.balayage.texte.split(" · ").slice(-1)[0] : "premier balayage…";
+      return `<div class="d-bloc d-carte-desk ${cl}${d.en_cours ? " actif" : ""}">
+        <div class="d-carte-tete"><b>${d.en_cours ? "◉" : r.actif ? "●" : "○"} ${titre}</b><span class="d-gris">${sous}</span>
+          <span class="d-droite">${pos.length}/${r.positions_max} positions</span></div>
+        <div class="d-etat">${esc(etat)}${d.balayage && !d.en_cours ? ` <span class="d-gris">· vérifié à ${heure(d.balayage.t)}</span>` : ""}</div>
+        <div class="d-sous-titre">Positions ouvertes</div>
+        ${pos.map(lignePosition).join("") || `<div class="d-vide">Aucune position : le desk attend une occasion avec une espérance positive.</div>`}
+        <div class="d-sous-titre">Meilleurs candidats <span class="d-gris">(clique pour analyser)</span></div>
+        <div class="d-cands">${cands.map((x) => `<div class="d-cand ${x.code}" data-sel="${x.symbole}" title="${esc(x.statut)}">
+          <b>${esc(libelle(x))}</b><span class="${x.sens === "long" ? "d-hausse" : "d-baisse"}">${x.sens === "long" ? "▲" : "▼"} ${pct(x.mc)}</span><small>${esc(x.statut)}</small></div>`).join("") || `<div class="d-vide">—</div>`}</div>
+        <div class="d-sous-titre">Dernière décision</div>
+        ${dernier ? carteEpisode(dernier, true) : `<div class="d-vide">Pas encore de décision aujourd'hui.</div>`}
+      </div>`;
     }).join("");
-    const cl = D.classement;
-    el("d-classement-info").textContent = cl ? `${cl.liste.length} actifs · vérifiés à ${heure(cl.t)} · cryptos chaque minute, actions toutes les 5 min` : "premier balayage…";
-    el("d-classement-liste").innerHTML = cl ? cl.liste.map((c, i) => `<div class="d-rang ${c.code}" title="${esc(c.nom)} : ${esc(c.statut)} · P(hausse) ${(c.p_long * 100).toFixed(0)} % · Kelly ${c.kelly >= 0 ? "+" : ""}${c.kelly.toFixed(3)}">
-        <span class="d-gris">${i + 1}</span><b>${esc(libelle(c))}</b>
-        <span class="${c.sens === "long" ? "d-hausse" : "d-baisse"}">${c.sens === "long" ? "▲" : "▼"} ${(c.mc * 100).toFixed(0)} %</span>
-        <small>${esc(c.statut)}</small></div>`).join("") : "";
-    el("d-trace-info").textContent = D.derniere_analyse ? "analyse " + heure(D.derniere_analyse) : "";
-    // fantômes
+    el("d-courbe-info").innerHTML = c.pire_recul < 0 ? `pire recul <span class="d-baisse">${signe(c.pire_recul, 0)}</span> · sommet ${dollars(c.sommet, 0)}` : "";
+    rendreFil(eps);
+    dessinerCourbe();
+  }
+
+  function lignePosition(p) {
+    const g = gainPos(p), px = p.prix || p.entree;
+    // jauge : 0 = stop, 1 = objectif (dans le sens de la position)
+    const v = (x) => p.sens === "long" ? (x - p.sl) / ((p.tp - p.sl) || 1) : (p.sl - x) / ((p.sl - p.tp) || 1);
+    const ici = Math.max(0, Math.min(1, v(px))), entree = Math.max(0, Math.min(1, v(p.entree)));
+    return `<div class="d-pos" data-sel="${p.symbole}" title="${esc(p.raison)}">
+      <div class="d-pos-l1"><span style="color:${couleur(p)}">●</span> <b>${esc(libelle(p))}</b>
+        <span class="${p.sens === "long" ? "d-hausse" : "d-baisse"}">${sensTxt(p)}</span>
+        <span class="d-gris">${quantite(p)} ${p.classe === "action" ? "action" + (p.notionnel / p.entree >= 2 ? "s" : "") : esc(court(p.symbole))} · depuis ${duree(Date.now() / 1000 - p.ouvert_le)}</span>
+        <span class="d-droite"><b class="${g >= 0 ? "d-hausse" : "d-baisse"}">${signe(g)}</b> <span class="d-gris">(${(g / p.marge * 100).toFixed(1)} %)</span>
+        <button data-fermer="${p.id}" title="Fermer maintenant">✕</button></span></div>
+      <div class="d-jauge" data-aide="desk_jauge"><span class="d-j-sl">${p.suiveur ? "🛡 " : ""}stop ${prixTxt(p.sl)}</span>
+        <div class="d-j-barre"><i class="d-j-entree" style="left:${entree * 100}%"></i><i class="d-j-prix ${g >= 0 ? "haut" : "bas"}" style="left:${ici * 100}%"></i></div>
+        <span class="d-j-tp">objectif ${prixTxt(p.tp)}</span></div></div>`;
+  }
+
+  function rendreFil(eps) {
+    eps = eps || episodes();
+    el("b-fil-info").textContent = eps.length ? `${eps.filter((e) => !e.evenement).length} tours récents` : "";
+    el("b-fil-liste").innerHTML = eps.slice(0, 40).map((e) => carteEpisode(e)).join("")
+      || `<div class="d-vide">Rien encore : démarre le desk, ou clique sur ⚡ Décider.</div>`;
+  }
+
+  function rendreAnalyse() {
+    const liste = D.classement?.liste || [];
+    const ligne = (x, i) => {
+      const p = piece(x.symbole);
+      return `<div class="d-ligne-actif ${x.code}${x.symbole === sel ? " choisi" : ""}" data-sel="${x.symbole}" title="${esc(x.statut)}">
+        <span class="d-gris">${i + 1}</span><span class="pastille" style="background:${couleur(x)}">${esc(libelle(x).slice(0, 4))}</span>
+        <b>${esc(libelle(x))}</b><span>${prixTxt(p.prix)}</span>
+        <span class="${p.var24 >= 0 ? "d-hausse" : "d-baisse"}">${p.var24 == null ? "" : (p.var24 >= 0 ? "+" : "") + p.var24.toFixed(1) + "%"}</span>
+        <span class="${x.sens === "long" ? "d-hausse" : "d-baisse"}">${x.sens === "long" ? "▲" : "▼"}${pct(x.mc)}</span>
+        <i class="d-pt ${x.code}" title="${esc(x.statut)}"></i></div>`;
+    };
+    el("a-liste-corps").innerHTML = ["crypto", "action"].map((cl) =>
+      `<div class="d-sous-titre">${cl === "crypto" ? "Cryptos · 24 h/24" : "Actions · achat seul"}</div>` +
+      liste.filter((x) => x.classe === cl).map((x) => ligne(x, liste.indexOf(x))).join("")).join("")
+      + `<div class="d-legende"><i class="d-pt occasion"></i> à soumettre <i class="d-pt vu"></i> étudié <i class="d-pt position"></i> en position <i class="d-pt faible"></i> faible / fermé</div>`;
+    el("a-liste-info").textContent = D.classement ? "vérifiés à " + heure(D.classement.t) : "";
+
+    const f = piece(sel), x = rang(sel), pos = D.positions.find((p) => p.symbole === sel), mc = f.mc;
+    el("a-entete").innerHTML = `<span class="pastille" style="background:${couleur(f)}">${esc(libelle(f).slice(0, 4))}</span>
+      <div><b>${esc(f.nom || libelle(f))}</b> <span class="d-gris">${esc(f.symbole)} · desk ${nomDesk(f.classe)}</span>
+        <div><b style="font-size:20px">${prixTxt(f.prix)}</b> <span class="${f.var24 >= 0 ? "d-hausse" : "d-baisse"}">${f.var24 == null ? "" : (f.var24 >= 0 ? "+" : "") + f.var24.toFixed(2) + (f.classe === "action" ? " % aujourd'hui" : " % sur 24 h")}</span>
+        ${f.classe === "action" ? ` · <span class="${f.ouvert ? "d-hausse" : "d-gris"}">${esc(f.horaire || "")}</span>` : ""}</div></div>
+      <div class="d-droite">${pos ? `<b class="${gainPos(pos) >= 0 ? "d-hausse" : "d-baisse"}">EN POSITION · ${sensTxt(pos)} · ${signe(gainPos(pos))}</b>` : x ? `<span class="d-statut ${x.code}">${esc(x.statut)}</span>` : ""}</div>`;
+
+    // le cœur
+    const dernier = (qui) => [...D.trace].reverse().find((l) => l.qui === qui && (!l.desk || l.desk === f.classe));
+    const df = dernier("fable"), dop = dernier("opus");
+    el("d-et-fable").innerHTML = `<b>FABLE 5.2 · desk ${nomDesk(f.classe)}</b>${esc(df ? df.texte.slice(0, 90) : "en attente")}`;
+    el("d-et-opus").innerHTML = `<b>OPUS 5.5</b>${esc(dop ? dop.texte.slice(0, 90) : "en attente")}`;
+    const enCours = (D.desks || {})[f.classe]?.en_cours;
+    el("d-et-coeur").innerHTML = `<b>${enCours ? "SUPERPOSITION · ANALYSE" : D.reglages.actif ? "VEILLE ACTIVE" : "DESK EN PAUSE"}</b>P(hausse) ${f.p_long != null ? pct(f.p_long) : "—"} · ${esc(libelle(f))}`;
+    el("d-orbite-classe").textContent = f.classe === "action" ? "DES ACTIONS" : "DES CRYPTOS";
+    const m = D.modeles;
+    el("d-prix-fable").textContent = `${m.decideur.id} · ${m.decideur.prix[0]} $ / ${m.decideur.prix[1]} $ par 1M`;
+    el("d-prix-opus").textContent = `${m.verificateur.id} · ${m.verificateur.prix[0]} $ / ${m.verificateur.prix[1]} $ par 1M`;
+    el("d-psi").textContent = f.alpha != null ? `|ψ⟩ = ${f.alpha.toFixed(2)}|L⟩ + ${f.beta.toFixed(2)}|S⟩` : "|ψ⟩ = α|L⟩ + β|S⟩";
+
+    // le prix
+    const zp = el("a-prix");
+    zp.dataset.sym = sel;
+    el("a-prix-info").textContent = (f.classe === "action" ? "bougies 1 h" : "bougies 5 min") + (pos ? " · entrée, stop et objectif de la position" : mc ? " · stop et objectif que proposerait le moteur" : "");
+    zp.querySelector(".d-titre").firstChild.textContent = "Prix · " + (f.classe === "action" ? libelle(f) : court(sel) + "-PERP") + " ";
+    chargerBougies(sel);
+
+    // le verdict
+    const E = esperance(mc), r = D.reglages;
+    const mise = mc ? Math.min(r.mise_max, Math.max(0, mc.kelly) * r.kelly_fraction) : 0;
+    const verdict = !mc ? ["—", "gris", "En attente de la première analyse."]
+      : E > 0.1 && mc.p >= r.seuil_mc ? ["AVANTAGE", "ok", "L'espérance est positive : un bon candidat à soumettre à Fable."]
+      : E > 0 ? ["AVANTAGE MINCE", "moyen", "Légèrement positif : les frais et l'incertitude peuvent l'effacer."]
+      : ["PAS D'AVANTAGE", "non", "En moyenne, on perdrait : le desk n'ouvre pas."];
+    const barre = (v, min, max, centre, coul) => {
+      const z = (centre - min) / (max - min) * 100, w = (Math.max(min, Math.min(max, v)) - min) / (max - min) * 100;
+      return `<div class="d-barre"><i class="z" style="left:${z}%"></i><i class="v" style="left:${Math.min(z, w)}%;width:${Math.abs(w - z)}%;background:${coul}"></i></div>`;
+    };
+    el("a-verdict-corps").innerHTML = mc ? `
+      <div class="d-verdict-titre ${verdict[1]}">${verdict[0]}<small>${verdict[2]}</small></div>
+      <div class="d-mesure"><span>Probabilité de hausse <small>(signaux)</small></span>${barre(f.p_long, 0, 1, 0.5, f.p_long >= 0.5 ? COUL.long : COUL.short)}<b>${pct(f.p_long)}</b></div>
+      <div class="d-mesure"><span>Avenirs gagnants <small>(${f.sens === "long" ? (f.classe === "action" ? "achat" : "long") : "short"}, Monte-Carlo)</small></span>${barre(mc.p, 0, 1, 0.5, mc.p >= 0.5 ? COUL.long : COUL.short)}<b>${pct(mc.p)}</b></div>
+      <div class="d-mesure"><span>Gain moyen / perte moyenne <small>(b)</small></span>${barre(mc.b, 0, 3, 1, mc.b >= 1 ? COUL.long : COUL.short)}<b>${mc.b.toFixed(2)}</b></div>
+      <div class="d-mesure"><span>Espérance par 1 $ risqué <small>(E)</small></span>${barre(E, -0.6, 0.6, 0, E >= 0 ? COUL.long : COUL.short)}<b class="${E >= 0 ? "d-hausse" : "d-baisse"}">${E >= 0 ? "+" : ""}${E.toFixed(2)} $</b></div>
+      <div class="d-mesure"><span>Mise conseillée <small>(Kelly × ${r.kelly_fraction})</small></span>${barre(mise, 0, r.mise_max, 0, COUL.core)}<b>${mise > 0 ? pct(mise, 1) + " du compte" : "rien"}</b></div>
+      <p class="d-explique">Objectif ${pct(mc.tp, 1)}, stop ${pct(mc.sl, 1)}, horizon ${f.classe === "action" ? "10 jours de Bourse" : "12 h"}. ${x ? "Statut : " + esc(x.statut) + "." : ""}</p>` : `<div class="d-vide">En attente de la première analyse.</div>`;
+
+    // les signaux pondérés
+    const cl = f.classe || "crypto", noms = D.signaux[cl] || [], poids = D.poids[cl] || {}, s = f.signaux || {};
+    const contrib = noms.map((n) => { const pw = poids[n] || { signe: 1, poids: 0.2 }; return { n, pw, v: (s[n] ?? 0) * pw.signe * pw.poids, brut: s[n] ?? 0 }; });
+    const echelle = Math.max(0.15, ...contrib.map((k) => Math.abs(k.v)));
+    el("a-signaux-corps").innerHTML = contrib.map(({ n, pw, v, brut }) => `
+      <div class="d-signal" title="${esc((SIGNAUX_FR[n] || [n, ""])[1])}">
+        <div class="d-sig-nom"><b>${esc((SIGNAUX_FR[n] || [n])[0])}</b>${pw.signe < 0 ? ' <span class="d-badge inv" title="lu à l\'envers : il a annoncé l\'inverse ces dernières semaines">↺ inversé</span>' : ""}
+          ${pw.ic == null ? "" : pw.net ? '<span class="d-badge ok" title="son effet passé dépasse le hasard">fiable</span>' : '<span class="d-badge bruit" title="effet passé pas encore prouvé">bruit</span>'}
+          <small>${esc((f.details || {})[n] || "")}</small></div>
+        <div class="d-sig-barre"><i class="z"></i><i class="v ${v >= 0 ? "haut" : "bas"}" style="${v >= 0 ? "left:50%" : `left:${50 - Math.abs(v) / echelle * 50}%`};width:${Math.abs(v) / echelle * 50}%"></i></div>
+        <div class="d-sig-val"><b class="${v >= 0 ? "d-hausse" : "d-baisse"}">${v >= 0 ? "▲" : "▼"} ${Math.abs(v).toFixed(2)}</b><small>brut ${brut >= 0 ? "+" : ""}${brut.toFixed(2)} · poids ${pct(pw.poids)}</small></div>
+      </div>`).join("") + (f.p_long != null ? `<p class="d-explique">Somme pondérée → <b>${pct(f.p_long)}</b> de chances de hausse selon le moteur. ${D.calibration_t ? "Poids calibrés le " + jourHeure(D.calibration_t) + "." : ""}</p>` : "");
+    el("a-signaux-info").textContent = "◀ baisse · hausse ▶";
+
+    // Monte-Carlo : texte
+    if (mc) {
+      const ch = mc.chemins || [], haut = Math.log(1 + mc.tp), bas = Math.log(1 - mc.sl);
+      const fins = ch.map((c) => c.c[c.c.length - 1]);
+      const tp = fins.filter((v) => v >= haut - 1e-6).length, sl = fins.filter((v) => v <= bas + 1e-6).length;
+      const milieu = ch.length - tp - sl, milieuG = ch.filter((c, i) => c.g && fins[i] < haut - 1e-6 && fins[i] > bas + 1e-6).length;
+      el("a-mc-texte").innerHTML = `Sur ${ch.length} avenirs : <b class="d-hausse">${tp} touchent l'objectif</b>, <b class="d-baisse">${sl} le stop</b>, ${milieu} finissent entre les deux (${milieuG} en gain). Médiane finale : <b>${pct(Math.exp(mediane(fins)) - 1, 1)}</b>.`;
+      el("a-mc-info").textContent = (f.sens === "long" ? "▲ " : "▼ ") + (f.classe === "action" ? "10 jours" : "12 h");
+    } else el("a-mc-texte").textContent = "";
+
+    // actualités et historique
+    const v = (D.veille || {})[sel], mac = (D.veille || {})._macro;
+    const passes = D.fills.filter((y) => y.symbole === sel), fant = (D.ombres.dernieres || []).filter((y) => y.symbole === sel);
+    const lec = D.lecons.filter((y) => y.symbole === sel);
+    el("a-infos-corps").innerHTML =
+      `<div class="d-sous-titre">Actualités (veille web)</div>` +
+      (v ? `<div class="d-info${v.risque ? " risque" : ""}">${v.risque ? "⚠ <b>Événement proche</b> · " : ""}${esc(v.actualite)}<small>Prochain événement : ${esc(v.evenement)} · recherché à ${heure(v.t)}</small></div>`
+         : `<div class="d-vide">Pas encore recherché : la veille ne cherche que pour les 3 meilleurs candidats, juste avant une décision.</div>`) +
+      (mac ? `<div class="d-info macro"><b>Calendrier économique</b> · ${esc(mac.texte)}<small>recherché à ${heure(mac.t)}</small></div>` : "") +
+      `<div class="d-sous-titre">Ce que le desk a fait sur ${esc(libelle(f))}</div>` +
+      ([...passes.map((y) => `<div class="d-mini-ligne"><span class="d-gris">${jourHeure(y.ferme_le)}</span><span>${sensTxt(y)} · ${motifTxt(y)}</span><b class="${y.gain >= 0 ? "d-hausse" : "d-baisse"}">${signe(y.gain)}</b></div>`),
+        ...fant.map((y) => `<div class="d-mini-ligne"><span class="d-gris">${jourHeure(y.ferme_le)}</span><span>fantôme · ${esc(y.pourquoi)}</span><b class="${y.gain >= 0 ? "d-hausse" : "d-baisse"}">${signe(y.gain)}</b></div>`),
+        ...lec.map((y) => `<div class="d-mini-ligne lecon"><span class="d-gris">${jourHeure(y.t)}</span><span>💡 ${esc(y.texte)}</span></div>`)].join("")
+        || `<div class="d-vide">Aucune opération sur cet actif pour l'instant.</div>`);
+    dessinerPrix(el("a-prix"));
+  }
+
+  const mediane = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+  const motifTxt = (y) => ({ OBJECTIF: "objectif atteint", STOP: y.suiveur ? "stop suiveur (gain protégé)" : "stop touché", "DURÉE": "durée max",
+                             MANUEL: "fermée à la main", "LIQUIDÉ": "liquidée" }[y.motif] || y.motif);
+
+  function rendreHisto() {
+    const c = D.compte, pc = c.par_classe, br = D.brier;
+    const total = pc.crypto.total + pc.action.total;
+    el("h-resume").innerHTML = `
+      <div class="k"><small>OPÉRATIONS FINIES</small><b>${c.operations}</b><span>${c.gagnes} gagnées · ${c.perdus} perdues</span></div>
+      <div class="k"><small>RÉUSSITE</small><b>${c.reussite == null ? "—" : pct(c.reussite, 1)}</b><span>part des opérations gagnantes</span></div>
+      <div class="k"><small>GAIN DES OPÉRATIONS FINIES</small><b class="${total >= 0 ? "d-hausse" : "d-baisse"}">${signe(total)}</b><span>cryptos ${signe(pc.crypto.total, 0)} · actions ${signe(pc.action.total, 0)}</span></div>
+      <div class="k"><small>PIRE RECUL</small><b class="${c.pire_recul < 0 ? "d-baisse" : ""}">${c.pire_recul < 0 ? "−" + dollars(-c.pire_recul, 0) : "aucun"}</b><span>plus grosse baisse depuis un sommet</span></div>
+      <div class="k"><small>FINANCEMENT PAYÉ</small><b>${signe(-c.frais_financement, 2)}</b><span>coût des positions crypto à levier</span></div>
+      <div class="k" data-aide="desk_brier"><small>FIABILITÉ DES PRÉVISIONS</small><b>${br ? (br.fable <= br.mc ? "Fable" : "Monte-Carlo") + " meilleur" : "—"}</b>
+        <span>${br ? `Brier Fable ${br.fable.toFixed(3)} · MC ${br.mc.toFixed(3)} (${br.n} op.)` : "après 1 opération finie"}</span></div>`;
+    el("h-fills-info").textContent = D.fills.length ? `${D.fills.length} dernières` : "";
+    el("h-fills-liste").innerHTML = D.fills.length ? `<div class="d-table"><div class="d-th"><span>Fermée</span><span>Actif</span><span>Sens</span><span>Entrée → sortie</span><span>Durée</span><span>Comment</span><span>Résultat</span></div>` +
+      D.fills.map((y) => `<div class="d-tr" data-sel="${y.symbole}" title="${esc(y.raison)}"><span class="d-gris">${jourHeure(y.ferme_le)}</span><b>${esc(libelle(y))}</b>
+        <span class="${y.sens === "long" ? "d-hausse" : "d-baisse"}">${sensTxt(y)}</span><span>${prixTxt(y.entree)} → ${prixTxt(y.sortie)}</span>
+        <span>${duree(y.ferme_le - y.ouvert_le)}</span><span>${motifTxt(y)}</span><b class="${y.gain >= 0 ? "d-hausse" : "d-baisse"}">${signe(y.gain)}</b></div>`).join("") + "</div>"
+      : `<div class="d-vide">Aucune opération finie pour l'instant.</div>`;
+    el("h-appris-info").textContent = D.calibration_t ? "calibré le " + jourHeure(D.calibration_t) : "calibration en cours…";
+    el("h-appris-corps").innerHTML = ["crypto", "action"].map((cl) => `<div class="d-sous-titre">Desk ${nomDesk(cl)}</div>
+      <div class="d-table appris"><div class="d-th"><span>Signal</span><span>Poids</span><span>Corrélation passée</span><span>Verdict</span><span>Ajustement</span></div>` +
+      (D.signaux[cl] || []).map((n) => { const pw = (D.poids[cl] || {})[n] || {};
+        return `<div class="d-tr" title="${esc((SIGNAUX_FR[n] || ["", ""])[1])}"><b>${esc((SIGNAUX_FR[n] || [n])[0])}</b><span>${pct(pw.poids || 0)}</span>
+          <span>${pw.ic == null ? "non mesurable" : (pw.ic >= 0 ? "+" : "") + pw.ic.toFixed(3)}</span>
+          <span>${pw.ic == null ? '<span class="d-gris">—</span>' : pw.net ? (pw.signe < 0 ? '<span class="d-badge inv">↺ lu à l\'envers</span>' : '<span class="d-badge ok">fiable</span>') : '<span class="d-badge bruit">dans le bruit</span>'}</span>
+          <span class="${(pw.appris || 1) >= 1 ? "d-hausse" : "d-baisse"}">×${(pw.appris || 1).toFixed(2)}</span></div>`; }).join("") + "</div>").join("");
     const o = D.ombres;
     el("d-fantomes-info").innerHTML = o.n ? `${o.gagnes}/${o.n} auraient gagné · <span class="${o.total >= 0 ? "d-baisse" : "d-hausse"}">${signe(o.total, 0)}</span>` : (o.en_cours ? `${o.en_cours} en cours` : "");
     el("d-fantomes-liste").innerHTML = (o.n ? `<div class="d-verdict">${o.total < 0 ? `Les refus ont <b class="d-hausse">évité ${dollars(-o.total, 0)} de pertes</b> : le veto protège le compte.`
         : `Les refus ont <b class="d-baisse">laissé passer ${dollars(o.total, 0)} de gains</b> : le desk est peut-être trop prudent (baisse le « score mini d'Opus »).`}</div>` : "") +
-      (o.dernieres.map((x) => `<div class="d-mini-ligne"><span class="d-gris">${jourHeure(x.ferme_le)}</span><b>${esc(libelle(x))}</b>
-        <span>${x.sens} · ${esc(x.pourquoi)}</span><span class="${x.gain >= 0 ? "d-hausse" : "d-baisse"}">${signe(x.gain)}</span></div>`).join("")
-        || `<div class="d-gris" style="padding:8px 2px">${o.en_cours ? o.en_cours + " opération(s) refusée(s) suivie(s) en ce moment…" : "Aucune opération refusée pour l'instant."}</div>`);
-    // leçons
+      (o.dernieres.map((y) => `<div class="d-mini-ligne"><span class="d-gris">${jourHeure(y.ferme_le)}</span><b>${esc(libelle(y))}</b>
+        <span>${y.sens} · ${esc(y.pourquoi)}</span><span class="${y.gain >= 0 ? "d-hausse" : "d-baisse"}">${signe(y.gain)}</span></div>`).join("")
+        || `<div class="d-vide">${o.en_cours ? o.en_cours + " opération(s) refusée(s) suivie(s) en ce moment…" : "Aucune opération refusée pour l'instant."}</div>`);
     el("d-lecons-info").textContent = D.lecons.length ? D.lecons.length + " récentes" : "";
     el("d-lecons-liste").innerHTML = D.lecons.map((l) => `<div class="d-mini-ligne lecon"><span class="d-gris">${jourHeure(l.t)}</span>
       <b class="${l.gain >= 0 ? "d-hausse" : "d-baisse"}">${esc(court(l.symbole))}</b><span>${esc(l.texte)}</span></div>`).join("")
-      || `<div class="d-gris" style="padding:8px 2px">Une leçon s'écrira après chaque opération close.</div>`;
-    // réglages
+      || `<div class="d-vide">Une leçon s'écrira après chaque opération close.</div>`;
+  }
+
+  function reglages() {
+    const r = D.reglages;
     document.querySelectorAll("#d-reglages [data-r]").forEach((i) => { if (document.activeElement !== i) i.value = r[i.dataset.r]; });
     document.querySelectorAll("#d-reglages [data-c]").forEach((i) => (i.checked = !!r[i.dataset.c]));
     if (document.activeElement !== el("d-actions")) el("d-actions").value = (r.actions || []).join(", ");
     if (document.activeElement !== el("d-capital")) el("d-capital").value = r.capital_depart;
     el("d-cout-info").textContent = `Aujourd'hui : ${D.appels.n} décision(s) sur ${r.appels_max_jour}, coût des IA ≈ ${dollars(D.appels.cout, 3)}.`;
-    // graphiques de prix
-    titrePrix("d-prix-1", D.focus);
-    titrePrix("d-prix-2", second());
-    dessinerStatiques();
   }
 
-  function titrePrix(id, sym) {
-    const p = piece(sym), pos = D.positions.find((x) => x.symbole === sym);
-    const zone = el(id);
-    zone.dataset.sym = sym;
-    const titre = p.classe === "action" ? `${esc(libelle(p))} <span class="d-gris" style="font-size:11px">${esc(p.nom || "")}</span>` : `${court(sym)}-PERP`;
-    zone.querySelector(".d-titre").innerHTML = `<span style="color:${couleur(p)}">●</span> <b>${titre}</b>
-      <b>${prixTxt(p.prix)}</b><span class="${p.var24 >= 0 ? "d-hausse" : "d-baisse"}">${p.var24 == null ? "" : (p.var24 >= 0 ? "+" : "") + p.var24.toFixed(2) + (p.classe === "action" ? " % jour" : " % 24 h")}</span>
-      <span class="d-droite">${pos ? `<span class="${pos.sens === "long" ? "d-hausse" : "d-baisse"}">● ${pos.classe === "action" ? "ACHETÉ" : pos.sens.toUpperCase() + " " + pos.levier + "x"}${pos.suiveur ? " 🛡" : ""}</span>`
-        : p.p_long != null ? `P(hausse) ${(p.p_long * 100).toFixed(0)} %` : ""}${p.classe === "action" ? ` · bougies 1 h · ${esc(p.horaire || "")}` : " · bougies 5 min"}</span>`;
+  function chargerBougies(sym) {
     const cache = bougiesCache[sym];
-    if (!cache || Date.now() - cache.t > 60000) {
-      bougiesCache[sym] = { t: Date.now(), donnees: cache?.donnees };
-      fetch("/trading/desk/bougies/" + encodeURIComponent(sym)).then((r) => r.json()).then((d) => {
-        if (Array.isArray(d)) { bougiesCache[sym].donnees = d; dessinerStatiques(); }
-      }).catch(() => {});
-    }
+    if (cache && Date.now() - cache.t < 60000) return;
+    bougiesCache[sym] = { t: Date.now(), donnees: cache?.donnees };
+    fetch("/trading/desk/bougies/" + encodeURIComponent(sym)).then((r) => r.json()).then((d) => {
+      if (Array.isArray(d)) { bougiesCache[sym].donnees = d; if (onglet === "analyse") dessinerPrix(el("a-prix")); }
+    }).catch(() => {});
   }
 
   // ------------------------------------------------------------------ dessin -------------------------------
@@ -405,24 +561,6 @@
     return { ctx, l: r.width, h: r.height };
   }
 
-  function miniCourbe(cv, serie) {
-    if (!serie || serie.length < 2) return;
-    const { ctx, l, h } = toile(cv);
-    const s = serie.slice(-48), mn = Math.min(...s), mx = Math.max(...s);
-    ctx.strokeStyle = s[s.length - 1] >= s[0] ? COUL.long : COUL.short;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    s.forEach((v, i) => { const x = i / (s.length - 1) * l, y = h - 1 - (v - mn) / ((mx - mn) || 1) * (h - 2); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
-    ctx.stroke();
-  }
-
-  function dessinerStatiques() {
-    if (!D) return;
-    dessinerCourbe();
-    dessinerPrix(el("d-prix-1"));
-    dessinerPrix(el("d-prix-2"));
-  }
-
   function dessinerCourbe() {
     const { ctx, l, h } = toile(el("d-courbe").querySelector("canvas"));
     const pts = D.courbe;
@@ -430,48 +568,57 @@
       ctx.fillStyle = COUL.gris; ctx.font = "12px Consolas"; ctx.fillText("La courbe se dessine minute après minute.", 14, h / 2);
       return;
     }
-    const vs = pts.map((p) => p[1]), mn = Math.min(...vs), mx = Math.max(...vs), marge = (mx - mn) * 0.1 || 1;
-    const X = (i) => 12 + i / (pts.length - 1) * (l - 70), Y = (v) => 10 + (1 - (v - mn + marge) / (mx - mn + 2 * marge)) * (h - 24);
+    const vs = pts.map((p) => p[1]), mn = Math.min(...vs, D.compte.depart), mx = Math.max(...vs, D.compte.depart), marge = (mx - mn) * 0.1 || 1;
+    const X = (i) => 12 + i / (pts.length - 1) * (l - 70), Y = (v) => 10 + (1 - (v - mn + marge) / (mx - mn + 2 * marge)) * (h - 30);
     ctx.font = "10px Consolas"; ctx.fillStyle = COUL.gris; ctx.textAlign = "right";
     for (let k = 0; k <= 3; k++) {
       const v = mn - marge + (mx - mn + 2 * marge) * k / 3;
       ctx.strokeStyle = COUL.grille; ctx.beginPath(); ctx.moveTo(12, Y(v)); ctx.lineTo(l - 58, Y(v)); ctx.stroke();
       ctx.fillText(v >= 10000 ? (v / 1000).toFixed(1) + "k" : v.toFixed(0), l - 6, Y(v) + 3);
     }
-    // ligne du capital de départ
-    if (D.compte.depart >= mn - marge && D.compte.depart <= mx + marge) {
-      ctx.setLineDash([2, 5]); ctx.strokeStyle = "rgba(233, 251, 255, 0.3)";
-      ctx.beginPath(); ctx.moveTo(12, Y(D.compte.depart)); ctx.lineTo(l - 58, Y(D.compte.depart)); ctx.stroke(); ctx.setLineDash([]);
-    }
+    ctx.setLineDash([2, 5]); ctx.strokeStyle = "rgba(233, 251, 255, 0.35)";
+    ctx.beginPath(); ctx.moveTo(12, Y(D.compte.depart)); ctx.lineTo(l - 58, Y(D.compte.depart)); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(233, 251, 255, 0.45)"; ctx.textAlign = "left"; ctx.fillText("départ", 16, Y(D.compte.depart) - 4);
     let sommet = vs[0];
     ctx.fillStyle = "rgba(255, 92, 122, 0.18)";
     for (let i = 1; i < pts.length; i++) {
       sommet = Math.max(sommet, vs[i]);
       if (vs[i] < sommet) ctx.fillRect(X(i - 1), Y(sommet), X(i) - X(i - 1) + 0.5, Y(vs[i]) - Y(sommet));
     }
-    const g = ctx.createLinearGradient(0, 0, l, 0);
-    g.addColorStop(0, "#1f8f6a"); g.addColorStop(1, COUL.long);
-    ctx.strokeStyle = g; ctx.lineWidth = 1.6; ctx.shadowColor = COUL.long; ctx.shadowBlur = 8;
+    const fin = vs[vs.length - 1] >= D.compte.depart ? COUL.long : COUL.short;
+    ctx.strokeStyle = fin; ctx.lineWidth = 1.6; ctx.shadowColor = fin; ctx.shadowBlur = 8;
     ctx.beginPath(); vs.forEach((v, i) => (i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)))); ctx.stroke();
-    ctx.shadowBlur = 0;
+    ctx.shadowBlur = 0; ctx.lineWidth = 1;
     ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(X(pts.length - 1), Y(vs[vs.length - 1]), 3, 0, 7); ctx.fill();
+    ctx.fillStyle = COUL.gris; ctx.textAlign = "left";
+    ctx.fillText(jourHeure(pts[0][0]), 12, h - 6); ctx.textAlign = "right"; ctx.fillText(jourHeure(pts[pts.length - 1][0]), l - 58, h - 6);
   }
 
   function dessinerPrix(zone) {
     const sym = zone.dataset.sym, b = bougiesCache[sym]?.donnees;
     const { ctx, l, h } = toile(zone.querySelector("canvas"));
     if (!b || b.length < 5) { ctx.fillStyle = COUL.gris; ctx.font = "12px Consolas"; ctx.fillText("Chargement des bougies…", 14, h / 2); return; }
-    const pos = D.positions.find((p) => p.symbole === sym);
+    const pos = D.positions.find((p) => p.symbole === sym), f = piece(sym), der = b[b.length - 1].c;
+    let niveaux = null;                       // sans position : le stop et l'objectif que proposerait le moteur
+    if (pos) niveaux = { tp: pos.tp, sl: pos.sl, entree: pos.entree, propose: false };
+    else if (f.mc) niveaux = f.sens === "long" ? { tp: der * (1 + f.mc.tp), sl: der * (1 - f.mc.sl), propose: true }
+                                              : { tp: der * (1 - f.mc.tp), sl: der * (1 + f.mc.sl), propose: true };
     const vol = b.map((x) => x.v), vmax = Math.max(...vol) || 1;
     let mn = Math.min(...b.map((x) => x.l)), mx = Math.max(...b.map((x) => x.h));
-    if (pos) { mn = Math.min(mn, pos.sl, pos.tp); mx = Math.max(mx, pos.sl, pos.tp); }
-    const bas = h - 34, droite = l - 70, pas = droite / b.length;
+    if (niveaux) { mn = Math.min(mn, niveaux.sl, niveaux.tp); mx = Math.max(mx, niveaux.sl, niveaux.tp); }
+    const bas = h - 34, droite = l - 76, pas = droite / b.length;
     const Y = (v) => 14 + (1 - (v - mn) / ((mx - mn) || 1)) * (bas - 20);
     ctx.font = "10px Consolas"; ctx.textAlign = "right";
     for (let k = 0; k <= 4; k++) {
       const v = mn + (mx - mn) * k / 4;
       ctx.strokeStyle = COUL.grille; ctx.beginPath(); ctx.moveTo(0, Y(v)); ctx.lineTo(droite, Y(v)); ctx.stroke();
       ctx.fillStyle = COUL.gris; ctx.fillText(prixTxt(v).replace("$", ""), l - 4, Y(v) + 3);
+    }
+    if (niveaux) {                                  // zones de gain et de perte
+      ctx.fillStyle = "rgba(47, 227, 160, 0.06)";
+      ctx.fillRect(0, Math.min(Y(niveaux.tp), Y(niveaux.entree ?? der)), droite, Math.abs(Y(niveaux.tp) - Y(niveaux.entree ?? der)));
+      ctx.fillStyle = "rgba(255, 92, 122, 0.06)";
+      ctx.fillRect(0, Math.min(Y(niveaux.sl), Y(niveaux.entree ?? der)), droite, Math.abs(Y(niveaux.sl) - Y(niveaux.entree ?? der)));
     }
     b.forEach((x, i) => {
       const cx = i * pas + pas / 2, haut = x.c >= x.o;
@@ -486,46 +633,45 @@
     ctx.stroke(); ctx.lineWidth = 1;
     const etiquette = (v, texte, coul, plein) => {
       ctx.setLineDash([4, 4]); ctx.strokeStyle = coul; ctx.beginPath(); ctx.moveTo(0, Y(v)); ctx.lineTo(droite, Y(v)); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = plein ? coul : "rgba(4, 10, 18, 0.9)"; ctx.fillRect(droite + 2, Y(v) - 8, 66, 16);
-      ctx.strokeRect(droite + 2, Y(v) - 8, 66, 16);
-      ctx.fillStyle = plein ? "#04121c" : coul; ctx.textAlign = "center"; ctx.fillText(texte, droite + 35, Y(v) + 4);
+      ctx.fillStyle = plein ? coul : "rgba(4, 10, 18, 0.9)"; ctx.fillRect(droite + 2, Y(v) - 8, 72, 16);
+      ctx.strokeRect(droite + 2, Y(v) - 8, 72, 16);
+      ctx.fillStyle = plein ? "#04121c" : coul; ctx.textAlign = "center"; ctx.fillText(texte, droite + 38, Y(v) + 4);
     };
-    if (pos) {
-      etiquette(pos.entree, "ENTRÉE", "#e9fbff");
-      etiquette(pos.tp, "TP", COUL.long);
-      etiquette(pos.sl, pos.suiveur ? "SL 🛡" : "SL", COUL.short);
-      const g = (pos.sens === "long" ? 1 : -1) * ((pos.prix || pos.entree) - pos.entree) / pos.entree * pos.notionnel;
-      ctx.font = "bold 11px Consolas"; ctx.fillStyle = g >= 0 ? COUL.long : COUL.short; ctx.textAlign = "left";
-      ctx.fillText(`${pos.classe === "action" ? "ACHETÉ" : pos.sens.toUpperCase() + " " + pos.levier + "x"}  ${signe(g)}`, 8, h - 40);
+    if (niveaux) {
+      if (niveaux.entree) etiquette(niveaux.entree, "ENTRÉE", "#e9fbff");
+      etiquette(niveaux.tp, niveaux.propose ? "objectif ?" : "OBJECTIF", COUL.long);
+      etiquette(niveaux.sl, niveaux.propose ? "stop ?" : pos.suiveur ? "STOP 🛡" : "STOP", COUL.short);
     }
-    const der = b[b.length - 1].c;
+    if (pos) {
+      const g = gainPos(pos);
+      ctx.font = "bold 11px Consolas"; ctx.fillStyle = g >= 0 ? COUL.long : COUL.short; ctx.textAlign = "left";
+      ctx.fillText(`${sensTxt(pos).toUpperCase()}  ${signe(g)}`, 8, h - 40);
+    }
     etiquette(der, prixTxt(der).replace("$", ""), der >= b[0].c ? COUL.long : COUL.short, true);
     ctx.textAlign = "left";
   }
 
   // ------------------------------------------------------------------ dessins animés ------------------------
   function animer(maintenant) {
-    if (!document.hidden && D) {
+    if (!document.hidden && D && onglet === "analyse") {
       const t = (maintenant - t0) / 1000;
       dessinerCoeur(t);
-      dessinerCircuit(t);
-      dessinerProba(t);
       dessinerMC(t);
     }
     setTimeout(() => requestAnimationFrame(animer), 33);       // ~30 images/s : reste léger
   }
 
-  function activite(qui) {
-    const l = [...D.trace].reverse().find((x) => x.qui === qui);
+  function activite(qui, cl) {
+    const l = [...D.trace].reverse().find((x) => x.qui === qui && (!x.desk || x.desk === cl));
     const recent = l ? Math.max(0, 1 - (Date.now() / 1000 - l.t) / 90) : 0;
-    return Math.min(1, (D.en_cours ? 0.6 : 0.15) + recent);
+    return Math.min(1, ((D.desks || {})[cl]?.en_cours ? 0.6 : 0.15) + recent);
   }
 
   function dessinerCoeur(t) {
     const { ctx, l, h } = toile(el("d-coeur").querySelector("canvas"));
-    const f = piece(D.focus), cy = h * 0.5;
-    const ax = l * 0.2, bx = l * 0.5, cx = l * 0.8, R = Math.min(h * 0.3, l * 0.14), cyO = cy - h * 0.04;
-    const aF = activite("fable"), aO = activite("opus");
+    const f = piece(sel), cy = h * 0.5, cl = f.classe || "crypto";
+    const ax = l * 0.2, bx = l * 0.5, cx = l * 0.8, R = Math.min(h * 0.27, l * 0.14), cyO = cy - h * 0.04;
+    const aF = activite("fable", cl), aO = activite("opus", cl);
     for (let i = 0; i < 70; i++) {
       const u = ((t * (0.12 + aF * 0.25) + i / 70) % 1);
       const versOpus = i % 2;
@@ -554,8 +700,8 @@
       ctx.lineTo(Math.cos(a) * (R * 1.35 + longueur), Math.sin(a) * (R * 1.35 + longueur)); ctx.stroke();
     }
     logo(ctx, 0, 0, R * 0.36, COUL.fable, t * 0.3 * (0.3 + aF));
-    boite(ctx, -R * 0.05, -R * 1.18, `α ${f.alpha?.toFixed(2) ?? "—"}`, COUL.fable);
-    boite(ctx, -R * 0.05, R * 1.22, `β ${f.beta?.toFixed(2) ?? "—"}`, COUL.fable);
+    boite(ctx, -R * 0.55, -R * 1.18, `α ${f.alpha?.toFixed(2) ?? "—"}`, COUL.fable);
+    boite(ctx, R * 0.55, -R * 1.18, `β ${f.beta?.toFixed(2) ?? "—"}`, COUL.fable);
     ctx.restore();
 
     const rc = Math.min(R * 0.55, h * 0.2);
@@ -575,7 +721,6 @@
     boite(ctx, 0, rc + 18, f.classe === "action" ? "ÉVITER" : "SHORT", COUL.short, p < 0.5);
     ctx.restore();
 
-    // Opus : sphère en fil de fer + orbite des actifs de la même famille que l'actif suivi
     ctx.save(); ctx.translate(cx, cyO);
     const rs = R * 0.62;
     for (let k = 0; k < 9; k++) {
@@ -588,7 +733,7 @@
       ctx.beginPath(); ctx.ellipse(0, k * rs / 4, Math.sqrt(1 - (k / 4) ** 2) * rs, rs * 0.08, 0, 0, 7); ctx.stroke();
     }
     logo(ctx, 0, 0, R * 0.3, COUL.opus, -t * 0.25 * (0.3 + aO));
-    const orbite = D.pieces.filter((x) => x.classe === (f.classe || "crypto"));
+    const orbite = D.pieces.filter((x) => x.classe === cl);
     const n = Math.max(1, orbite.length), ro = R * 1.12;
     orbite.forEach((pc, i) => {
       const a0 = i / n * 6.283 - 1.57, a1 = a0 + 6.283 / n - 0.05;
@@ -601,11 +746,11 @@
     D.fills.forEach((x) => (gains[x.symbole] = (gains[x.symbole] || 0) + x.gain));
     orbite.forEach((pc, i) => {
       const a = i / n * 6.283 - 1.57 + t * 0.05, nom = libelle(pc);
-      const x = Math.cos(a) * ro, y = Math.sin(a) * ro, focus = pc.symbole === D.focus;
+      const x = Math.cos(a) * ro, y = Math.sin(a) * ro, choisi = pc.symbole === sel;
       const enPos = D.positions.some((q) => q.symbole === pc.symbole);
-      ctx.fillStyle = "#04121c"; ctx.strokeStyle = couleur(pc); ctx.lineWidth = focus || enPos ? 2.5 : 1.2;
-      if (focus) { ctx.shadowColor = couleur(pc); ctx.shadowBlur = 14; }
-      ctx.beginPath(); ctx.arc(x, y, focus ? 15 : 12, 0, 7); ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0; ctx.lineWidth = 1;
+      ctx.fillStyle = "#04121c"; ctx.strokeStyle = couleur(pc); ctx.lineWidth = choisi || enPos ? 2.5 : 1.2;
+      if (choisi) { ctx.shadowColor = couleur(pc); ctx.shadowBlur = 14; }
+      ctx.beginPath(); ctx.arc(x, y, choisi ? 15 : 12, 0, 7); ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0; ctx.lineWidth = 1;
       ctx.fillStyle = couleur(pc); ctx.font = "bold 8px Consolas"; ctx.textAlign = "center"; ctx.fillText(nom.slice(0, 4), x, y + 3);
       const g = gains[pc.symbole];
       if (g) {
@@ -639,96 +784,67 @@
     ctx.fillStyle = plein ? "#04121c" : coul; ctx.textAlign = "center"; ctx.fillText(texte, x, y + 4);
   }
 
-  function dessinerCircuit(t) {
-    const { ctx, l, h } = toile(el("d-circuit").querySelector("canvas"));
-    const f = piece(D.focus), s = f.signaux || {}, cl = f.classe || "crypto";
-    const noms = D.signaux[cl], poids = D.poids[cl] || {};
-    const gauche = 112, pasY = (h - 16) / noms.length;
-    const portes = ["H", "Ry", "Rz", "T", "X", "Ry", "Rz", "S"];
-    ctx.font = "10.5px Consolas";
-    noms.forEach((n, i) => {
-      const y = 12 + pasY * (i + 0.5), brut = s[n] ?? 0, pw = poids[n] || { signe: 1, poids: 0.2 };
-      const v = brut * pw.signe;                         // la valeur telle qu'elle compte (sens calibré)
-      ctx.fillStyle = "#cfe9f6"; ctx.textAlign = "left"; ctx.fillText(NOMS_SIGNAUX[n] || n, 4, y + 4);
-      if (pw.signe < 0) { ctx.fillStyle = COUL.fable; ctx.fillText("↺", 72, y + 4); }
-      ctx.fillStyle = "rgba(169, 139, 255, 0.25)"; ctx.fillRect(84, y - 3, 22, 6);
-      ctx.fillStyle = COUL.core; ctx.fillRect(84, y - 3, Math.min(22, pw.poids * 55), 6);
-      ctx.strokeStyle = "rgba(207, 233, 246, 0.35)"; ctx.beginPath(); ctx.moveTo(gauche - 4, y); ctx.lineTo(l - 8, y); ctx.stroke();
-      const u = (t * 0.25 + i * 0.17) % 1;
-      ctx.fillStyle = v >= 0 ? COUL.long : COUL.short;
-      ctx.beginPath(); ctx.arc(gauche + u * (l - gauche - 16), y, 2.2, 0, 7); ctx.fill();
-      const n2 = 2 + Math.round(Math.abs(v) * 4);
-      for (let k = 0; k < n2; k++) {
-        const x = gauche + (k + 0.3) * (l - gauche - 50) / 6, porte = portes[(i + k) % portes.length];
-        ctx.fillStyle = (k + i) % 3 === 0 ? (v >= 0 ? "rgba(47, 227, 160, 0.85)" : "rgba(255, 92, 122, 0.85)") : "rgba(95, 216, 255, 0.75)";
-        ctx.fillRect(x - 9, y - 8, 18, 16);
-        ctx.fillStyle = "#04121c"; ctx.textAlign = "center"; ctx.fillText(porte, x, y + 4);
-      }
-      ctx.strokeStyle = v >= 0 ? COUL.long : COUL.short; ctx.strokeRect(l - 46, y - 8, 40, 16);
-      ctx.fillStyle = v >= 0 ? COUL.long : COUL.short; ctx.textAlign = "center"; ctx.fillText((v >= 0 ? "+" : "") + v.toFixed(2), l - 26, y + 4);
-    });
-    for (let i = 0; i < noms.length - 1; i++) {
-      const a = (s[noms[i]] ?? 0) * (poids[noms[i]]?.signe || 1), b = (s[noms[i + 1]] ?? 0) * (poids[noms[i + 1]]?.signe || 1);
-      if (a * b <= 0) continue;
-      const x = gauche + ((i * 2 + 5) % 6 + 0.75) * (l - gauche - 50) / 6, y1 = 12 + pasY * (i + 0.5), y2 = y1 + pasY;
-      ctx.strokeStyle = "rgba(233, 251, 255, 0.6)"; ctx.beginPath(); ctx.moveTo(x, y1); ctx.lineTo(x, y2); ctx.stroke();
-      ctx.fillStyle = "#e9fbff"; ctx.beginPath(); ctx.arc(x, y1, 3, 0, 7); ctx.fill();
-      ctx.beginPath(); ctx.arc(x, y2, 6, 0, 7); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x - 6, y2); ctx.lineTo(x + 6, y2); ctx.stroke();
-    }
-  }
-
-  function dessinerProba(t) {
-    const { ctx, l, h } = toile(el("d-proba").querySelector("canvas"));
-    const f = piece(D.focus), p = f.p_long ?? 0.5, n = 15;
-    const binom = (k) => { let c = 1; for (let i = 0; i < k; i++) c = c * (n - i) / (i + 1); return c * p ** k * (1 - p) ** (n - k); };
-    const valeurs = Array.from({ length: n + 1 }, (_, k) => binom(k)), mx = Math.max(...valeurs);
-    const lg = (l - 20) / valeurs.length;
-    valeurs.forEach((v, k) => {
-      const bruit = 1 + Math.sin(t * 4 + k * 1.7) * 0.06;
-      const hh = v / mx * (h - 34) * bruit, x = 10 + k * lg;
-      ctx.fillStyle = k < n / 2 ? `rgba(255, 92, 122, ${0.4 + v / mx * 0.6})` : `rgba(95, 216, 255, ${0.4 + v / mx * 0.6})`;
-      ctx.fillRect(x + 2, h - 18 - hh, lg - 4, hh);
-    });
-    ctx.font = "9.5px Consolas"; ctx.fillStyle = COUL.short; ctx.textAlign = "left"; ctx.fillText(f.classe === "action" ? "états BAISSE" : "états SHORT", 10, h - 5);
-    ctx.fillStyle = COUL.opus; ctx.textAlign = "right"; ctx.fillText(f.classe === "action" ? "états HAUSSE" : "états LONG", l - 10, h - 5);
-    el("d-mesure").textContent = "mesure" + ".".repeat(1 + Math.floor(t * 2) % 3) + ` P(hausse) ${(p * 100).toFixed(0)} %`;
-  }
-
+  // Monte-Carlo : éventail des avenirs (10-90 % et 25-75 %), médiane, et à droite le décompte des issues
   function dessinerMC(t) {
-    const { ctx, l, h } = toile(el("d-mc").querySelector("canvas"));
-    const f = piece(D.focus), mc = f.mc;
-    if (!mc) { ctx.fillStyle = COUL.gris; ctx.font = "12px Consolas"; ctx.fillText("En attente de la première analyse…", 12, h / 2); return; }
-    const haut = Math.log(1 + mc.tp), bas = Math.log(1 - mc.sl), marge = (haut - bas) * 0.12;
-    const Y = (v) => 8 + (1 - (v - bas + marge) / (haut - bas + 2 * marge)) * (h - 18);
-    const lmax = Math.max(...mc.chemins.map((c) => c.c.length)) - 1 || 1, X = (i) => 10 + i / lmax * (l - 50);
-    const visible = Math.min(1, ((t % 8) / 5));
+    const { ctx, l, h } = toile(el("a-mc").querySelector("canvas"));
+    const f = piece(sel), mc = f.mc;
+    if (!mc || !mc.chemins?.length) { ctx.fillStyle = COUL.gris; ctx.font = "12px Consolas"; ctx.fillText("En attente de la première analyse…", 12, h / 2); return; }
+    const haut = Math.log(1 + mc.tp), bas = Math.log(1 - mc.sl), marge = (haut - bas) * 0.1;
+    const droite = l - 96;
+    const Y = (v) => 8 + (1 - (v - bas + marge) / (haut - bas + 2 * marge)) * (h - 22);
+    const n = Math.max(...mc.chemins.map((c) => c.c.length)), X = (i) => 10 + i / ((n - 1) || 1) * (droite - 20);
+    const complet = mc.chemins.map((c) => Array.from({ length: n }, (_, i) => c.c[Math.min(i, c.c.length - 1)]));
+    const quantile = (i, q) => { const s = complet.map((c) => c[i]).sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; };
+    const bande = (q1, q2, coul) => {
+      ctx.fillStyle = coul; ctx.beginPath();
+      for (let i = 0; i < n; i++) ctx.lineTo(X(i), Y(quantile(i, q2)));
+      for (let i = n - 1; i >= 0; i--) ctx.lineTo(X(i), Y(quantile(i, q1)));
+      ctx.closePath(); ctx.fill();
+    };
+    const visible = Math.min(1, (t % 10) / 6);
     mc.chemins.forEach((c) => {
-      ctx.strokeStyle = c.g ? "rgba(47, 227, 160, 0.35)" : "rgba(255, 92, 122, 0.3)";
+      ctx.strokeStyle = c.g ? "rgba(47, 227, 160, 0.13)" : "rgba(255, 92, 122, 0.12)";
       ctx.beginPath();
       const k = Math.max(2, Math.ceil(c.c.length * visible));
       c.c.slice(0, k).forEach((v, i) => (i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v))));
       ctx.stroke();
     });
+    bande(0.1, 0.9, "rgba(95, 216, 255, 0.10)");
+    bande(0.25, 0.75, "rgba(95, 216, 255, 0.18)");
+    ctx.strokeStyle = "#e9fbff"; ctx.lineWidth = 1.6; ctx.beginPath();
+    for (let i = 0; i < n; i++) i ? ctx.lineTo(X(i), Y(quantile(i, 0.5))) : ctx.moveTo(X(i), Y(quantile(i, 0.5)));
+    ctx.stroke(); ctx.lineWidth = 1;
     const ligne = (v, texte, coul) => {
-      ctx.setLineDash([3, 4]); ctx.strokeStyle = coul; ctx.beginPath(); ctx.moveTo(10, Y(v)); ctx.lineTo(l - 46, Y(v)); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = coul; ctx.font = "10px Consolas"; ctx.textAlign = "left"; ctx.fillText(texte, l - 42, Y(v) + 3);
+      ctx.setLineDash([3, 4]); ctx.strokeStyle = coul; ctx.beginPath(); ctx.moveTo(10, Y(v)); ctx.lineTo(droite - 10, Y(v)); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = coul; ctx.font = "10px Consolas"; ctx.textAlign = "left"; ctx.fillText(texte, 12, Y(v) - 3);
     };
-    ligne(haut, "TP", COUL.long); ligne(bas, "SL", COUL.short);
-    ctx.fillStyle = "#cfe9f6"; ctx.font = "10px Consolas"; ctx.textAlign = "left";
-    ctx.fillText(`${f.classe === "action" ? "10 jours" : "12 h"} · gain/perte ${mc.b} · Kelly ${mc.kelly >= 0 ? "+" : ""}${mc.kelly.toFixed(3)}`, 12, h - 4);
+    ligne(haut, `objectif +${pct(mc.tp, 1)}`, COUL.long); ligne(bas, `stop −${pct(mc.sl, 1)}`, COUL.short); ligne(0, "prix actuel", "rgba(233,251,255,0.5)");
+    // décompte des issues
+    const fins = complet.map((c) => c[n - 1]);
+    const nTp = fins.filter((v) => v >= haut - 1e-6).length, nSl = fins.filter((v) => v <= bas + 1e-6).length;
+    const nG = mc.chemins.filter((c, i) => c.g && fins[i] < haut - 1e-6).length, nP = fins.length - nTp - nSl - nG;
+    const x0 = droite + 8, lg = 26, H = h - 30, tot = fins.length || 1;
+    let y = 10;
+    [[nTp, COUL.long, "objectif"], [nG, "rgba(47, 227, 160, 0.45)", "gain"], [nP, "rgba(255, 92, 122, 0.45)", "perte"], [nSl, COUL.short, "stop"]].forEach(([k, coul, nom]) => {
+      const hh = k / tot * H;
+      ctx.fillStyle = coul; ctx.fillRect(x0, y, lg, hh);
+      if (hh > 11) { ctx.fillStyle = "#cfe9f6"; ctx.font = "10px Consolas"; ctx.textAlign = "left"; ctx.fillText(`${k} ${nom}`, x0 + lg + 4, y + hh / 2 + 3); }
+      y += hh;
+    });
   }
 
   // ------------------------------------------------------------------ démarrage ----------------------------
   function horloge() {
     const d = new Date();
-    el("d-horloge").innerHTML = `${d.toISOString().slice(11, 19)} UTC<small>${d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} chez toi · ${d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</small>`;
+    el("d-horloge").innerHTML = `${d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}<small>${d.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })} · ${d.toISOString().slice(11, 16)} UTC</small>`;
   }
 
   construire();
+  choisirOnglet(onglet);
   horloge();
   setInterval(horloge, 1000);
   charger();
   setInterval(() => { if (!document.hidden) charger(); }, 5000);
-  window.addEventListener("resize", dessinerStatiques);
+  window.addEventListener("resize", () => { if (!D) return; if (onglet === "bord") dessinerCourbe(); if (onglet === "analyse") dessinerPrix(el("a-prix")); });
   requestAnimationFrame(animer);
 })();

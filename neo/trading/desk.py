@@ -1312,7 +1312,9 @@ def vue():
                 p["ouvert"], p["horaire"] = extras.ouvert(p["symbole"])
         o = etat["ombres_closes"]
         poids = {cl: {k: {"signe": s, "poids": round(w, 3), "ic": etat["calibration"].get(cl, {}).get(k, {}).get("ic"),
-                          "appris": etat["apprentissage"].get(cl, {}).get(k, 1.0)}
+                          "appris": etat["apprentissage"].get(cl, {}).get(k, 1.0),
+                          "net": (lambda c: c.get("ic") is not None and abs(c["ic"]) >= _seuil_ic(c))(
+                              etat["calibration"].get(cl, {}).get(k, {}))}
                       for k, (s, w) in poids_effectifs(cl, etat).items()} for cl in SIGNAUX}
         par_classe = {}
         for cl in ("crypto", "action"):
@@ -1328,7 +1330,7 @@ def vue():
                            "pire_recul": round(etat["pire_recul"], 2), "sommet": round(etat["sommet"], 2),
                            "par_classe": par_classe, "frais_financement": round(sum(x.get("financement", 0) for x in fills), 2)},
                 "courbe": etat["courbe"][-1500:], "pieces": pieces, "focus": etat["focus"],
-                "positions": etat["positions"], "fills": fills[-40:][::-1], "trace": etat["trace"][-50:],
+                "positions": etat["positions"], "fills": fills[-40:][::-1], "trace": etat["trace"][-100:],
                 "etat_global": etat["etat_global"], "en_cours": _analyse["crypto"] or _analyse["action"],
                 "desks": {cl: {"en_cours": _analyse[cl], "balayage": etat.get("balayage", {}).get(cl),
                                "positions": sum(p.get("classe") == cl for p in etat["positions"]),
