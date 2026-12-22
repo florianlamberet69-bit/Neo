@@ -45,6 +45,7 @@
     desk_fantome: ["Opérations fantômes", "Quand Opus refuse une idée de Fable (ou que le Monte-Carlo est défavorable), on la suit quand même, sans argent. Si les fantômes perdent, les refus nous protègent ; s'ils gagnent, on est trop prudents."],
     desk_lecons: ["Leçons", "Après chaque opération close, Claude Haiku en tire une leçon d'une phrase. Fable et Opus relisent les dernières avant chaque décision."],
     desk_suiveur: ["Stop suiveur", "Quand le prix a avancé d'autant que le risque pris, le stop remonte au prix d'entrée (on ne peut plus perdre) ; plus loin, il suit le prix pour garder une partie du gain."],
+    desk_classement: ["Classement en direct", "Les 24 actifs sont recalculés en continu (gratuit) et triés du plus prometteur au moins prometteur. Le pourcentage = trajectoires gagnantes du Monte-Carlo dans le sens indiqué. Seuls les actifs « à soumettre à Fable » déclenchent un appel aux IA ; un actif déjà étudié n'est re-proposé qu'après 3 h, pour ne pas payer deux fois la même analyse."],
     desk_brier: ["Score de Brier", "Mesure si les probabilités annoncées étaient justes : (probabilité − résultat)², en moyenne. 0 = parfait, 0,25 = pas mieux que pile ou face. On compare celui de Fable à celui du Monte-Carlo : le plus bas est le plus fiable."],
     desk_actions: ["Actions", "Des entreprises cotées en Bourse (New York et Paris). Le desk ne fait que les ACHETER (pas de pari à la baisse, pas de levier), et seulement quand leur Bourse est ouverte."],
   };
@@ -118,18 +119,19 @@
       <div id="d-mc" class="d-bloc"><div class="d-titre" data-aide="desk_mc">Monte-Carlo · 80 tirages <span class="d-droite" id="d-mc-p"></span></div><canvas></canvas></div>
       <div id="d-fills" class="d-bloc"><div class="d-titre">Opérations · papier <span class="d-droite">LONG ⇄ SHORT · survol = la raison</span></div><div id="d-fills-liste"></div></div>
       <div id="d-trace" class="d-bloc"><div class="d-titre">Liaison des agents · trace <span class="d-droite" id="d-trace-info"></span></div><div id="d-trace-liste"></div></div>
+      <div id="d-classement" class="d-bloc"><div class="d-titre" data-aide="desk_classement">Vue d'ensemble · deux desks en parallèle, un seul compte <span class="d-droite" id="d-classement-info"></span></div><div id="d-desks"></div><div id="d-classement-liste"></div></div>
       <div id="d-fantomes" class="d-bloc"><div class="d-titre" data-aide="desk_fantome">Le veto d'Opus · opérations fantômes <span class="d-droite" id="d-fantomes-info"></span></div><div id="d-fantomes-liste" class="d-liste"></div></div>
       <div id="d-lecons" class="d-bloc"><div class="d-titre" data-aide="desk_lecons">Leçons tirées · Claude Haiku <span class="d-droite" id="d-lecons-info"></span></div><div id="d-lecons-liste" class="d-liste"></div></div>
       <div id="d-reglages">
         <h3>RÉGLAGES DU DESK</h3>
         <div class="grille">
           <label>Levier maximal (cryptos)<input type="number" data-r="levier_max" min="1" max="20" step="1"></label>
-          <label>Positions en même temps<input type="number" data-r="positions_max" min="1" max="10" step="1"></label>
+          <label>Positions en même temps (par desk)<input type="number" data-r="positions_max" min="1" max="10" step="1"></label>
           <label>Fraction de Kelly<input type="number" data-r="kelly_fraction" min="0.1" max="1" step="0.05"></label>
           <label>Mise max par position (part)<input type="number" data-r="mise_max" min="0.02" max="0.5" step="0.01"></label>
           <label>Score mini d'Opus<input type="number" data-r="seuil_verif" min="0.5" max="0.99" step="0.01"></label>
           <label>Monte-Carlo mini (part gagnante)<input type="number" data-r="seuil_mc" min="0.3" max="0.9" step="0.01"></label>
-          <label>Décisions de Fable max / jour<input type="number" data-r="appels_max_jour" min="0" max="200" step="1"></label>
+          <label>Décisions de Fable max / jour (2 desks)<input type="number" data-r="appels_max_jour" min="0" max="200" step="1"></label>
           <label>Tour de routine toutes les (min)<input type="number" data-r="pause_min" min="5" max="720" step="5"></label>
           <label>Durée max crypto (heures)<input type="number" data-r="duree_max_h" min="1" max="168" step="1"></label>
           <label>Durée max action (jours)<input type="number" data-r="duree_max_jours_actions" min="1" max="90" step="1"></label>
@@ -153,7 +155,7 @@
       if (!D) return;
       const actif = !D.reglages.actif;
       if (actif && !confirm("Démarrer le desk ? Fable 5.2 et Opus 5.5 décideront seuls (argent fictif). " +
-        `Au plus ${D.reglages.appels_max_jour} décisions par jour, environ 0,04 $ chacune.`)) return;
+        `Au plus ${D.reglages.appels_max_jour} décisions par jour, environ 0,15 à 0,30 $ chacune (recherche web comprise).`)) return;
       await envoyer("/trading/desk/reglages", { actif });
       charger();
     };
@@ -333,8 +335,20 @@
     const liste = el("d-trace-liste");
     const enBas = liste.scrollTop + liste.clientHeight >= liste.scrollHeight - 20;
     liste.innerHTML = D.trace.map((l) => `<div class="d-trace-ligne ${l.qui}"><span class="d-gris">${heure(l.t)}</span>
-      <span class="qui">${{ fable: "fable", opus: "opus", coeur: "cœur", exec: "ordre" }[l.qui] || l.qui}</span><span class="texte">${esc(l.texte)}</span></div>`).join("");
+      <span class="qui">${{ fable: "fable", opus: "opus", coeur: "cœur", exec: "ordre", veille: "veille" }[l.qui] || l.qui}${l.desk ? `<small class="d-tag-desk ${l.desk}">${l.desk === "crypto" ? "crypto" : "actions"}</small>` : ""}</span><span class="texte">${esc(l.texte)}</span></div>`).join("");
     if (enBas) liste.scrollTop = liste.scrollHeight;
+    const desks = D.desks || {};
+    el("d-desks").innerHTML = [["crypto", "DESK CRYPTOS", "24 h/24 · long ou short"], ["action", "DESK ACTIONS", "heures de Bourse · achat seul"]].map(([k, titre, sous]) => {
+      const d = desks[k] || {};
+      return `<div class="d-desk ${d.en_cours ? "actif" : ""}"><b>${d.en_cours ? "◉" : "○"} ${titre}</b> <span class="d-gris">${sous} · ${d.positions || 0}/${r.positions_max} positions</span>
+        <div>${d.en_cours ? "analyse en cours…" : esc(d.balayage ? d.balayage.texte : "en attente du premier balayage")}${d.balayage && !d.en_cours ? ` <span class="d-gris">(${heure(d.balayage.t)})</span>` : ""}</div></div>`;
+    }).join("");
+    const cl = D.classement;
+    el("d-classement-info").textContent = cl ? `${cl.liste.length} actifs · vérifiés à ${heure(cl.t)} · cryptos chaque minute, actions toutes les 5 min` : "premier balayage…";
+    el("d-classement-liste").innerHTML = cl ? cl.liste.map((c, i) => `<div class="d-rang ${c.code}" title="${esc(c.nom)} : ${esc(c.statut)} · P(hausse) ${(c.p_long * 100).toFixed(0)} % · Kelly ${c.kelly >= 0 ? "+" : ""}${c.kelly.toFixed(3)}">
+        <span class="d-gris">${i + 1}</span><b>${esc(libelle(c))}</b>
+        <span class="${c.sens === "long" ? "d-hausse" : "d-baisse"}">${c.sens === "long" ? "▲" : "▼"} ${(c.mc * 100).toFixed(0)} %</span>
+        <small>${esc(c.statut)}</small></div>`).join("") : "";
     el("d-trace-info").textContent = D.derniere_analyse ? "analyse " + heure(D.derniere_analyse) : "";
     // fantômes
     const o = D.ombres;

@@ -64,8 +64,8 @@ REGLAGES = {
     "mise_max": 0.2,         # marge engagée au maximum par position (part du capital)
     "seuil_verif": 0.6,      # score minimal d'Opus pour accepter (il note ~0,65-0,7 une idée correcte ; 0,8 bloquait tout)
     "seuil_mc": 0.4,         # part minimale de trajectoires gagnantes (Monte-Carlo)
-    "positions_max": 4,
-    "appels_max_jour": 24,   # décisions de Fable au maximum par jour (c'est lui qui coûte)
+    "positions_max": 3,      # par desk (cryptos / actions) : 6 positions au plus en tout
+    "appels_max_jour": 24,   # décisions de Fable au maximum par jour, les deux desks ensemble (c'est lui qui coûte)
     "pause_min": 60,         # minutes entre deux tours « de routine » (une nouvelle occasion n'attend que 5 min)
     "duree_max_h": 24,       # une position crypto est fermée au bout de ce temps
     "duree_max_jours_actions": 15,
@@ -83,7 +83,13 @@ BORNES = {"capital_depart": (100, 10_000_000), "levier_max": (1, 20), "kelly_fra
 
 _verrou = threading.RLock()
 _etat = None
-_analyse = {"en_cours": False, "calibration": False}
+_analyse = {"crypto": False, "action": False, "pause": False, "calibration": False}
+_fil = threading.local()                 # quel desk (crypto / action) parle dans ce fil, pour la trace
+NOMS_DESK = {"crypto": "CRYPTOS", "action": "ACTIONS"}
+
+
+def _occupe():
+    return _analyse["crypto"] or _analyse["action"] or _analyse["pause"]
 
 
 def classe(symbole):
@@ -101,10 +107,10 @@ def _neuf(capital=None):
     return {"reglages": dict(REGLAGES, capital_depart=capital, actions=list(ACTIONS_DEFAUT)), "cash": capital,
             "positions": [], "fills": [], "courbe": [[int(time.time()), capital]], "trace": [], "pieces": {},
             "focus": "BTCUSDT", "sommet": capital, "pire_recul": 0.0, "appels": {"jour": "", "n": 0, "cout": 0.0},
-            "derniere_decision": 0, "derniere_analyse": 0, "derniere_analyse_actions": 0, "etat_global": None,
+            "derniere_decision": {"crypto": 0, "action": 0}, "balayage": {}, "derniere_analyse": 0, "derniere_analyse_actions": 0, "etat_global": None,
             "calibration": {"t": 0, "crypto": {}, "action": {}},
             "apprentissage": {"crypto": {}, "action": {}}, "ombres": [], "ombres_closes": [], "lecons": [], "veille": {}, "vus": {},
-            "version": 4}
+            "version": 5}
 
 
 def charger():
@@ -129,6 +135,13 @@ def charger():
                     if _etat["reglages"].get("pause_min") == 20:
                         _etat["reglages"]["pause_min"] = 60
                     _etat["version"] = 4
+                if version < 5:                  # deux desks (cryptos / actions) en parallèle, compte commun
+                    if not isinstance(_etat.get("derniere_decision"), dict):
+                        t = _etat.get("derniere_decision") or 0
+                        _etat["derniere_decision"] = {"crypto": t, "action": t}
+                    if _etat["reglages"].get("positions_max") == 4:
+                        _etat["reglages"]["positions_max"] = 3
+                    _etat["version"] = 5
             except (OSError, ValueError):
                 _etat = _neuf()
         return _etat
@@ -141,9 +154,17 @@ def _sauver():
         provisoire.replace(FICHIER)
 
 
-def _tracer(qui, texte):
+def _tracer(qui, texte, remplacer=False):
+    """remplacer=True : si la dernière ligne vient du même « qui », on la met à jour au lieu d'en ajouter une."""
     with _verrou:
-        charger()["trace"].append({"t": time.time(), "qui": qui, "texte": texte})
+        trace = charger()["trace"]
+        ligne = {"t": time.time(), "qui": qui, "texte": texte}
+        if getattr(_fil, "desk", None):
+            ligne["desk"] = _fil.desk
+        if remplacer and trace and trace[-1]["qui"] == qui and trace[-1].get("desk") == ligne.get("desk"):
+            trace[-1] = ligne
+            return
+        trace.append(ligne)
         del _etat["trace"][:-100]
 
 
@@ -951,7 +972,7 @@ def _contexte(etat, pieces, candidats=None):
     texte = (f"Date : {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}. Compte simulé : {valeur(etat):,.2f} $ "
              f"(départ {r['capital_depart']:,.0f} $), {len(etat['fills'])} opérations closes dont {gagnes} gagnantes.\n"
              f"Règles : cryptos long ou short, levier 1 à {r['levier_max']} ; actions : ACHAT SEULEMENT (sens long), "
-             f"levier 1, et seulement si leur Bourse est ouverte ; au plus {r['positions_max']} positions, une seule par actif.\n"
+             f"levier 1, et seulement si leur Bourse est ouverte ; au plus {r['positions_max']} positions par desk, une seule par actif.\n"
              f"Positions ouvertes :\n{pos}\nExposition : {_exposition(etat)}\nDernières opérations :\n{histo}\n"
              f"Fiabilité constatée : {_fiabilite(etat)}\nLeçons des opérations passées :\n{lecons}\n\n"
              "Chaque signal brut est entre -1 et +1 ; P(long) les combine avec des poids CALIBRÉS sur l'historique "
@@ -1029,9 +1050,56 @@ def _score(a):
     return abs(a["p_long"] - 0.5) + max(0, a["mc"]["kelly"])
 
 
-def _analyser_tout(actions_aussi):
+def _net(a):
+    return _score(a) > 0 and a["mc"]["kelly"] > 0 and abs(a["p_long"] - 0.5) >= 0.08
+
+
+def _classer(etat, pieces):
+    """Trie tous les actifs, note pourquoi chacun est (ou n'est pas) soumis à Fable ; gardé pour l'écran."""
+    ouvertes = {p["symbole"] for p in etat["positions"]}
+    vus = etat.get("vus", {})
+    candidats = sorted((a for a in pieces if a["symbole"] not in ouvertes), key=_score, reverse=True)
+    classement = []
+    for a in sorted(pieces, key=lambda a: (a["symbole"] in ouvertes, _score(a)), reverse=True):
+        sym = a["symbole"]
+        if sym in ouvertes:
+            statut, code = "en position", "position"
+        elif a["classe"] == "action" and not a.get("ouvert"):
+            statut, code = "Bourse fermée", "ferme"
+        elif a["classe"] == "action" and a["p_long"] < 0.5:
+            statut, code = "orientée à la baisse (achat seul)", "faible"
+        elif not _net(a):
+            statut, code = "signal trop faible", "faible"
+        elif time.time() - vus.get(sym, 0) < REVOIR_APRES:
+            statut, code = f"étudié il y a {(time.time() - vus[sym]) / 60:.0f} min", "vu"
+        else:
+            statut, code = "à soumettre à Fable", "occasion"
+        classement.append({"symbole": sym, "nom": a.get("nom") or court(sym), "classe": a["classe"], "sens": a["sens"],
+                           "mc": round(a["mc"]["p"], 3), "kelly": round(a["mc"]["kelly"], 3),
+                           "p_long": round(a["p_long"], 3), "statut": statut, "code": code})
+    etat["classement"] = {"t": time.time(), "liste": classement}
+    if candidats:
+        etat["focus"] = candidats[0]["symbole"]
+    return candidats
+
+
+def _toutes_pieces(etat):
+    return [dict(etat["pieces"][s], symbole=s) for s in CRYPTOS + liste_actions()
+            if etat["pieces"].get(s, {}).get("mc") and etat["pieces"][s].get("p_long") is not None]
+
+
+def _tracer_balayage(cl, pieces, duree, suite):
+    """L'état de chaque desk, affiché au-dessus du classement (pas dans la trace, pour ne pas la noyer)."""
+    tete = [c for c in charger()["classement"]["liste"] if c["code"] != "position" and c["classe"] == cl][:3]
+    charger().setdefault("balayage", {})[cl] = {
+        "t": time.time(), "texte": f"{len(pieces)} vérifiées en {duree:.0f} s · en tête : "
+        + (", ".join(f"{court(c['symbole'])} {'▲' if c['sens'] == 'long' else '▼'} {c['mc']:.0%}" for c in tete) or "—")
+        + f" · {suite}"}
+
+
+def _analyser_tout(actions_aussi, cryptos_aussi=True):
     pieces = []
-    for sym in CRYPTOS:
+    for sym in (CRYPTOS if cryptos_aussi else []):
         try:
             pieces.append(analyser_crypto(sym))
         except Exception as e:
@@ -1058,52 +1126,66 @@ def _analyser_tout(actions_aussi):
         if actions_aussi:
             etat["derniere_analyse_actions"] = time.time()
         etat["derniere_analyse"] = time.time()
-        if pieces:
+        if pieces and cryptos_aussi:
             p = sum(a["p_long"] for a in pieces) / len(pieces)
             etat["etat_global"] = {"alpha": round(math.sqrt(p), 3), "beta": round(math.sqrt(1 - p), 3), "p_long": round(p, 3)}
     return pieces + actions
 
 
-def decider(force=False):
-    """Un tour complet : analyse de tous les actifs puis, si un candidat est assez net, Fable décide et Opus vérifie."""
+def decider(force=False, cl="crypto"):
+    """Un tour d'UN desk (cryptos ou actions) : analyse de ses actifs puis, si un candidat est assez net, Fable décide
+    et Opus vérifie. Les deux desks tournent en parallèle sur le même compte, avec un quota de décisions commun."""
     with _verrou:
-        if _analyse["en_cours"]:
+        if _analyse[cl]:
             return {"ok": False, "message": "Une analyse est déjà en cours."}
-        _analyse["en_cours"] = True
+        _analyse[cl] = True
+    _fil.desk = cl
     try:
         etat = charger()
-        actions_aussi = bool(liste_actions()) and time.time() - etat.get("derniere_analyse_actions", 0) > 600
-        pieces = _analyser_tout(actions_aussi)
+        debut = time.time()
+        if cl == "crypto":
+            pieces = [a for a in _analyser_tout(False) if a["classe"] == "crypto"]
+        else:
+            if not liste_actions():
+                return {"ok": True, "message": "Aucune action suivie."}
+            rafraichir = time.time() - etat.get("derniere_analyse_actions", 0) > 300
+            pieces = [a for a in _analyser_tout(rafraichir, cryptos_aussi=False) if a["classe"] == "action"]
+        duree = time.time() - debut
         if not pieces:
             return {"ok": False, "message": "Données de marché injoignables."}
         with _verrou:
             etat = charger()
-            ouvertes = {p["symbole"] for p in etat["positions"]}
-            candidats = sorted((a for a in pieces if a["symbole"] not in ouvertes), key=_score, reverse=True)
-            meilleur = candidats[0] if candidats else pieces[0]
-            etat["focus"] = meilleur["symbole"]
-            _tracer("coeur", f"état {court(meilleur['symbole'])} : {meilleur['alpha']:.2f}|L⟩ + "
-                             f"{meilleur['beta']:.2f}|S⟩ · Monte-Carlo {meilleur['mc']['p']:.0%} · Kelly {meilleur['mc']['kelly']:+.3f}")
+            dans_ce_desk = {a["symbole"] for a in pieces}
+            candidats = [a for a in _classer(etat, _toutes_pieces(etat)) if a["symbole"] in dans_ce_desk]
+            candidats = [next(b for b in pieces if b["symbole"] == a["symbole"]) for a in candidats]
             r = etat["reglages"]
             _jour(etat)
-            nets = [a for a in candidats if _score(a) > 0 and a["mc"]["kelly"] > 0 and abs(a["p_long"] - 0.5) >= 0.08]
+            if not isinstance(etat.get("derniere_decision"), dict):
+                etat["derniere_decision"] = {"crypto": 0, "action": 0}
+            nets = [a for a in candidats if _net(a)]
             vus = etat.setdefault("vus", {})
             nouvelles = [a for a in nets[:NB_CANDIDATS] if time.time() - vus.get(a["symbole"], 0) > REVOIR_APRES]
-            depuis = time.time() - etat["derniere_decision"]
+            depuis = time.time() - etat["derniere_decision"].get(cl, 0)
+            mes_positions = [p for p in etat["positions"] if p.get("classe") == cl]
             if not force:
-                motif = ("Nombre maximal de positions atteint." if len(etat["positions"]) >= r["positions_max"] else
-                         "Rien d'assez net : on attend." if not nets else
-                         "Quota de décisions du jour atteint." if etat["appels"]["n"] >= r["appels_max_jour"] else
+                motif = ("nombre maximal de positions atteint pour ce desk" if len(mes_positions) >= r["positions_max"] else
+                         "Bourses fermées" if cl == "action" and not any(a.get("ouvert") for a in pieces) else
+                         "rien d'assez net : on attend" if not nets else
+                         "quota de décisions du jour atteint (commun aux deux desks)" if etat["appels"]["n"] >= r["appels_max_jour"] else
                          None if nouvelles and depuis >= PAUSE_OCCASION else
                          None if depuis >= r["pause_min"] * 60 else
-                         "Pause entre deux décisions.")
+                         (f"nouvelle occasion ({', '.join(court(a['symbole']) for a in nouvelles)}) : Fable dans "
+                          f"{(PAUSE_OCCASION - depuis) / 60:.0f} min" if nouvelles else
+                          f"les meilleurs ont déjà été étudiés : Fable est rappelé dès qu'un autre actif devient "
+                          f"intéressant, sinon dans {(r['pause_min'] * 60 - depuis) / 60:.0f} min"))
                 if motif:
+                    _tracer_balayage(cl, pieces, duree, motif)
                     _sauver()
                     return {"ok": True, "message": motif}
-            if nouvelles and not force:
-                _tracer("coeur", "nouvelle occasion : " + ", ".join(court(a["symbole"]) for a in nouvelles))
+            _tracer_balayage(cl, pieces, duree, "appel de Fable" + (" (nouvelle occasion : " + ", ".join(
+                court(a["symbole"]) for a in nouvelles) + ")" if nouvelles and not force else ""))
             etat["appels"]["n"] += 1
-            etat["derniere_decision"] = time.time()
+            etat["derniere_decision"][cl] = time.time()
             choix = (nets + [a for a in candidats if _score(a) > 0 and a not in nets])[:NB_CANDIDATS] or candidats[:NB_CANDIDATS]
             for a in choix:
                 vus[a["symbole"]] = time.time()
@@ -1116,7 +1198,10 @@ def decider(force=False):
             except Exception as e:
                 _tracer("veille", f"recherche impossible ({e}) : on décide sans")
         with _verrou:
-            contexte = _contexte(charger(), pieces, choix)
+            contexte = (f"CE TOUR CONCERNE LE DESK {NOMS_DESK[cl]} : choisis seulement parmi les "
+                        f"{'cryptos' if cl == 'crypto' else 'actions'} ci-dessous. L'autre desk "
+                        f"({NOMS_DESK['action' if cl == 'crypto' else 'crypto']}) décide en parallèle sur le même compte : "
+                        "tiens compte de l'exposition totale.\n\n" + _contexte(charger(), pieces, choix))
             _sauver()
         _tracer("fable", f"étudie les {len(choix)} meilleurs actifs sur {len(pieces)}…")
         decision, modele_d = _appeler(DECIDEUR, CONSIGNE_DECIDEUR, contexte, SCHEMA_DECISION, "medium")
@@ -1134,8 +1219,9 @@ def decider(force=False):
         sym = analyse["symbole"]
         with _verrou:
             r = charger()["reglages"]
-            if any(p["symbole"] == sym for p in _etat["positions"]) or len(_etat["positions"]) >= r["positions_max"]:
-                _tracer("coeur", f"refusé : {court(sym)} déjà en position ou trop de positions")
+            if (any(p["symbole"] == sym for p in _etat["positions"]) or analyse["classe"] != cl
+                    or sum(p.get("classe") == cl for p in _etat["positions"]) >= r["positions_max"]):
+                _tracer("coeur", f"refusé : {court(sym)} déjà en position, hors de ce desk ou trop de positions")
                 return {"ok": False}
         if analyse["classe"] == "action":
             if decision["sens"] != "long" or not extras.ouvert(sym)[0]:
@@ -1197,7 +1283,8 @@ def decider(force=False):
             _sauver()
         return {"ok": False, "message": str(e)}
     finally:
-        _analyse["en_cours"] = False
+        _analyse[cl] = False
+        _fil.desk = None
 
 
 # ---------------------------------------------------------------- pour l'interface ------------------------
@@ -1242,14 +1329,17 @@ def vue():
                            "par_classe": par_classe, "frais_financement": round(sum(x.get("financement", 0) for x in fills), 2)},
                 "courbe": etat["courbe"][-1500:], "pieces": pieces, "focus": etat["focus"],
                 "positions": etat["positions"], "fills": fills[-40:][::-1], "trace": etat["trace"][-50:],
-                "etat_global": etat["etat_global"], "en_cours": _analyse["en_cours"],
-                "derniere_analyse": etat["derniere_analyse"], "derniere_decision": etat["derniere_decision"],
+                "etat_global": etat["etat_global"], "en_cours": _analyse["crypto"] or _analyse["action"],
+                "desks": {cl: {"en_cours": _analyse[cl], "balayage": etat.get("balayage", {}).get(cl),
+                               "positions": sum(p.get("classe") == cl for p in etat["positions"]),
+                               "derniere_decision": (etat["derniere_decision"] or {}).get(cl, 0)} for cl in ("crypto", "action")},
+                "derniere_analyse": etat["derniere_analyse"], "derniere_decision": max((etat["derniere_decision"] or {}).values(), default=0),
                 "appels": etat["appels"], "signaux": SIGNAUX, "poids": poids, "tirages": NB_TIRAGES,
                 "calibration_t": etat["calibration"].get("t", 0), "lecons": etat["lecons"][-12:][::-1],
                 "ombres": {"en_cours": len(etat["ombres"]), "n": len(o), "gagnes": sum(x["gain"] > 0 for x in o),
                            "total": round(sum(x["gain"] for x in o), 2), "dernieres": o[-8:][::-1]},
                 "bourses": {"newyork": extras.ouvert("AAPL"), "paris": extras.ouvert("MC.PA")},
-                "veille": etat.get("veille", {}),
+                "veille": etat.get("veille", {}), "classement": etat.get("classement"),
                 "brier": ({"n": len(b), "fable": round(sum(x["fable"] for x in b) / len(b), 3),
                            "mc": round(sum(x["mc"] for x in b) / len(b), 3)} if (b := etat.get("brier")) else None)}
 
@@ -1304,10 +1394,19 @@ def fermer_position(ident):
 
 
 def lancer_analyse(force=True):
-    if _analyse["en_cours"]:
-        return False
-    threading.Thread(target=decider, kwargs={"force": force}, daemon=True).start()
-    return True
+    """Le bouton « Décider » : les deux desks font un tour tout de suite (les actions seulement si une Bourse est ouverte)."""
+    lances = False
+    for cl in ("crypto", "action"):
+        if _analyse[cl] or (cl == "action" and not liste_actions()):
+            continue
+        threading.Thread(target=decider, kwargs={"force": force and (cl == "crypto" or _bourse_ouverte()), "cl": cl},
+                         daemon=True).start()
+        lances = True
+    return lances
+
+
+def _bourse_ouverte():
+    return any(extras.ouvert(s)[0] for s in liste_actions())
 
 
 def resume_texte():
@@ -1325,7 +1424,8 @@ def boucle():
     """Fil de fond : prix et positions toutes les 15 s ; signaux recalculés chaque minute quand le desk tourne
     (gratuit) ; les IA ne sont appelées que pour une nouvelle occasion (5 min après la dernière décision au plus tôt)
     ou toutes les « pause_min » minutes si des candidats restent nets ; calibration une fois par jour."""
-    dernier_scan = dernier_actions = 0
+    dernier_scan = {"crypto": 0, "action": 0}
+    dernier_actions = 0
     while True:
         try:
             avec_actions = time.time() - dernier_actions > 60
@@ -1336,10 +1436,11 @@ def boucle():
             r = etat["reglages"]
             if time.time() - etat["calibration"].get("t", 0) > 86400 and not _analyse["calibration"]:
                 threading.Thread(target=calibrer, daemon=True).start()
-            if r["actif"] and time.time() - dernier_scan > 60 and not _analyse["en_cours"]:
-                dernier_scan = time.time()
-                threading.Thread(target=decider, daemon=True).start()
-            elif not r["actif"] and time.time() - etat["derniere_analyse"] > 600 and not _analyse["en_cours"]:
+            for cl in ("crypto", "action"):            # deux desks en parallèle
+                if r["actif"] and time.time() - dernier_scan[cl] > 60 and not _analyse[cl] and not _analyse["pause"]:
+                    dernier_scan[cl] = time.time()
+                    threading.Thread(target=decider, kwargs={"cl": cl}, daemon=True).start()
+            if not r["actif"] and time.time() - etat["derniere_analyse"] > 600 and not _occupe():
                 threading.Thread(target=_analyser_sans_ia, daemon=True).start()   # l'écran reste vivant, gratuitement
         except Exception as e:
             _tracer("coeur", f"suivi : {e}")
@@ -1347,18 +1448,18 @@ def boucle():
 
 
 def _analyser_sans_ia():
-    if _analyse["en_cours"]:
+    if _occupe():
         return
-    _analyse["en_cours"] = True
+    _analyse["pause"] = True
     try:
         etat = charger()
         actions_aussi = bool(liste_actions()) and time.time() - etat.get("derniere_analyse_actions", 0) > 1800
         pieces = _analyser_tout(actions_aussi)
         with _verrou:
             if pieces:
-                ouvertes = {p["symbole"] for p in _etat["positions"]}
-                meilleur = max((a for a in pieces if a["symbole"] not in ouvertes), key=_score, default=pieces[0])
-                _etat["focus"] = meilleur["symbole"]
+                _classer(_etat, _toutes_pieces(_etat))
+                for cl in ("crypto", "action"):
+                    _etat.setdefault("balayage", {})[cl] = {"t": time.time(), "texte": "desk en pause (pas d'appel aux IA)"}
             _sauver()
     finally:
-        _analyse["en_cours"] = False
+        _analyse["pause"] = False
