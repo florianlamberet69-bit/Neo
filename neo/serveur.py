@@ -2061,6 +2061,34 @@ def trading_desk_zero():
     return jsonify(ok=True)
 
 
+@app.get("/trading/desk/conseil")
+def trading_desk_conseil():
+    return jsonify(trading_desk.conseil())
+
+
+@app.post("/trading/desk/conseil/bilan")
+def trading_desk_bilan():
+    return jsonify(lance=trading_desk.lancer_bilan())
+
+
+@app.post("/trading/desk/conseil/annuler")
+def trading_desk_annuler():
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify(ok=trading_desk.annuler_changement(float(d.get("t")), int(d.get("i"))))
+    except (TypeError, ValueError):
+        return jsonify(ok=False), 400
+
+
+@app.post("/trading/desk/conseil/retirer")
+def trading_desk_retirer():
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify(ok=trading_desk.retirer_consigne(int(d.get("i"))))
+    except (TypeError, ValueError):
+        return jsonify(ok=False), 400
+
+
 @app.post("/trading/desk/fermer/<ident>")
 def trading_desk_fermer(ident):
     return jsonify(fill=trading_desk.fermer_position(ident))

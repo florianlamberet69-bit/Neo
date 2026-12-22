@@ -1,6 +1,6 @@
 // Néo Trading · le Desk : Claude Fable 5.2 (le plus puissant d'Anthropic) décide, Claude Opus 5.5 vérifie.
-// Deux desks en parallèle (cryptos / actions) sur un compte commun. Trois onglets : Tableau de bord, Analyse,
-// Historique & apprentissage. Tout est dessiné à la main (canvas). Données : /trading/desk.
+// Deux desks en parallèle (cryptos / actions) sur un compte commun. Quatre onglets : Tableau de bord, Analyse,
+// Historique & apprentissage, Conseil des IA (le bilan du soir). Tout est dessiné à la main (canvas). Données : /trading/desk.
 "use strict";
 (() => {
   const el = (id) => document.getElementById(id);
@@ -42,7 +42,7 @@
   const esperance = (mc) => mc ? mc.p * mc.b - (1 - mc.p) : null;
 
   let D = null;                                   // la dernière vue du desk
-  let onglet = ["bord", "analyse", "histo"].includes(location.hash.slice(1)) ? location.hash.slice(1) : localStorage.getItem("desk-onglet") || "bord";
+  let onglet = ["bord", "analyse", "histo", "conseil"].includes(location.hash.slice(1)) ? location.hash.slice(1) : localStorage.getItem("desk-onglet") || "bord";
   let sel = localStorage.getItem("desk-sel") || null;   // l'actif étudié dans l'onglet Analyse
   const ouverts = new Set();                      // épisodes du fil dépliés
   const bougiesCache = {};
@@ -59,14 +59,17 @@
     desk_jauge: ["Stop → objectif", "Où en est le prix entre le stop (à gauche, la perte maximale prévue) et l'objectif (à droite). Le trait blanc = le prix d'entrée. 🛡 = le stop a été remonté (stop suiveur) : la position ne peut plus perdre, ou presque."],
     desk_fil: ["Fil des décisions", "Chaque carte = un tour d'un desk : la recherche d'actualités, la proposition de Fable, l'avis d'Opus et le résultat. Clique sur une carte pour lire tout le raisonnement."],
     desk_coeur: ["Le cœur « quantique »", "Une mise en scène de l'actif étudié : à gauche Fable (les ondes s'agitent quand il réfléchit), au centre la flèche penche vers LONG (hausse) ou SHORT/ÉVITER (baisse) selon la probabilité, à droite Opus et l'orbite des actifs de la même famille (vert = penche à la hausse, rouge = à la baisse). Rien de quantique : c'est une image de la probabilité calculée par le moteur."],
-    desk_signaux: ["Ce qui pousse le prix", "Chaque barre = la contribution d'un signal à la décision : sa valeur × son poids, dans le sens appris sur l'historique. Vers la droite = pousse à la hausse, vers la gauche = à la baisse. « fiable » = son effet passé dépasse le hasard ; « bruit » = pas encore prouvé ; « ↺ » = lu à l'envers, car il a annoncé l'inverse ces dernières semaines."],
+    desk_signaux: ["Ce qui pousse le prix", "Chaque barre = la contribution d'un signal à la décision : sa valeur × son poids, dans le sens appris sur l'historique. Vers la droite = pousse à la hausse, vers la gauche = à la baisse. « fiable » = son effet passé dépasse le hasard ; « bruit » = pas encore prouvé ; « contredit » = il a annoncé l'inverse ces dernières semaines : il est presque ignoré (le lire à l'envers a perdu de l'argent au test sur l'historique)."],
     desk_verdict: ["Le verdict du moteur", "Avant même d'appeler les IA, le moteur estime : la probabilité de hausse (signaux), la part de trajectoires gagnantes (Monte-Carlo), le rapport gain moyen / perte moyenne, et l'espérance E = p × b − (1 − p) : ce qu'on gagne en moyenne pour 1 $ risqué. Sans E > 0, pas d'opération."],
     desk_mc: ["Monte-Carlo", "On rejoue 80 fois l'avenir proche (12 h pour une crypto, 10 jours de Bourse pour une action) en piochant au hasard dans les variations passées. Les bandes montrent où le prix finit le plus souvent ; la barre de droite compte combien d'avenirs touchent l'objectif, le stop, ou finissent entre les deux."],
     desk_infos: ["Actualités et historique", "Ce que la veille web (Claude Sonnet) a trouvé sur cet actif, le calendrier économique, et ce que le desk a déjà fait dessus."],
     desk_fantome: ["Opérations fantômes", "Quand Opus refuse une idée de Fable (ou que le Monte-Carlo est défavorable), on la suit quand même, sans argent. Si les fantômes perdent, les refus nous protègent ; s'ils gagnent, on est trop prudents."],
     desk_lecons: ["Leçons", "Après chaque opération close, Claude Haiku en tire une leçon d'une phrase. Fable et Opus relisent les dernières avant chaque décision."],
     desk_brier: ["Fiabilité des prévisions", "Le score de Brier mesure si les probabilités annoncées étaient justes : (probabilité − résultat)², en moyenne. 0 = parfait, 0,25 = pile ou face. On compare Fable au Monte-Carlo : le plus bas est le plus fiable."],
-    desk_apprentissage: ["Ce que le desk a appris", "Chaque jour, le moteur mesure sur l'historique si chaque signal a vraiment annoncé la suite (corrélation de rang). S'il a annoncé l'inverse de façon nette, il est lu à l'envers. Après chaque opération, les signaux qui avaient raison gagnent un peu de poids (« ajustement »)."],
+    desk_apprentissage: ["Ce que le desk a appris", "Chaque jour, le moteur mesure sur l'historique si chaque signal a vraiment annoncé la suite (corrélation de rang). S'il a annoncé l'inverse de façon nette, il est presque ignoré (le test sur l'historique a montré que le lire à l'envers fait perdre). Après chaque opération, les signaux qui avaient raison gagnent un peu de poids (« ajustement »)."],
+    desk_conseil: ["Le conseil du soir", "Chaque soir à 22 h 30 (heure de Paris), Fable relit sa journée (opérations, attentes, refus, fantômes) et fait son auto-analyse ; Opus la critique et fait la sienne ; Fable conclut. Ils peuvent changer certains réglages — seulement s'ils sont d'accord tous les deux, dans des limites étroites (au plus ±30 % par soir) — et écrire des consignes que les deux desks liront avant chaque décision. Tu peux annuler n'importe quel changement."],
+    desk_tendance: ["Desk tendance (sans IA)", "La seule stratégie crypto qui a gagné au test sur l'historique : chaque crypto est tenue dans le sens de sa tendance des 30 derniers jours (hausse → achat, baisse → vente à découvert), avec une taille inversement proportionnelle à son agitation, pour que chacune pèse le même risque. Rééquilibré une fois par jour (vers 1 h du matin), sans IA donc sans coût. Les positions durent souvent des semaines."],
+    desk_consignes: ["Consignes en vigueur", "Des règles courtes tirées par Fable et Opus de leurs propres erreurs. Elles sont ajoutées à chaque décision des deux desks, jusqu'au prochain bilan qui les garde, les corrige ou les retire. ✕ = la retirer toi-même."],
     desk_liste: ["Les 24 actifs", "Triés du plus prometteur au moins prometteur, recalculés en continu. Le pourcentage = trajectoires gagnantes du Monte-Carlo dans le sens indiqué (▲ hausse, ▼ baisse). Clique pour étudier un actif."],
   };
   function toast(t, d = 4000) {
@@ -102,6 +105,7 @@
           <button data-onglet="bord">① Tableau de bord</button>
           <button data-onglet="analyse">② Analyse</button>
           <button data-onglet="histo">③ Historique & apprentissage</button>
+          <button data-onglet="conseil">④ Conseil des IA</button>
         </nav>
         <div class="d-boutons">
           <button class="d-bouton" id="d-marche" type="button">▶ Démarrer</button>
@@ -147,6 +151,12 @@
         ${bloc("d-lecons", "Leçons tirées · Claude Haiku", "desk_lecons", '<div id="d-lecons-liste" class="d-liste"></div>')}
       </section>
 
+      <section class="d-onglet" id="o-conseil">
+        <div id="c-tete" class="d-bloc"></div>
+        ${bloc("c-consignes", "Consignes en vigueur · lues avant chaque décision", "desk_consignes", '<div id="c-consignes-liste"></div>')}
+        <div id="c-bilans"></div>
+      </section>
+
       <div id="d-reglages">
         <h3>RÉGLAGES DU DESK</h3>
         <div class="grille">
@@ -164,6 +174,8 @@
           <label>Recul max avant mises réduites (part)<input type="number" data-r="recul_max" min="0.05" max="0.5" step="0.01"></label>
           <label class="case"><input type="checkbox" data-c="stop_suiveur"> Stop suiveur (protège les gains)</label>
           <label class="case"><input type="checkbox" data-c="actions_actives"> Desk actions actif</label>
+          <label class="case"><input type="checkbox" data-c="tendance_active"> Desk tendance (sans IA)</label>
+          <label>Part du compte pour le desk tendance<input type="number" data-r="tendance_part" min="0" max="0.6" step="0.05"></label>
           <label class="case"><input type="checkbox" data-c="veille_web"> Chercher les actualités sur le web (Sonnet)</label>
           <label class="large">Actions suivies (symboles Yahoo, séparés par des virgules — ex. AAPL, MC.PA)<input type="text" id="d-actions"></label>
           <label>Capital de départ ($)<input type="number" id="d-capital" min="100" step="100"></label>
@@ -221,6 +233,33 @@
       }
       const ep = e.target.closest("[data-episode]");
       if (ep) { const k = ep.dataset.episode; ouverts.has(k) ? ouverts.delete(k) : ouverts.add(k); return rendreFil(); }
+      const an = e.target.closest("[data-annuler]");
+      if (an) {
+        e.stopPropagation();
+        const [t, i] = an.dataset.annuler.split("|");
+        if (!confirm("Annuler ce changement ? L'ancienne valeur revient tout de suite.")) return;
+        await envoyer("/trading/desk/conseil/annuler", { t: Number(t), i: Number(i) });
+        return chargerConseil(true);
+      }
+      const rc = e.target.closest("[data-retirer]");
+      if (rc) {
+        if (!confirm("Retirer cette consigne ?")) return;
+        await envoyer("/trading/desk/conseil/retirer", { i: Number(rc.dataset.retirer) });
+        return chargerConseil(true);
+      }
+      if (e.target.closest("#c-lancer")) {
+        if (!confirm("Lancer le bilan maintenant ? Trois appels : Fable, Opus puis Fable (≈ 0,30 à 0,80 $, 1 à 3 min).")) return;
+        const r = await envoyer("/trading/desk/conseil/bilan", {});
+        toast(r && r.lance ? "Le conseil se réunit… (1 à 3 min)" : "Un bilan est déjà en cours.");
+        return setTimeout(() => chargerConseil(true), 1500);
+      }
+      const cc = e.target.closest("[data-cr]");
+      if (cc && cc.tagName === "INPUT") {
+        await envoyer("/trading/desk/reglages", { [cc.dataset.cr]: cc.checked });
+        return chargerConseil(true);
+      }
+      const bt = e.target.closest("[data-bilan]");
+      if (bt) { const k = bt.dataset.bilan; bilansOuverts.has(k) ? bilansOuverts.delete(k) : bilansOuverts.add(k); return rendreConseil(); }
       const s = e.target.closest("[data-sel]");
       if (s) { sel = s.dataset.sel; localStorage.setItem("desk-sel", sel); choisirOnglet("analyse"); }
     });
@@ -323,6 +362,7 @@
     document.querySelectorAll(".d-onglet").forEach((s) => s.classList.toggle("visible", s.id === "o-" + onglet));
     if (onglet === "bord") rendreBord();
     else if (onglet === "analyse") rendreAnalyse();
+    else if (onglet === "conseil") chargerConseil();
     else rendreHisto();
     reglages();
   }
@@ -356,9 +396,31 @@
         ${dernier ? carteEpisode(dernier, true) : `<div class="d-vide">Pas encore de décision aujourd'hui.</div>`}
       </div>`;
     }).join("");
+    el("b-desks").insertAdjacentHTML("beforeend", carteTendance());
     el("d-courbe-info").innerHTML = c.pire_recul < 0 ? `pire recul <span class="d-baisse">${signe(c.pire_recul, 0)}</span> · sommet ${dollars(c.sommet, 0)}` : "";
     rendreFil(eps);
     dessinerCourbe();
+  }
+
+  function carteTendance() {
+    const r = D.reglages, T = D.tendance || {}, pos = D.positions.filter((p) => p.tendance);
+    const res = (D.compte.par_classe.tendance || { total: 0, n: 0 });
+    const latent = pos.reduce((a, p) => a + gainPos(p), 0), engage = pos.reduce((a, p) => a + p.notionnel, 0);
+    const cibles = Object.entries(T.cibles || {}).sort((a, b) => Math.abs(b[1].poids) - Math.abs(a[1].poids));
+    const lignes = cibles.map(([sym, c]) => {
+      const p = pos.find((x) => x.symbole === sym), g = p ? gainPos(p) : null;
+      return `<div class="t-ligne" data-sel="${sym}"><b>${esc(court(sym))}</b>
+        <span class="${c.tendance >= 0 ? "d-hausse" : "d-baisse"}">${c.tendance >= 0 ? "▲" : "▼"} ${(c.tendance * 100).toFixed(1)} %</span>
+        <span class="d-gris">${Math.round(c.vol * 100)} %/an</span>
+        <span>${p ? `${p.sens === "long" ? "achat" : "vente"} ${dollars(p.notionnel, 0)}` : '<span class="d-gris">—</span>'}</span>
+        <span class="${g == null ? "d-gris" : g >= 0 ? "d-hausse" : "d-baisse"}">${g == null ? "" : signe(g, 0)}</span></div>`;
+    }).join("");
+    return `<div class="d-bloc d-carte-desk tendance" data-aide="desk_tendance">
+      <div class="d-carte-tete"><b>${r.tendance_active ? "●" : "○"} DESK TENDANCE</b><span class="d-gris">sans IA · ${D.tendance_jours} jours · hausse ou baisse · rééquilibré chaque jour</span>
+        <span class="d-droite">${r.tendance_active ? `budget ${pct(r.tendance_part)} du compte` : "arrêté"}</span></div>
+      <div class="d-etat">${!r.tendance_active ? "Desk arrêté (réglages ⚙)." : T.t ? `Rééquilibré le ${jourHeure(T.t)} · engagé ${dollars(engage, 0)} · en cours <span class="${latent >= 0 ? "d-hausse" : "d-baisse"}">${signe(latent, 0)}</span> · opérations finies <span class="${res.total >= 0 ? "d-hausse" : "d-baisse"}">${signe(res.total, 0)}</span>` : "Premier rééquilibrage dans moins d'une minute…"}</div>
+      ${lignes ? `<div class="t-table"><div class="t-ligne t-tete"><span>Crypto</span><span>Tendance ${D.tendance_jours} j</span><span>Agitation</span><span>Position</span><span>En cours</span></div>${lignes}</div>` : ""}
+    </div>`;
   }
 
   function lignePosition(p) {
@@ -454,7 +516,7 @@
     const echelle = Math.max(0.15, ...contrib.map((k) => Math.abs(k.v)));
     el("a-signaux-corps").innerHTML = contrib.map(({ n, pw, v, brut }) => `
       <div class="d-signal" title="${esc((SIGNAUX_FR[n] || [n, ""])[1])}">
-        <div class="d-sig-nom"><b>${esc((SIGNAUX_FR[n] || [n])[0])}</b>${pw.signe < 0 ? ' <span class="d-badge inv" title="lu à l\'envers : il a annoncé l\'inverse ces dernières semaines">↺ inversé</span>' : ""}
+        <div class="d-sig-nom"><b>${esc((SIGNAUX_FR[n] || [n])[0])}</b>${pw.net && pw.ic < 0 ? ' <span class="d-badge inv" title="il a annoncé l\'inverse ces dernières semaines : presque ignoré">contredit</span>' : ""}
           ${pw.ic == null ? "" : pw.net ? '<span class="d-badge ok" title="son effet passé dépasse le hasard">fiable</span>' : '<span class="d-badge bruit" title="effet passé pas encore prouvé">bruit</span>'}
           <small>${esc((f.details || {})[n] || "")}</small></div>
         <div class="d-sig-barre"><i class="z"></i><i class="v ${v >= 0 ? "haut" : "bas"}" style="${v >= 0 ? "left:50%" : `left:${50 - Math.abs(v) / echelle * 50}%`};width:${Math.abs(v) / echelle * 50}%"></i></div>
@@ -491,7 +553,7 @@
 
   const mediane = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
   const motifTxt = (y) => ({ OBJECTIF: "objectif atteint", STOP: y.suiveur ? "stop suiveur (gain protégé)" : "stop touché", "DURÉE": "durée max",
-                             MANUEL: "fermée à la main", "LIQUIDÉ": "liquidée" }[y.motif] || y.motif);
+                             MANUEL: "fermée à la main", "RÉÉQUILIBRAGE": "rééquilibrage (tendance)", "TENDANCE RETOURNÉE": "tendance retournée", "LIQUIDÉ": "liquidée" }[y.motif] || y.motif);
 
   function rendreHisto() {
     const c = D.compte, pc = c.par_classe, br = D.brier;
@@ -516,7 +578,7 @@
       (D.signaux[cl] || []).map((n) => { const pw = (D.poids[cl] || {})[n] || {};
         return `<div class="d-tr" title="${esc((SIGNAUX_FR[n] || ["", ""])[1])}"><b>${esc((SIGNAUX_FR[n] || [n])[0])}</b><span>${pct(pw.poids || 0)}</span>
           <span>${pw.ic == null ? "non mesurable" : (pw.ic >= 0 ? "+" : "") + pw.ic.toFixed(3)}</span>
-          <span>${pw.ic == null ? '<span class="d-gris">—</span>' : pw.net ? (pw.signe < 0 ? '<span class="d-badge inv">↺ lu à l\'envers</span>' : '<span class="d-badge ok">fiable</span>') : '<span class="d-badge bruit">dans le bruit</span>'}</span>
+          <span>${pw.ic == null ? '<span class="d-gris">—</span>' : pw.net ? (pw.ic < 0 ? '<span class="d-badge inv">contredit · ignoré</span>' : '<span class="d-badge ok">fiable</span>') : '<span class="d-badge bruit">dans le bruit</span>'}</span>
           <span class="${(pw.appris || 1) >= 1 ? "d-hausse" : "d-baisse"}">×${(pw.appris || 1).toFixed(2)}</span></div>`; }).join("") + "</div>").join("");
     const o = D.ombres;
     el("d-fantomes-info").innerHTML = o.n ? `${o.gagnes}/${o.n} auraient gagné · <span class="${o.total >= 0 ? "d-baisse" : "d-hausse"}">${signe(o.total, 0)}</span>` : (o.en_cours ? `${o.en_cours} en cours` : "");
@@ -529,6 +591,96 @@
     el("d-lecons-liste").innerHTML = D.lecons.map((l) => `<div class="d-mini-ligne lecon"><span class="d-gris">${jourHeure(l.t)}</span>
       <b class="${l.gain >= 0 ? "d-hausse" : "d-baisse"}">${esc(court(l.symbole))}</b><span>${esc(l.texte)}</span></div>`).join("")
       || `<div class="d-vide">Une leçon s'écrira après chaque opération close.</div>`;
+  }
+
+  // ------------------------------------------------------------------ ④ le conseil des IA -------------------
+  let C = null, cTemps = 0, cCle = "";
+  const bilansOuverts = new Set();
+  const PARAM_FR = { seuil_verif: "Score mini d'Opus", seuil_mc: "Monte-Carlo mini", kelly_fraction: "Fraction de Kelly",
+    mise_max: "Mise max par position", risque_par_operation: "Perte max si stop touché", levier_max: "Levier maximal",
+    positions_max: "Positions par desk", pause_min: "Tour de routine (min)", duree_max_h: "Durée max crypto (h)",
+    duree_max_jours_actions: "Durée max action (jours)" };
+  const valParam = (k, v) => ["seuil_mc", "mise_max", "risque_par_operation"].includes(k) ? (v * 100).toFixed(k === "risque_par_operation" ? 1 : 0) + " %"
+    : ["seuil_verif", "kelly_fraction"].includes(k) ? Number(v).toFixed(2) : String(v);
+
+  async function chargerConseil(force = false) {
+    const cle = D ? `${D.conseil?.dernier}|${D.conseil?.en_cours}|${(D.conseil?.consignes || []).length}` : "";
+    if (!force && C && cle === cCle && Date.now() - cTemps < 60000) return rendreConseil();
+    cTemps = Date.now(); cCle = cle;
+    try {
+      const r = await fetch("/trading/desk/conseil");
+      if (r.ok) C = await r.json();
+    } catch (e) { /* on garde l'ancien */ }
+    if (C && C.bilans.length && !bilansOuverts.size) bilansOuverts.add(String(C.bilans[0].t));
+    rendreConseil();
+  }
+
+  function liste(items, classe) {
+    return items && items.length ? `<ul class="c-liste ${classe}">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
+  }
+
+  function rendreConseil() {
+    if (!C || onglet !== "conseil") return;
+    // ce soir à l'heure du bilan ; demain si celui de ce soir est déjà passé
+    const prochain = new Date(); prochain.setUTCHours(C.heure[0], C.heure[1], 0, 0);
+    if (prochain < new Date()) prochain.setUTCDate(prochain.getUTCDate() + 1);
+    const rg = C.reglages;
+    el("c-tete").innerHTML = `
+      <div class="c-intro" data-aide="desk_conseil">
+        <div class="d-logos"><div class="d-logo fable">${ETOILE}</div><div class="d-logo opus">${ETOILE}</div></div>
+        <div><b>LE CONSEIL DU SOIR</b><span>Fable et Opus relisent leur journée, discutent de leurs erreurs et de ce qui a marché,
+          puis ajustent eux-mêmes leurs réglages et leurs consignes. ${C.en_cours ? '<b class="c-encours">● réunion en cours…</b>' :
+          rg.conseil_actif ? `Prochain bilan : <b>${prochain.toLocaleString("fr-FR", { weekday: "long", hour: "2-digit", minute: "2-digit" })}</b>.` : "Bilan automatique désactivé."}</span></div>
+      </div>
+      <div class="c-options">
+        <label class="case"><input type="checkbox" data-cr="conseil_actif" ${rg.conseil_actif ? "checked" : ""}> Bilan chaque soir</label>
+        <label class="case"><input type="checkbox" data-cr="conseil_modifie" ${rg.conseil_modifie ? "checked" : ""}> Les IA peuvent modifier les réglages</label>
+        <button class="d-bouton" id="c-lancer" type="button" ${C.en_cours ? "disabled" : ""}>🧠 Faire le bilan maintenant</button>
+      </div>`;
+    el("c-consignes-info").textContent = C.consignes.length ? `${C.consignes.length} / 5` : "";
+    el("c-consignes-liste").innerHTML = C.consignes.map((c, i) => `<div class="c-consigne"><span>${i + 1}</span><p>${esc(c)}</p>
+      <button data-retirer="${i}" title="Retirer cette consigne">✕</button></div>`).join("")
+      || `<div class="d-vide">Aucune consigne pour l'instant : le premier bilan en écrira.</div>`;
+    el("c-bilans").innerHTML = C.bilans.map(carteBilan).join("") || `<div class="d-bloc"><div class="d-vide" style="padding:16px">
+      Pas encore de bilan. Le premier aura lieu ce soir s'il y a eu des décisions dans la journée — ou lance-le maintenant.</div></div>`;
+  }
+
+  function carteBilan(b) {
+    const k = String(b.t), ouvert = bilansOuverts.has(k), st = b.stats, a = b.auto, o = b.critique, sy = b.synthese;
+    const appliques = b.changements.filter((c) => c.statut === "appliqué" && !c.annule).length;
+    const tete = `<div class="c-bilan-tete" data-bilan="${k}">
+        <b>${new Date(b.t * 1000).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</b>
+        <span class="c-puce">${st.operations} op. · <span class="${st.gain >= 0 ? "d-hausse" : "d-baisse"}">${signe(st.gain, 0)}</span></span>
+        <span class="c-puce">${st.decisions} décisions : ${st.ordres} ordres · ${st.attentes} attentes · ${st.refus} refus</span>
+        ${st.fantomes ? `<span class="c-puce">fantômes ${signe(st.fantomes_gain, 0)}</span>` : ""}
+        <span class="c-puce ${appliques ? "chg" : ""}">${appliques ? appliques + " réglage(s) changé(s)" : "réglages inchangés"}</span>
+        <span class="d-droite d-gris">${dollars(b.cout, 2)} · ${ouvert ? "▴" : "▾"}</span></div>`;
+    if (!ouvert) return `<div class="d-bloc c-bilan">${tete}<div class="c-resume-court">${esc(sy.resume)}</div></div>`;
+    const avis = (o.avis || []).map((x) => `<li><span class="c-avis ${x.position === "contre" ? "non" : "ok"}">${esc(x.position)}</span>
+      <b>${esc(PARAM_FR[x.parametre] || x.parametre)}</b> ${x.position !== "contre" ? "→ " + esc(valParam(x.parametre, x.valeur)) : ""} — ${esc(x.raison)}</li>`).join("");
+    const props = (a.propositions || []).map((x) => `<li><b>${esc(PARAM_FR[x.parametre] || x.parametre)}</b> → ${esc(valParam(x.parametre, x.valeur))} — ${esc(x.raison)}</li>`).join("");
+    const chg = b.changements.map((c, i) => `<div class="d-tr"><b>${esc(PARAM_FR[c.parametre] || c.parametre)}</b>
+        <span>${esc(valParam(c.parametre, c.avant))} → <b>${esc(valParam(c.parametre, c.apres))}</b>${c.limite ? ` <span class="d-gris" title="valeur voulue ${esc(valParam(c.parametre, c.voulu))}, bornée par les garde-fous">(borné)</span>` : ""}</span>
+        <span class="c-statut ${c.annule ? "annule" : c.statut === "appliqué" ? "ok" : "non"}">${c.annule ? "annulé" : esc(c.statut)}</span>
+        <span class="d-gris">${esc(c.raison)}</span>
+        <span>${c.statut === "appliqué" && !c.annule ? `<button class="d-bouton petit" data-annuler="${k}|${i}">↺ annuler</button>` : ""}</span></div>`).join("");
+    return `<div class="d-bloc c-bilan ouvert">${tete}
+      <div class="c-discussion">
+        <div class="c-bulle fable"><div class="c-qui">◆ FABLE · auto-analyse</div><p>${esc(a.analyse)}</p>
+          <div class="c-deux"><div><small>✔ ce qui a marché</small>${liste(a.positifs, "ok") || '<p class="d-gris">—</p>'}</div>
+            <div><small>✗ ses erreurs</small>${liste(a.erreurs, "non") || '<p class="d-gris">—</p>'}</div></div>
+          ${props ? `<small>Il propose</small><ul class="c-liste">${props}</ul>` : '<small>Aucun changement proposé.</small>'}</div>
+        <div class="c-bulle opus"><div class="c-qui">OPUS · critique et auto-critique ◆</div><p>${esc(o.reponse)}</p>
+          <div class="c-deux"><div><small>✔ ce qu'il a bien fait</small>${liste(o.positifs, "ok") || '<p class="d-gris">—</p>'}</div>
+            <div><small>✗ ses propres erreurs</small>${liste(o.erreurs, "non") || '<p class="d-gris">—</p>'}</div></div>
+          ${avis ? `<small>Son avis sur les réglages</small><ul class="c-liste">${avis}</ul>` : ""}</div>
+        <div class="c-bulle fable conclusion"><div class="c-qui">◆ FABLE · conclusion</div><p>${esc(sy.resume)}</p>
+          ${sy.consignes.length ? `<small>Consignes pour demain</small>${liste(sy.consignes, "")}` : ""}
+          <small>À vérifier au prochain bilan</small><p class="d-gris">${esc(sy.a_surveiller)}</p>
+          ${sy.pour_l_utilisateur ? `<div class="c-demande"><small>✉ Ils te demandent</small><p>${esc(sy.pour_l_utilisateur)}</p></div>` : ""}</div>
+      </div>
+      ${chg ? `<div class="d-sous-titre" style="margin:12px 12px 5px">Réglages</div><div class="d-table c-chg"><div class="d-th"><span>Réglage</span><span>Avant → après</span><span>Statut</span><span>Pourquoi</span><span></span></div>${chg}</div>` : ""}
+    </div>`;
   }
 
   function reglages() {
