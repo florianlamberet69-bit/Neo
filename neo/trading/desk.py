@@ -32,7 +32,7 @@ from datetime import date
 import anthropic
 
 from neo import config, consommation
-from neo.trading import extras, marche, sources
+from neo.trading import courtier, extras, marche, sources
 
 FICHIER = config.DOSSIER_DATA / "desk.json"
 DECIDEUR = "claude-fable-5-2"           # le plus puissant d'Anthropic
@@ -112,6 +112,7 @@ REGLAGES = {
     "tendance_part": 0.3,    # part du compte confiée au desk tendance
     "conseil_actif": True,   # bilan du soir : Fable et Opus analysent leur journée
     "conseil_modifie": True, # ... et peuvent modifier les réglages (dans des limites étroites, annulable)
+    "execution_test": True,  # reproduire les positions sur les comptes de TEST Binance / Alpaca (si les clés sont dans .env)
     "budget_jour": 1.0,      # $ d'appels aux IA par jour (décisions, veille, leçons, bilan), étalés sur la journée
     "tri_haiku": True,       # Haiku trie les candidats avant d'appeler Fable (≈ 0,01 $ au lieu de ≈ 0,25 $)
     "momentum_active": True, # desk MOMENTUM : les 3 actions les plus fortes sur 12 mois (hors dernier mois), chaque mois
@@ -2628,6 +2629,9 @@ def _face_texte(etat, depuis=None):
     rf = _references_texte(etat)
     if rf:
         lignes.append(rf)
+    ct = courtier.texte()
+    if ct:
+        lignes.append(ct)
     if cp["conclusion"]:
         lignes.append(f"Votre conclusion du bilan du {time.strftime('%d/%m', time.gmtime(cp['conclusion']['t']))} : "
                       f"{cp['conclusion']['texte'][:400]}")
@@ -3180,6 +3184,7 @@ def vue():
                 "alerte_api": etat.get("alerte_api") if (etat.get("alerte_api") or {}).get("t", 0) > time.time() - 6 * 3600 else None,
                 "manques": etat.get("manques") or {},
                 "references": etat.get("references") or {},
+                "courtier": courtier.vue(),
                 "frein": {**(etat.get("frein") or {"niveau": 0}), "seuils": [FREIN_1, FREIN_2]},
                 "revue": {"derniere": etat.get("derniere_revue"), "jours": REVUE_JOURS, "min": REVUE_MIN,
                           "en_attente": [p for p in etat.get("propositions") or [] if p["t"] > etat.get("derniere_revue", 0)][-12:],
@@ -3210,7 +3215,7 @@ def modifier_reglages(d):
                 r["actif"] = bool(v)
                 _tracer("coeur", "desk démarré" if v else "desk en pause")
             elif k in ("stop_suiveur", "actions_actives", "veille_web", "conseil_actif", "conseil_modifie", "tendance_active",
-                       "momentum_active", "tri_haiku"):
+                       "momentum_active", "tri_haiku", "execution_test"):
                 r[k] = bool(v)
                 if k == "tendance_active" and not v:
                     threading.Thread(target=_fermer_tendance, daemon=True).start()
@@ -3432,6 +3437,12 @@ def boucle():
                 threading.Thread(target=maj_references, daemon=True).start()          # chaque heure (gratuit)
             if time.time() - etat.get("derniere_revue", time.time()) > REVUE_JOURS * 86400 and not _analyse["bilan"]:
                 revue_mensuelle()                                                   # tous les 30 jours
+            if r.get("execution_test", True) and courtier.du():
+                with _verrou:
+                    photo = [{"symbole": p["symbole"], "classe": p.get("classe") or classe(p["symbole"]), "sens": p["sens"],
+                              "notionnel": p["notionnel"], "entree": p["entree"], "prix": p.get("prix")}
+                             for p in etat["positions"]]
+                threading.Thread(target=courtier.synchroniser, args=(photo,), daemon=True).start()   # toutes les 2 min
             if _rapport_du(etat):
                 faire_rapport()                                   # chaque lundi vers 00 h 30 UTC (gratuit)
             if not _analyse["momentum"] and _momentum_du(etat):

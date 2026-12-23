@@ -553,3 +553,5 @@ body.desk-ouvert #desk { display: flex; flex-direction: column; gap: 8px; }
 .f-ref { margin-top: 8px; }
 .f-ref .d-th, .f-ref .d-tr { grid-template-columns: 1.6fr 1fr 1fr 1fr 1fr !important; }
 .c-statut.attente { color: #ffd28a; border-color: rgba(255, 210, 138, 0.4); }
+.ct-carte { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; margin-bottom: 6px; background: rgba(255, 255, 255, 0.03); border-radius: 6px; font-size: 12px; }
+.ct-liste { display: flex; flex-direction: column; gap: 2px; font-size: 11px; margin-top: 4px; }

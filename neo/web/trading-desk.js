@@ -63,6 +63,7 @@
     desk_frein: ["Frein de sécurité", "Surveille le compte ENTIER, tous desks confondus. Si sa valeur recule de 10 % depuis son plus haut, toutes les mises des IA et la taille des desks sans IA sont divisées par deux (levée automatique quand le compte remonte). À −20 %, plus aucune ouverture ni rééquilibrage : rien ne repart sans ton accord (bouton « Reprendre », qui prend la valeur du moment comme nouveau point de départ). Les positions déjà ouvertes gardent leurs stops."],
     desk_references: ["Face aux placements simples", "Le vrai juge d'un système de trading : aurait-il mieux valu ne rien faire de compliqué ? On compare le compte à trois placements passifs : garder du bitcoin, un fonds S&P 500 (SPY), et un portefeuille 60 % actions / 40 % obligations d'État américaines (IEF). Mis à jour chaque heure. Sur quelques jours, l'écart ne veut rien dire ; sur plusieurs mois, si le compte ne bat pas ces références, sa complexité ne sert à rien."],
     desk_revue: ["Revue mensuelle des réglages", "Chaque soir, Fable et Opus PROPOSENT des changements de réglages, mais ils ne sont plus appliqués tout de suite : changer les règles chaque jour, c'est s'adapter au hasard de la veille et ne jamais pouvoir mesurer quoi que ce soit. Tous les 30 jours, la revue n'applique que les changements proposés au moins 3 fois dans le mois, toujours dans le même sens (à la valeur médiane, ±30 % au plus, 3 changements au plus). Les consignes écrites, elles, restent mises à jour chaque soir."],
+    desk_courtier: ["Exécution réelle (comptes de test)", "Étape 2 avant l'argent réel : les positions du desk sont reproduites toutes les 2 minutes sur de vrais courtiers, mais sur des comptes de TEST (argent fictif fourni par le courtier) : Binance démo pour les cryptos, Alpaca paper pour les actions américaines. On mesure ce que la simulation ne voit pas : le prix vraiment obtenu (en « pb », points de base : 10 pb = 0,1 % ; positif = moins bien que prévu), les ordres refusés et les actifs indisponibles. Les actions de Paris et les contrats à terme restent simulés. Aucune adresse de courtier réel n'est acceptée par le programme."],
     desk_momentum: ["Desk momentum (sans IA)", "Chaque mois environ, on détient à parts égales les 8 actions dont la hausse sur 12 mois, sans compter le dernier mois, est la plus forte, parmi 55 grandes valeurs américaines et européennes. Le dernier mois est exclu car les actions qui viennent de bondir ont tendance à reculer un peu. 8 plutôt que 5 pour moins dépendre d'une seule action (au test 2019-2026, top 5 : +32 % par an, Sharpe 0,98 ; top 10 : Sharpe 0,88), contre 0,67 pour le S&P 500 — mais avec des reculs jusqu'à −38 %. Biais restant : ce sont les grandes valeurs d'aujourd'hui. Sans IA donc sans coût ; un ordre attend l'ouverture de sa Bourse. Le bilan du soir peut ajuster cette part (±10 points au plus par soir)."],
     desk_desks: ["Deux desks, un compte", "Le desk CRYPTOS (24 h/24, hausse ou baisse, levier possible) et le desk BOURSE (actions et ETF en achat seul ; futures d'indices et de matières premières en achat ou en vente, sans levier) décident en parallèle, chacun avec son duo Fable + Opus, sur le même argent. Les actifs sont vérifiés en continu (gratuit) ; les IA ne sont appelées que pour une vraie occasion."],
     desk_positions: ["Positions ouvertes", "Toutes les positions des trois desks. La jauge va du stop (perte maximale prévue, à gauche) à l'objectif (à droite) ; le point = le prix actuel, le trait blanc = le prix d'entrée. Les positions du desk tendance sont regroupées : clique sur la ligne pour les voir."],
@@ -151,6 +152,7 @@
         <div id="b-droite">
           ${bloc("b-repartition", "Où est l'argent", "desk_repartition", '<div id="b-repartition-corps"></div>')}
           ${bloc("b-climat", "Climat du marché", "desk_macro", '<div id="b-climat-corps"></div>')}
+          ${bloc("b-courtier", "Exécution réelle · comptes de test", "desk_courtier", '<div id="b-courtier-corps"></div>')}
           ${bloc("b-avenir", "À venir", "", '<div id="b-avenir-corps"></div>')}
         </div>
       </section>
@@ -234,6 +236,7 @@
           <label>Budget des IA par jour ($)<input type="number" data-r="budget_jour" min="0" max="50" step="0.5"></label>
           <label class="large" data-aide="desk_role">Rôle des IA<select id="d-role"><option value="auto">automatique : surcouche si, après 60 jours, elles font nettement moins bien que les desks sans IA</option><option value="trader">elles ouvrent leurs propres opérations</option><option value="surcouche">surcouche : elles protègent seulement les desks sans IA</option></select></label>
           <label class="case"><input type="checkbox" data-c="tri_haiku"> Haiku trie avant d'appeler Fable (économise)</label>
+          <label class="case"><input type="checkbox" data-c="execution_test"> Reproduire sur les comptes de test (Binance démo, Alpaca paper)</label>
           <label class="case"><input type="checkbox" data-c="veille_web"> Chercher les actualités sur le web (Sonnet)</label>
           <label class="large">Actions suivies (symboles Yahoo, séparés par des virgules — ex. AAPL, MC.PA)<input type="text" id="d-actions"></label>
           <label class="large">ETF suivis (achat seul — ex. SPY, QQQ, GLD)<input type="text" id="d-etf"></label>
@@ -613,6 +616,26 @@
     rendreFil(eps);
     dessinerCourbe();
     rendreFace();
+    rendreCourtier();
+  }
+
+  function rendreCourtier() {
+    const K = D.courtier;
+    if (!K) return;
+    const r = D.reglages;
+    el("b-courtier-info").textContent = r.execution_test === false ? "en pause (réglages ⚙)" : K.configures.length ? "toutes les 2 min" : "";
+    const carte = (k) => { const c = K.comptes[k];
+      if (!c.configure) return `<div class="ct-carte"><b>${esc(c.nom)}</b><span class="d-gris">non branché : clés absentes du fichier .env du serveur</span></div>`;
+      const ec = c.ecart_moyen_pb;
+      return `<div class="ct-carte"><b>${esc(c.nom)}</b> <i class="d-pt ${c.ok ? "occasion" : ""}"></i>
+        ${c.ok === false ? `<span class="d-baisse">${esc(c.erreur || "erreur")}</span>` : ""}
+        ${c.valeur != null ? `<span>compte de test : <b>${dollars(c.valeur, 0)}</b>${c.latent != null ? ` · latent ${signe(c.latent)}` : ""}</span>` : ""}
+        <span>${c.executions} ordre${c.executions > 1 ? "s" : ""} réel${c.executions > 1 ? "s" : ""} · écart prix obtenu / simulé :
+          ${ec == null ? '<span class="d-gris">pas encore mesuré</span>' : `<b class="${ec > 5 ? "d-baisse" : "d-hausse"}">${ec >= 0 ? "+" : ""}${ec.toString().replace(".", ",")} pb</b> <small class="d-gris">(${c.ecart_mesures} mesures)</small>`}</span>
+        ${(c.ecarts || []).length ? `<span class="d-baisse">⚠ ${c.ecarts.length} position(s) non reproduite(s) : ${c.ecarts.slice(0, 4).map((x) => `${esc(x.symbole)} (${esc(x.raison)})`).join(" · ")}</span>` : ""}
+        ${c.t ? `<small class="d-gris">aligné ${new Date(c.t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</small>` : ""}</div>`; };
+    el("b-courtier-corps").innerHTML = carte("binance") + carte("alpaca") +
+      (K.dernieres.length ? `<div class="ct-liste">${K.dernieres.slice(0, 6).map((x) => `<span>${new Date(x.t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} ${esc(x.symbole)} ${x.cote === "achat" ? "▲" : "▼"} ${x.prix ? dollars(x.prix, x.prix < 10 ? 4 : 2) : '<span class="d-gris">en attente</span>'}${x.ecart_pb != null ? ` <small class="${x.ecart_pb > 5 ? "d-baisse" : "d-gris"}">${x.ecart_pb >= 0 ? "+" : ""}${x.ecart_pb} pb</small>` : ""}</span>`).join("")}</div>` : "");
   }
 
   // ---- les IA face au desk tendance : chiffres, sens de la tendance, courbes
