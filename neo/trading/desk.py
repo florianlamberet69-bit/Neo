@@ -159,6 +159,16 @@ FONDS_MOMENTUM = ["SPY", "QQQ", "IWM", "EFA", "EEM", "XLK", "XLF", "XLE", "XLV",
                   "EWJ", "EWG", "EWU", "EWQ", "EWZ", "FXI", "INDA", "EWC", "EWA", "EWY", "EWT", "GLD", "SLV", "DBC", "TLT",
                   "IEF", "LQD", "HYG", "VNQ"]
 FONDS_GARDER = 4
+# Adaptation au régime de marché (testée au banc avant d'être activée) :
+# Banc 2020-2026 : Sharpe 1,68 → 1,82, pire recul −10,5 % → −6,7 %, frais ÷ 2 (rendement 21,4 → 18,7 %/an). ACTIVÉ.
+ER_ADAPTATIF = True                       # tendance plus petite quand la crypto fait des allers-retours
+ER_PLEIN, ER_MIN = 0.3, 0.3
+REGIME_ER_PLAT = 0.1                      # régime « sans direction » : efficacité 30 j sous ce seuil, prix près de sa moyenne 200 j
+REGIME_PANIQUE_ACTIONS = 0.25             # volatilité 20 j du S&P 500 au-delà de laquelle on parle de panique
+REGIME_PANIQUE_CRYPTO = 0.6               # idem pour le bitcoin (sa volatilité normale est ~50 %/an)
+# Banc 2020-2026 : n'apporte rien (Sharpe 1,68 → 1,67). DÉSACTIVÉ.
+CRISE_ADAPTATIF = False                   # momentum actions réduit en marché baissier agité
+CRISE_MOMENTUM = 0.5
 MOMENTUM_TRANCHES = 4                     # 4 sous-portefeuilles décalés d'une semaine : moins dépendant du jour choisi
 TAUX_MONETAIRE = "^IRX"                   # taux des bons du Trésor US à 3 mois (Yahoo), en %/an
 FONDS_PART = 0.5                          # part du budget momentum confiée aux fonds
@@ -228,7 +238,7 @@ CONSIGNES_MAX = 5
 _verrou = threading.RLock()
 _etat = None
 _analyse = {"crypto": False, "action": False, "pause": False, "calibration": False, "bilan": False, "tendance": False,
-            "macro": False, "momentum": False, "pretest": False, "references": False, "banc": False}
+            "macro": False, "momentum": False, "pretest": False, "references": False, "banc": False, "regime": False}
 _fil = threading.local()                 # quel desk (crypto / action) parle dans ce fil, pour la trace
 NOMS_DESK = {"crypto": "CRYPTOS", "action": "BOURSE"}
 
@@ -809,6 +819,7 @@ def _nouvelle_position(analyse, decision, marge):
             "raison": decision["raison"], "p_long": analyse["p_long"], "p_dir": analyse["p_dir"],
             "mc": analyse["mc"]["p"], "kelly": analyse["mc"]["kelly"], "signaux": analyse["signaux"],
             "taux": analyse.get("taux"), "proba_gain": decision.get("proba_gain"),
+            "regime": _regime_de(charger(), analyse["classe"]),
             "tendance_fond": _tendance_fond(analyse["symbole"]) if analyse["classe"] == "crypto" else None,
             "frais_taux": _taux_frais(analyse["symbole"], analyse["classe"]),
             "sources": sources.votes(analyse["symbole"], analyse["classe"],
@@ -816,12 +827,16 @@ def _nouvelle_position(analyse, decision, marge):
 
 
 def _facteurs_prudence(etat, analyse, mc):
-    """Réduction de mise : événement proche sur l'actif (résultats…)."""
+    """Réduction de mise : événement proche sur l'actif (résultats…), marché en crise (baisse + panique)."""
     facteur, notes = 1.0, []
     v = etat.get("veille", {}).get(analyse["symbole"])
     if v and v.get("risque") and time.time() - v.get("t", 0) < 86400:
         facteur *= 0.5
         notes.append("événement proche ×0.5")
+    if _regime_de(etat, analyse["classe"]) == "crise":
+        k = FACTEUR_CRISE["action" if analyse["classe"] == "action" else "crypto"]
+        facteur *= k
+        notes.append(f"marché en crise ×{k}")
     return facteur, notes
 
 
@@ -1322,8 +1337,11 @@ def _contexte(etat, pieces, candidats=None):
     cryptos = [a for a in montres if a["classe"] == "crypto"]
     actions = [a for a in montres if a["classe"] == "action"]
     ecartes = [court(a["symbole"]) for a in pieces if a not in montres]
-    regime = (f"Régime du marché crypto : BTC P(long)={btc['p_long']:.2f}, {btc['details'].get('volatilite', '')}. "
+    regime = (f"Signal court terme du bitcoin : P(long)={btc['p_long']:.2f}, {btc['details'].get('volatilite', '')}. "
               "Les autres cryptos suivent souvent le bitcoin.\n") if btc else ""
+    rg_txt = _regime_texte(etat)
+    if rg_txt:
+        regime += rg_txt + "\n"
     texte = (f"Date : {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}. Compte simulé : {valeur(etat):,.2f} $ "
              f"(départ {r['capital_depart']:,.0f} $), {len(etat['fills'])} opérations closes dont {gagnes} gagnantes.\n"
              f"Règles : cryptos long ou short, levier 1 à {r['levier_max']} ; actions et ETF : ACHAT SEULEMENT (sens long) ; "
@@ -1909,7 +1927,136 @@ def poids_tendance(c, n=None, ventes=True):
     poids = (1 if tend > 0 else -1) * min(0.5, TENDANCE_VOL_CIBLE / vol / n)
     if not ventes:
         poids = max(0.0, poids)
-    return {"tendance": round(tend, 4), "vol": round(vol, 3), "poids": round(poids, 4)}
+    er = efficacite(c)
+    poids *= facteur_efficacite(er)                 # moins de tendance quand le prix fait des allers-retours
+    return {"tendance": round(tend, 4), "vol": round(vol, 3), "poids": round(poids, 4),
+            "efficacite": round(er, 3) if er is not None else None}
+
+
+def efficacite(c, n=30):
+    """Efficacité de Kaufman sur n jours : 1 = le prix va en ligne droite (vraie tendance), proche de 0 = il fait des
+    allers-retours (marché sans direction, où suivre la tendance coûte des frais pour rien)."""
+    if len(c) < n + 1:
+        return None
+    mouv = sum(abs(c[i] - c[i - 1]) for i in range(len(c) - n, len(c)))
+    return abs(c[-1] - c[-1 - n]) / mouv if mouv else 0.0
+
+
+def facteur_efficacite(er):
+    if er is None or not ER_ADAPTATIF:
+        return 1.0
+    return round(min(1.0, max(ER_MIN, er / ER_PLEIN)), 3)
+
+
+def actions_en_crise(spy):
+    """Marché actions baissier ET agité (S&P 500 sous sa moyenne 200 jours, volatilité 20 j > 25 %/an) : c'est là que
+    le momentum subit ses pires krachs (les perdants d'hier rebondissent violemment)."""
+    if len(spy) < 201:
+        return False
+    r = [math.log(spy[i] / spy[i - 1]) for i in range(len(spy) - 20, len(spy))]
+    return spy[-1] < statistics.mean(spy[-200:]) and statistics.pstdev(r) * math.sqrt(252) > 0.25
+
+
+def facteur_crise_momentum(spy):
+    return CRISE_MOMENTUM if CRISE_ADAPTATIF and actions_en_crise(spy) else 1.0
+
+
+def _vol(c, n, an=365):
+    if len(c) < n + 1:
+        return None
+    r = [math.log(c[i] / c[i - 1]) for i in range(len(c) - n, len(c)) if c[i - 1] > 0 and c[i] > 0]
+    return statistics.pstdev(r) * math.sqrt(an) if len(r) > 2 else None
+
+
+def _correlation_moyenne(series, n=30):
+    """Corrélation moyenne des rendements journaliers (n jours) entre toutes les paires : proche de 1 = tout bouge
+    ensemble, la diversification n'existe plus."""
+    rets = []
+    for c in series:
+        if len(c) >= n + 1:
+            rets.append([c[i] / c[i - 1] - 1 for i in range(len(c) - n, len(c))])
+    cors = []
+    for i in range(len(rets)):
+        for j in range(i + 1, len(rets)):
+            a, b = rets[i], rets[j]
+            ma, mb = statistics.mean(a), statistics.mean(b)
+            sa, sb = statistics.pstdev(a), statistics.pstdev(b)
+            if sa and sb:
+                cors.append(statistics.mean([(x - ma) * (y - mb) for x, y in zip(a, b)]) / sa / sb)
+    return round(statistics.mean(cors), 3) if cors else None
+
+
+def _croise(c, n, jours=3):
+    """+1 si le prix vient de passer AU-DESSUS de sa moyenne n jours (dans les `jours` derniers jours), -1 en dessous."""
+    if len(c) < n + jours + 1:
+        return 0
+    avant = c[-1 - jours] > statistics.mean(c[-1 - jours - n:-1 - jours])
+    apres = c[-1] > statistics.mean(c[-n:])
+    return 0 if avant == apres else (1 if apres else -1)
+
+
+def _classer(c, an, vix):
+    m50, m200 = statistics.mean(c[-50:]), statistics.mean(c[-200:])
+    er = efficacite(c, 30)
+    v20 = _vol(c, 20, an) or 0
+    histo = [x for x in (_vol(c[:len(c) - k], 20, an) for k in range(0, min(len(c) - 21, an), 5)) if x]
+    rang = sum(x <= v20 for x in histo) / len(histo) if histo else 0.5
+    vx = vix[-1] if vix else None
+    if an == 252:     # Bourse : panique = VIX > 30, ou volatilité > 25 %/an confirmée par le VIX (> 20) quand on l'a
+        panique = (vx or 0) > 30 or (v20 > REGIME_PANIQUE_ACTIONS and (vx is None or vx > 20))
+        agite = rang > 0.7 or (vx or 0) > 22
+    else:                                           # cryptos : volatilité dans les 15 % les plus hautes de l'année
+        panique, agite = rang > 0.85 and v20 > REGIME_PANIQUE_CRYPTO, rang > 0.7
+    if c[-1] < m200 and panique:
+        return "crise", m50, m200, er, v20, rang
+    if er is not None and er < REGIME_ER_PLAT and abs(c[-1] / m200 - 1) < 0.1:
+        return "sans direction", m50, m200, er, v20, rang
+    if c[-1] < m200:
+        return "baissier", m50, m200, er, v20, rang
+    if c[-1] < m50 or agite:
+        return "haussier agité", m50, m200, er, v20, rang
+    return "haussier calme", m50, m200, er, v20, rang
+
+
+def regime_marche(c, an=365, vix=None, groupe=None, er_groupe=None):
+    """Lit le régime d'un marché à partir de ses clôtures journalières (BTC pour les cryptos, S&P 500 pour la Bourse).
+    Mesures objectives : position face aux moyennes 50 et 200 jours, efficacité de Kaufman (tendance nette ou
+    allers-retours), volatilité 20 jours et son rang sur l'année, volatilité qui s'accélère (10 j / 60 j),
+    corrélation et participation du groupe (cryptos ou secteurs), VIX (peur implicite des options).
+    Renvoie le régime (haussier calme / haussier agité / sans direction / baissier / crise) et les alertes précoces."""
+    if len(c) < 206:
+        return None
+    # le régime retenu est le plus fréquent des 5 derniers jours : un seul jour agité ne fait pas changer de régime
+    noms = [_classer(c[:len(c) - k], an, vix[:len(vix) - k] if vix and len(vix) > k else vix)[0] for k in range(4, 0, -1)]
+    nom, m50, m200, er, v20, rang = _classer(c, an, vix)
+    noms.append(nom)
+    nom = max(dict.fromkeys(noms[::-1]), key=noms.count)        # à égalité : le plus récent
+    v10, v60 = _vol(c, 10, an), _vol(c, 60, an)
+    corr = _correlation_moyenne(groupe) if groupe else None
+    part = None
+    if groupe:
+        g = [x for x in groupe if len(x) >= 200]
+        part = round(sum(x[-1] > statistics.mean(x[-200:]) for x in g) / len(g), 2) if g else None
+    alertes = []
+    if v10 and v60 and v10 / v60 > 1.5:
+        alertes.append(f"la volatilité s'accélère (10 jours {v10:.0%} contre {v60:.0%} sur 60 jours)")
+    if corr is not None and corr > 0.85:
+        alertes.append(f"tout bouge ensemble (corrélation moyenne {corr:.2f}) : la diversification ne protège plus")
+    if part is not None and c[-1] > m200 and part < 0.4:
+        alertes.append(f"hausse étroite : seulement {part:.0%} du groupe au-dessus de sa moyenne 200 jours (fragile)")
+    for n_ in (50, 200):
+        x = _croise(c, n_)
+        if x:
+            alertes.append(f"vient de passer {'au-dessus' if x > 0 else 'sous'} sa moyenne {n_} jours")
+    if vix is not None and len(vix) >= 6 and min(vix[-6:-1]) > 0 and vix[-1] / min(vix[-6:-1]) > 1.3:
+        alertes.append(f"saut de la peur : VIX {vix[-1]:.1f} (+{vix[-1] / min(vix[-6:-1]) - 1:.0%} en 5 jours)")
+    if er_groupe is not None and er_groupe < 0.15 and nom != "sans direction":
+        alertes.append(f"la plupart des actifs du groupe font des allers-retours (efficacité moyenne {er_groupe:.2f})")
+    return {"nom": nom, "prix": round(c[-1], 6), "m50": round(m50, 6), "m200": round(m200, 6),
+            "efficacite": round(er, 3) if er is not None else None, "vol20": round(v20, 3) if v20 else None,
+            "rang_vol": round(rang, 2), "acceleration": round(v10 / v60, 2) if v10 and v60 else None,
+            "correlation": corr, "participation": part, "vix": round(vix[-1], 2) if vix else None,
+            "efficacite_groupe": er_groupe, "alertes": alertes}
 
 
 def interet_jour(cash, taux_pct):
@@ -2639,6 +2786,144 @@ def maj_references():
         _analyse["references"] = False
 
 
+# Ce qui a SUIVI chaque régime, mesuré sur 2019-2026 (20 jours suivants, moyennes ; banc du 23/12/2026) : le régime
+# annonce surtout le RISQUE à venir (volatilité, reculs), très peu la direction (une « crise » boursière a même été
+# suivie de rebonds en moyenne). D'où : on réduit les mises quand le risque monte, on ne vend pas par panique.
+EFFETS_REGIME = {
+    "haussier calme": "historiquement le plus sûr (S&P 500 : volatilité 12 %, pire recul −3 % sur 20 j) ; mises normales",
+    "haussier agité": "hausse fragile (S&P 500 : rendement 20 j ≈ 0, volatilité 18 %) ; stops plus larges, mises plus petites",
+    "sans direction": "allers-retours : les paris en tendance perdent en frais ; le desk tendance réduit déjà ses positions",
+    "baissier": "volatilité plus forte (S&P 500 : 23 %, recul −6 % sur 20 j) mais pas de baisse garantie ensuite : "
+                "exiger des preuves, pas de vente par principe",
+    "crise": "risque doublé (S&P 500 : volatilité 26 %, bitcoin 61 %) mais rebonds fréquents : mises des IA réduites "
+             "(×0,6 Bourse, ×0,85 crypto), surtout pas de vente de panique",
+}
+FACTEUR_CRISE = {"action": 0.6, "crypto": 0.85}     # ≈ volatilité normale / volatilité mesurée en crise
+
+
+def depuis_quand(c, an=365, vix=None, nom=None, maxi=365):
+    """Nombre de jours depuis lesquels le régime actuel dure (relu sur l'historique, au plus `maxi` jours)."""
+    nom = nom or (regime_marche(c, an, vix) or {}).get("nom")
+    k = 0
+    while k < maxi and len(c) - k - 1 >= 206:
+        x = regime_marche(c[:len(c) - k - 1], an, vix[:len(vix) - k - 1] if vix and len(vix) > k + 1 else None)
+        if not x or x["nom"] != nom:
+            break
+        k += 1
+    return k
+
+
+def maj_regime():
+    """Chaque heure : régime des cryptos (bitcoin + les 12 cryptos du desk) et de la Bourse (S&P 500, VIX, secteurs)."""
+    if _analyse["regime"]:
+        return
+    _analyse["regime"] = True
+    try:
+        clot = lambda sym: [x for x in marche.bougies(sym, "1d", 400)["c"][:-1] if x]
+        crypto = {}
+        for sym in CRYPTOS:
+            try:
+                crypto[sym] = clot(sym)
+            except Exception:
+                pass
+        ers = [e for e in (efficacite(c) for c in crypto.values()) if e is not None]
+        sortie, series = {}, {}
+        if crypto.get("BTCUSDT"):
+            series["crypto"] = (crypto["BTCUSDT"], 365, None)
+            sortie["crypto"] = regime_marche(crypto["BTCUSDT"], 365, groupe=list(crypto.values()),
+                                             er_groupe=round(statistics.mean(ers), 3) if ers else None)
+        try:
+            spy = clot("SPY")
+            try:
+                vix = clot("^VIX")
+            except Exception:
+                vix = None
+            secteurs = []
+            for sym in ("XLK", "XLF", "XLE", "XLV", "XLI", "XLY", "XLP", "XLU", "XLB", "XLRE", "XLC", "IWM"):
+                try:
+                    secteurs.append(clot(sym))
+                except Exception:
+                    pass
+            sortie["action"] = regime_marche(spy, 252, vix=vix, groupe=secteurs or None)
+            series["action"] = (spy, 252, vix)
+        except Exception:
+            pass
+        with _verrou:
+            avants = {cl: ((charger().get("regime") or {}).get(cl) or {}) for cl in sortie}
+        for cl, x in sortie.items():                   # première lecture : depuis quand ce régime dure-t-il vraiment ?
+            if x and not avants[cl].get("nom"):
+                c_, an_, vx_ = series[cl]
+                x["depuis"] = time.time() - depuis_quand(c_, an_, vx_, x["nom"]) * 86400
+        with _verrou:
+            etat = charger()
+            rg = etat.setdefault("regime", {})
+            for cl, x in sortie.items():
+                if not x:
+                    continue
+                avant = rg.get(cl) or {}
+                if avant.get("nom"):
+                    x["depuis"] = avant.get("depuis") if avant["nom"] == x["nom"] else time.time()
+                if avant.get("nom") and avant["nom"] != x["nom"]:
+                    rg.setdefault("historique", []).append({"t": time.time(), "classe": cl, "de": avant["nom"], "vers": x["nom"]})
+                    del rg["historique"][:-60]
+                    _tracer("coeur", f"régime {'crypto' if cl == 'crypto' else 'Bourse'} : {avant['nom']} → {x['nom']}")
+                rg[cl] = x
+            rg["t"] = time.time()
+            _sauver()
+    except Exception as e:
+        with _verrou:
+            charger().setdefault("regime", {})["t"] = time.time() - 3000
+        _tracer("coeur", f"régime de marché illisible : {e}", remplacer=True)
+    finally:
+        _analyse["regime"] = False
+
+
+def _regime_de(etat, cl):
+    return ((etat.get("regime") or {}).get("action" if cl == "action" else "crypto") or {}).get("nom")
+
+
+def _par_regime(etat):
+    """Résultats des opérations des IA, rangés selon le régime de marché au moment de l'ouverture."""
+    out = {}
+    for f_ in etat["fills"]:
+        if _famille(f_) != "ia" or not f_.get("regime"):
+            continue
+        k = ("crypto" if f_.get("classe") == "crypto" else "Bourse") + " " + f_["regime"]
+        x = out.setdefault(k, {"n": 0, "gagnes": 0, "total": 0.0})
+        x["n"] += 1
+        x["gagnes"] += f_["gain"] > 0
+        x["total"] = round(x["total"] + f_["gain"], 2)
+    return out
+
+
+def _regime_texte(etat):
+    rg = etat.get("regime") or {}
+    lignes = []
+    for cl, nom in (("crypto", "CRYPTOS (bitcoin)"), ("action", "BOURSE (S&P 500)")):
+        x = rg.get(cl)
+        if not x:
+            continue
+        mesures = [f"efficacité 30 j {x['efficacite']:.2f}" if x.get("efficacite") is not None else "",
+                   f"volatilité 20 j {x['vol20']:.0%} (rang sur l'année {x['rang_vol']:.0%})" if x.get("vol20") else "",
+                   f"corrélation moyenne {x['correlation']:.2f}" if x.get("correlation") is not None else "",
+                   f"participation {x['participation']:.0%}" if x.get("participation") is not None else "",
+                   f"VIX {x['vix']:.1f}" if x.get("vix") else ""]
+        jours = (time.time() - (x.get("depuis") or time.time())) / 86400
+        lignes.append(_esp(f"- {nom} : {x['nom'].upper()} depuis {jours:.0f} j ; prix {'au-dessus' if x['prix'] > x['m200'] else 'sous'} "
+                           f"sa moyenne 200 j, {'au-dessus' if x['prix'] > x['m50'] else 'sous'} sa moyenne 50 j ; "
+                           + ", ".join(m for m in mesures if m) + f". Conséquence : {EFFETS_REGIME[x['nom']]}."))
+        lignes += [f"  ⚠ signal précoce : {a}" for a in x.get("alertes") or []]
+    if not lignes:
+        return ""
+    pr = _par_regime(etat)
+    if pr:
+        lignes.append("Vos résultats passés selon le régime à l'ouverture : " + " ; ".join(
+            _esp(f"{k} : {x['n']} op., {x['gagnes']} gagnantes, {x['total']:+,.2f} $") for k, x in pr.items())
+            + ". Adaptez-vous : réduisez ce qui perd dans le régime actuel.")
+    return ("RÉGIME DE MARCHÉ (mesures objectives, mises à jour chaque heure ; un régime change la façon de trader : "
+            "ce qui marche en tendance calme perd souvent en allers-retours ou en panique) :\n" + "\n".join(lignes))
+
+
 def _references_texte(etat):
     x = (etat.get("references") or {}).get("depuis")
     if not x:
@@ -3286,6 +3571,12 @@ def _dossier_bilan(etat):
         for o in ombres] + ([] if ombres else ["- aucune"])
     lignes += ["", "SOURCES COMPLÉMENTAIRES (foule, acheteurs, intérêt ouvert, peur & avidité) : "
                + sources.notes_texte(etat.get("sources_notes") or {}), sources.pretest_texte(etat.get("sources_pretest"))]
+    rg_txt = _regime_texte(etat)
+    if rg_txt:
+        lignes += ["", rg_txt]
+        hist = [h for h in (etat.get("regime") or {}).get("historique") or [] if h["t"] > depuis]
+        lignes += [f"- changement {heure_(h['t'])} : {'crypto' if h['classe'] == 'crypto' else 'Bourse'} {h['de']} → {h['vers']}"
+                   for h in hist]
     lignes += ["", f"FIABILITÉ GLOBALE : {_fiabilite(etat)}",
                f"POIDS DES SIGNAUX : cryptos — {_poids_texte('crypto', etat)} ; actions — {_poids_texte('action', etat)}",
                "", "RÉGLAGES MODIFIABLES (valeur actuelle → bornes) :"]
@@ -3658,6 +3949,8 @@ def vue():
                 "alerte_api": etat.get("alerte_api") if (etat.get("alerte_api") or {}).get("t", 0) > time.time() - 6 * 3600 else None,
                 "manques": etat.get("manques") or {},
                 "references": etat.get("references") or {},
+                "regime": {**(etat.get("regime") or {}), "effets": EFFETS_REGIME, "par_regime": _par_regime(etat),
+                           "historique": ((etat.get("regime") or {}).get("historique") or [])[-8:][::-1]},
                 "courtier": courtier.vue(),
                 "garde_fou": {"motif": _garde_fou(etat), "ordres_heure": sum(1 for x in _gf["ordres"] if time.time() - x < 3600),
                               "max": ORDRES_HEURE_MAX, "battement": round(time.time() - _gf["battement"]) if _gf["battement"] else None,
@@ -3933,6 +4226,8 @@ def boucle():
                     _sauver()
             if not _analyse["references"] and time.time() - (etat.get("references") or {}).get("t", 0) > 3600:
                 threading.Thread(target=maj_references, daemon=True).start()          # chaque heure (gratuit)
+            if not _analyse["regime"] and time.time() - (etat.get("regime") or {}).get("t", 0) > 3600:
+                threading.Thread(target=maj_regime, daemon=True).start()              # chaque heure (gratuit)
             if time.time() - etat.get("derniere_revue", time.time()) > REVUE_JOURS * 86400 and not _analyse["bilan"]:
                 revue_mensuelle()                                                   # tous les 30 jours
             fb = config.DOSSIER_DATA / "banc_desk.json"

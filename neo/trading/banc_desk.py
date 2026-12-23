@@ -68,13 +68,15 @@ def charger_donnees(trace=print, rafraichir=False):
 # ---------------------------------------------------------------- simulation
 def simuler(d, vol_cible=desk.VOL_COMPTE_CIBLE, frein=True, momentum="mixte", tendance_delta=True,
             part_t=0.4, part_m=0.2, depart=10000.0, debut=DEBUT, fin=None, interet=True,
-            tranches=desk.MOMENTUM_TRANCHES, ventes=True):
-    vieux = desk.VOL_COMPTE_CIBLE
+            tranches=desk.MOMENTUM_TRANCHES, ventes=True, er=None, crise=None):
+    vieux = desk.VOL_COMPTE_CIBLE, desk.ER_ADAPTATIF, desk.CRISE_ADAPTATIF
     desk.VOL_COMPTE_CIBLE = vol_cible
+    desk.ER_ADAPTATIF = desk.ER_ADAPTATIF if er is None else er
+    desk.CRISE_ADAPTATIF = desk.CRISE_ADAPTATIF if crise is None else crise
     try:
         return _simuler(d, frein, momentum, tendance_delta, part_t, part_m, depart, debut, fin, interet, tranches, ventes)
     finally:
-        desk.VOL_COMPTE_CIBLE = vieux
+        desk.VOL_COMPTE_CIBLE, desk.ER_ADAPTATIF, desk.CRISE_ADAPTATIF = vieux
 
 
 def _simuler(d, frein, momentum, tendance_delta, part_t, part_m, depart, debut, fin, interet, tranches, ventes):
@@ -177,7 +179,7 @@ def _simuler(d, frein, momentum, tendance_delta, part_t, part_m, depart, debut, 
                 sc = sorted(((s, desk.score_momentum(hist[s])) for s in desk.UNIVERS_MOMENTUM if s in hist),
                             key=lambda x: -(x[1] if x[1] is not None else -9))
                 top = [s for s, x in sc if x is not None][:desk.MOMENTUM_GARDER]
-                part = budget_m * (1 - desk.FONDS_PART if momentum == "mixte" else 1.0)
+                part = budget_m * (1 - desk.FONDS_PART if momentum == "mixte" else 1.0) * desk.facteur_crise_momentum(hist["SPY"])
                 for s in top:
                     choix[("m", s, k_tr)] = part / len(top)
             if momentum in ("fonds", "mixte"):
@@ -269,13 +271,15 @@ def mesures(courbe):
 
 # Nombre de variantes essayées sur ces mêmes données depuis le 23/12/2026 (études, bancs, réglages) : sert à corriger
 # le Sharpe du meilleur choix. À AUGMENTER à chaque nouvelle variante testée.
-ESSAIS = 25
+ESSAIS = 29
 
 VARIANTES = {
     "desk actuel (règles en vigueur)": {},
     "sans placer l'argent qui dort": dict(interet=False),
     "momentum en un seul bloc (au lieu de 4 tranches)": dict(tranches=1),
     "tendance à la hausse seulement (si la vente à découvert est impossible)": dict(ventes=False),
+    "tendance sans adaptation aux allers-retours": dict(er=False),
+    "momentum réduit en krach boursier (rejeté)": dict(crise=True),
     "sans coupe-circuit de volatilité": dict(vol_cible=0),
     "avec une cible de volatilité à 12 %": dict(vol_cible=0.12),
     "sans frein": dict(frein=False),

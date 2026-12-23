@@ -221,6 +221,52 @@ class Securite(Base):
 
 
 # ---------------------------------------------------------------- courtiers de test (faux réseau)
+class Regime(unittest.TestCase):
+    """Le régime de marché : des cas construits à la main dont la réponse est évidente."""
+
+    def serie(self, n, f):
+        return [f(i) for i in range(n)]
+
+    def test_efficacite(self):
+        self.assertAlmostEqual(desk.efficacite(self.serie(40, lambda i: 100 + i)), 1.0)
+        self.assertLess(desk.efficacite(self.serie(40, lambda i: 100 + (i % 2))), 0.1)
+        self.assertIsNone(desk.efficacite([1, 2, 3]))
+        self.assertEqual(desk.facteur_efficacite(0.9), 1.0)
+        self.assertEqual(desk.facteur_efficacite(0.0), desk.ER_MIN)
+
+    def test_hausse_calme(self):
+        c = self.serie(300, lambda i: 100 * 1.001 ** i * (1 + 0.002 * (i % 3 - 1)))
+        self.assertEqual(desk.regime_marche(c, 252)["nom"], "haussier calme")
+
+    def test_allers_retours(self):
+        c = self.serie(300, lambda i: 100 * (1 + 0.02 * (1 if i % 2 else -1)))
+        self.assertEqual(desk.regime_marche(c, 252)["nom"], "sans direction")
+
+    def test_krach(self):
+        c = self.serie(260, lambda i: 100 + i * 0.1) + self.serie(40, lambda i: 120 * 0.985 ** i * (1 + 0.04 * (1 if i % 2 else -1)))
+        x = desk.regime_marche(c, 252)
+        self.assertEqual(x["nom"], "crise")
+
+    def test_alerte_precoce(self):
+        c = self.serie(290, lambda i: 100 * 1.001 ** i * (1 + 0.002 * (i % 3 - 1)))             + self.serie(10, lambda i: 133 * (1 + 0.04 * (1 if i % 2 else -1)))
+        x = desk.regime_marche(c, 252)
+        self.assertTrue(any("s'accélère" in t for t in x["alertes"]), x["alertes"])
+
+    def test_baisse_reguliere(self):
+        c = self.serie(300, lambda i: 100 * 0.998 ** i * (1 + 0.002 * (i % 3 - 1)))
+        self.assertEqual(desk.regime_marche(c, 252)["nom"], "baissier")
+
+    def test_correlation_et_participation(self):
+        a = self.serie(260, lambda i: 100 * 1.001 ** i * (1 + 0.01 * ((i * 7) % 5 - 2)))
+        x = desk.regime_marche(a, 365, groupe=[a, [v * 2 for v in a], [v * 3 for v in a]])
+        self.assertGreater(x["correlation"], 0.99)
+        self.assertTrue(any("tout bouge ensemble" in t for t in x["alertes"]))
+        self.assertEqual(x["participation"], 1.0)
+
+    def test_trop_court(self):
+        self.assertIsNone(desk.regime_marche([100] * 50))
+
+
 class Courtier(unittest.TestCase):
     def setUp(self):
         self.dossier = pathlib.Path(tempfile.mkdtemp(prefix="neo-test-"))

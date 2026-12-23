@@ -68,6 +68,8 @@
     desk_certitude: ["Talent ou chance ?", "Un résultat positif peut venir de la chance. Ce tableau calcule, à partir des gains et pertes de chaque jour, la probabilité que la moyenne soit vraiment positive (un test statistique classique), et combien de mois il faudrait encore, au même rythme, pour en être sûr à 95 %. Avec des gains réguliers, il faut souvent 6 à 18 mois. Tant que la probabilité est sous 80 %, aucune conclusion ferme : ni « ça marche », ni « ça ne marche pas »."],
     desk_vol: ["Agitation du compte", "La volatilité annuelle estimée du compte entier, en tenant compte du fait que les cryptos bougent ensemble (corrélations, 60 derniers jours). Au-delà de 20 %, les desks sans IA rétrécissent d'autant. Au test sur 2020-2026, une cible plus basse (12-15 %) faisait PERDRE de l'argent (on rétrécit juste avant les rebonds) : c'est donc un coupe-circuit pour les périodes extrêmes, pas un pilote permanent."],
     desk_reel: ["Prêt pour l'argent réel ?", "Les conditions à remplir TOUTES avant de mettre de l'argent réel, vérifiées automatiquement : assez de recul (90 jours), battre un placement simple (60/40), une perte maximale contenue, une probabilité d'avantage réel d'au moins 80 %, une exécution réelle mesurée sur les comptes de test, un frein jamais déclenché au niveau d'arrêt, et un test sur l'historique solide sur ses deux moitiés et qui reste probable à 95 % même en tenant compte du nombre de variantes essayées (plus on essaie de variantes sur les mêmes données, plus la meilleure est flatteuse par hasard). Même « PRÊT », on commence avec une petite somme que l'on peut perdre."],
+    desk_regime: ["Régime de marché", "Chaque heure, le système lit l'état du marché avec des mesures objectives : le prix face à ses moyennes 50 et 200 jours, l'efficacité (le prix va-t-il droit ou fait-il des allers-retours ?), la volatilité et son rang sur l'année, la corrélation entre cryptos, la part des secteurs boursiers en hausse, le VIX (la peur mesurée par les options). Il en tire un régime — haussier calme, haussier agité, sans direction, baissier, crise — retenu seulement s'il dure (le plus fréquent des 5 derniers jours), et des signaux précoces (volatilité qui s'accélère, tout qui bouge ensemble, hausse portée par peu de secteurs, moyenne franchie, saut du VIX). Mesuré sur 2019-2026 : le régime annonce surtout le RISQUE des semaines suivantes (en Bourse, volatilité 12 % en régime calme contre 26 % en crise), presque pas la direction. Ce que ça change : le desk tendance réduit ses positions dans les allers-retours ; les mises des IA baissent en crise ; Fable, Opus et Haiku reçoivent le régime, les alertes et leurs propres résultats par régime pour adapter leurs décisions."],
+    desk_efficacite: ["Allers-retours", "L'efficacité de Kaufman sur 30 jours : la distance parcourue par le prix divisée par le chemin total. 1 = ligne droite, proche de 0 = le prix revient sans cesse sur ses pas. Sous 0,3, le desk tendance réduit sa position en proportion (au moins 30 % de la taille gardée) : dans les allers-retours, suivre la tendance coûte surtout des frais. Au test 2020-2026 : Sharpe 1,68 → 1,82, pire recul −10,5 % → −6,7 %, frais divisés par deux."],
     desk_tresorerie: ["Trésorerie", "Une bonne partie du compte n'est pas investie (la part des IA attend des occasions, les desks sans IA n'utilisent que leur part). Chez un vrai courtier, cet argent est placé dans un fonds monétaire et rapporte le taux des bons du Trésor américains à 3 mois (≈ 4 %/an fin 2026). La simulation le compte désormais, au taux réel du jour. Au test 2020-2026 : +3,6 points par an. Seul l'argent vraiment libre rapporte (pas les marges engagées, pas l'argent des ventes à découvert)."],
     desk_euros: ["Le compte en euros", "Le desk compte en dollars, mais toi tu vis en euros. Ici : la valeur du compte convertie au cours du jour, ton gain en euros, et la part de ce gain (ou de cette perte) qui vient SEULEMENT de la variation du dollar face à l'euro depuis le départ. Si le dollar baisse de 10 %, un compte qui gagne 5 % en dollars perd de l'argent en euros. En réel, ce risque peut se couvrir ; ici, il est d'abord mesuré."],
     desk_ventes: ["Paris à la baisse du desk tendance", "Le desk tendance vend à découvert les cryptos en baisse. Pour un particulier en France, ces contrats (« perpétuels ») sont souvent interdits ou restreints selon la plateforme : si c'est le cas, décoche — le desk ne tiendra que les cryptos en hausse (au test 2020-2026, c'est aussi bon : Sharpe 1,79 contre 1,68, mais −7,7 % en 2022, année de baisse, contre +2,8 %)."],
@@ -158,6 +160,7 @@
         </div>
         <div id="b-droite">
           ${bloc("b-repartition", "Où est l'argent", "desk_repartition", '<div id="b-repartition-corps"></div>')}
+          ${bloc("b-regime", "Régime de marché", "desk_regime", '<div id="b-regime-corps"></div>')}
           ${bloc("b-climat", "Climat du marché", "desk_macro", '<div id="b-climat-corps"></div>')}
           ${bloc("b-reel", "Prêt pour l'argent réel ?", "desk_reel", '<div id="b-reel-corps"></div>')}
           ${bloc("b-courtier", "Exécution réelle · comptes de test", "desk_courtier", '<div id="b-courtier-corps"></div>')}
@@ -611,6 +614,7 @@
         <div class="b-desk-etat">${!r.tendance_active ? "arrêté" : T.t ? `rééquilibré à ${heure(T.t)} · prochain ${dans(prochainUTC(0, 5))}` : "premier rééquilibrage imminent"}</div>
         <div class="b-chiffres"><div><small>positions</small><b>${td.length} <span class="d-gris" style="font-size:11px">${td.filter((p) => p.sens === "long").length}▲ ${td.filter((p) => p.sens !== "long").length}▼</span></b></div>
           <div><small>en cours</small><b>${val(latT)}</b></div><div><small>réalisé</small><b>${val(resT.total)}</b></div><div><small>engagé</small><b>${dollars(engT, 0)}</b></div></div>
+        ${Object.entries(T.cibles || {}).some(([, x]) => x.efficacite != null && x.efficacite < 0.3) ? `<div class="b-ligne" data-aide="desk_efficacite"><small>Allers-retours (taille réduite)</small>${Object.entries(T.cibles).filter(([, x]) => x.efficacite != null && x.efficacite < 0.3).map(([sym, x]) => `<span class="b-cand" data-sel="${sym}">${esc(court(sym))} <small class="d-gris">${x.efficacite.toFixed(2).replace(".", ",")}</small></span>`).join("")}</div>` : ""}
         <div class="b-ligne"><small>Plus fortes tendances</small>${fortes.map(([sym, x]) => `<span class="b-cand" data-sel="${sym}">${esc(court(sym))} <span class="${x.tendance >= 0 ? "d-hausse" : "d-baisse"}">${x.tendance >= 0 ? "▲" : "▼"}${Math.abs(x.tendance * 100).toFixed(0)} %</span></span>`).join("") || '<span class="d-gris">—</span>'}</div>
         <div class="b-ligne"><small>Règle</small><span class="d-gris">chaque crypto dans le sens de sa tendance sur ${D.tendance_jours} j, taille selon son agitation</span></div>
       </div>`;
@@ -643,6 +647,29 @@
     rendreFace();
     rendreCourtier();
     rendreReel();
+    rendreRegime();
+  }
+
+  const COUL_REGIME = { "haussier calme": "#4fe3a1", "haussier agité": "#ffd166", "sans direction": "#9fb3c8", "baissier": "#ff9f6b", "crise": "#ff5d73" };
+  function rendreRegime() {
+    const G = D.regime;
+    if (!G || (!G.crypto && !G.action)) { el("b-regime-corps").innerHTML = '<span class="d-gris">première lecture dans l\'heure</span>'; return; }
+    const pc = (x) => x == null ? "—" : `${Math.round(x * 100)} %`;
+    const carte = (k, nom) => { const x = G[k]; if (!x) return "";
+      const j = Math.max(0, Math.round((Date.now() / 1000 - (x.depuis || Date.now() / 1000)) / 86400));
+      const mes = [x.efficacite != null ? `efficacité ${x.efficacite.toFixed(2).replace(".", ",")}` : "",
+        x.vol20 ? `volatilité ${pc(x.vol20)} <small>(rang ${pc(x.rang_vol)})</small>` : "",
+        x.correlation != null ? `corrélation ${x.correlation.toFixed(2).replace(".", ",")}` : "",
+        x.participation != null ? `${k === "crypto" ? "cryptos" : "secteurs"} au-dessus de leur moyenne 200 j : ${pc(x.participation)}` : "",
+        x.vix ? `VIX ${x.vix.toFixed(1).replace(".", ",")}` : ""].filter(Boolean).join(" · ");
+      return `<div class="ct-carte"><span><small class="d-gris">${nom}</small> <b style="color:${COUL_REGIME[x.nom] || "#e9fbff"}">${esc(x.nom.toUpperCase())}</b> <small class="d-gris">depuis ${j} j</small></span>
+        <span class="d-gris" style="font-size:11px">prix ${x.prix > x.m200 ? "au-dessus" : "sous"} sa moyenne 200 j, ${x.prix > x.m50 ? "au-dessus" : "sous"} sa moyenne 50 j · ${mes}</span>
+        <span style="font-size:11px">→ ${esc((G.effets || {})[x.nom] || "")}</span>
+        ${(x.alertes || []).map((a) => `<span class="d-baisse" style="font-size:11px">⚠ ${esc(a)}</span>`).join("")}</div>`; };
+    const pr = Object.entries(G.par_regime || {});
+    el("b-regime-corps").innerHTML = carte("crypto", "Cryptos (bitcoin)") + carte("action", "Bourse (S&amp;P 500)")
+      + (pr.length ? `<div class="ct-liste"><small class="d-gris">Les IA selon le régime à l'ouverture :</small>${pr.map(([k, x]) => `<span>${esc(k)} : ${x.n} op., ${x.gagnes} gagnantes, <span class="${x.total >= 0 ? "d-hausse" : "d-baisse"}">${x.total >= 0 ? "+" : "−"}${Math.abs(x.total).toFixed(2).replace(".", ",")} $</span></span>`).join("")}</div>` : "")
+      + ((G.historique || []).length ? `<div class="ct-liste"><small class="d-gris">Derniers changements :</small>${G.historique.slice(0, 4).map((h) => `<span>${new Date(h.t * 1000).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })} ${h.classe === "crypto" ? "cryptos" : "Bourse"} : ${esc(h.de)} → <b>${esc(h.vers)}</b></span>`).join("")}</div>` : "");
   }
 
   function rendreReel() {
