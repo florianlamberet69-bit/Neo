@@ -12,6 +12,8 @@ de chaque opération (réelle ou fantôme) ; à la clôture on note si la source
 Ces lectures ne coûtent rien : elles sont mises en cache et ne passent jamais par une IA."""
 import http.cookiejar
 import json
+import math
+import statistics
 import threading
 import time
 import urllib.error
@@ -192,7 +194,7 @@ def _h(t):
     return time.strftime("%a %d/%m %H:%M UTC", time.gmtime(t))
 
 
-def texte(candidats, notes=None):
+def texte(candidats, notes=None, pretest=None):
     """Ce que Fable, Opus et Haiku lisent : lectures du moment + fiabilité constatée de chaque source."""
     lignes = []
     f = _en_cache("peur")
@@ -213,6 +215,8 @@ def texte(candidats, notes=None):
     if evts:
         lignes.append("Annonces économiques majeures (48 h) : " + " ; ".join(
             f"{_h(e['t'])} {e['pays']} {e['titre']}" + (f" (prévu {e['prevu']})" if e["prevu"] else "") for e in evts[:6]))
+    if pretest:
+        lignes.append(pretest_texte(pretest))
     if notes:
         lignes.append("FIABILITÉ CONSTATÉE DES SOURCES (opérations réelles et fantômes) : " + notes_texte(notes))
     return ("SOURCES COMPLÉMENTAIRES (gratuites, données brutes) :\n" + "\n".join(lignes)) if lignes else ""
@@ -254,9 +258,109 @@ def notes_texte(notes):
     return " ; ".join(morceaux) or "aucune opération notée pour l'instant"
 
 
-def vue(notes):
-    return {"peur": _en_cache("peur"), "calendrier": [e for e in _cal() if e["t"] - time.time() >= -3600][:8],
+def vue(notes, pretest=None):
+    return {"pretest": pretest,"peur": _en_cache("peur"), "calendrier": [e for e in _cal() if e["t"] - time.time() >= -3600][:8],
             "bloquant": evenement_bloquant(cache_seul=True),
             "notes": {k: {**notes[k], "verdict": verdict(notes[k])[0], "ecart": verdict(notes[k])[1], "nom": SOURCES[k]}
                       for k in SOURCES if k in notes},
             "noms": SOURCES, "preuve": SOURCES_PREUVE}
+
+
+# ---------------------------------------------------------------- test sur l'historique ----------------------
+# Sans attendre 20 opérations : Binance garde ~30 jours d'historique horaire de la foule, des acheteurs et de
+# l'intérêt ouvert, et l'indice peur & avidité existe depuis 2018. Pour chaque crypto, toutes les 12 h (pas de
+# chevauchement), on regarde le vote de la source et le mouvement des 12 h suivantes (24 h pour l'indice, journalier).
+# « fiable » : dans le sens du vote, le gain moyen dépasse l'aller-retour de frais (≈ 0,2 %) avec t ≥ 2.
+PRETEST_TOUS_LES = 7 * 86400
+PRETEST_FRAIS = 0.002
+HORIZON_H = 12
+
+
+def _vote_foule(x):
+    return -1 if x >= 0.68 else 1 if x <= 0.45 else 0
+
+
+def _vote_acheteurs(x):
+    return 1 if x >= 1.1 else -1 if x <= 0.9 else 0
+
+
+def _vote_peur(x):
+    return 1 if x <= 20 else -1 if x >= 80 else 0
+
+
+def _juger(gains):
+    n = len(gains)
+    if n < 30:
+        return {"n": n, "verdict": "pas assez de données"}
+    moy, et = statistics.mean(gains), statistics.pstdev(gains) or 1e-9
+    t = moy / et * math.sqrt(n)
+    reussite = sum(g > 0 for g in gains) / n
+    verdict = ("fiable" if moy > PRETEST_FRAIS and t >= 2 else "à ignorer" if moy <= 0 else "faible")
+    return {"n": n, "gain_moyen": round(moy, 5), "t": round(t, 2), "reussite": round(reussite, 3), "verdict": verdict}
+
+
+def pretester(cryptos, trace=print):
+    base = "https://fapi.binance.com/futures/data/"
+    gains = {"foule": [], "acheteurs": [], "interet": [], "peur": []}
+    debut, fin = None, None
+    for sym in cryptos:
+        try:
+            k = _lire(f"https://fapi.binance.com/fapi/v1/klines?symbol={sym}&interval=1h&limit=800")
+            prix = {int(x[0]) // 3600000: float(x[4]) for x in k}          # clôture de l'heure qui commence à x[0]
+            ls = {int(x["timestamp"]) // 3600000: float(x["longAccount"])
+                  for x in _lire(f"{base}globalLongShortAccountRatio?symbol={sym}&period=1h&limit=500")}
+            tk = {int(x["timestamp"]) // 3600000: (float(x["buyVol"]), float(x["sellVol"]))
+                  for x in _lire(f"{base}takerlongshortRatio?symbol={sym}&period=1h&limit=500")}
+            oi = {int(x["timestamp"]) // 3600000: float(x["sumOpenInterestValue"])
+                  for x in _lire(f"{base}openInterestHist?symbol={sym}&period=1h&limit=500")}
+        except Exception as e:
+            trace(f"  {sym} ignoré ({e})")
+            continue
+        heures = sorted(h for h in ls if h in prix and h + HORIZON_H in prix and h - 24 in prix)
+        if not heures:
+            continue
+        debut = min(debut or heures[0], heures[0])
+        fin = max(fin or heures[-1], heures[-1])
+        for h in heures[::HORIZON_H]:
+            r = prix[h + HORIZON_H] / prix[h] - 1
+            v = _vote_foule(ls[h])
+            if v:
+                gains["foule"].append(v * r)
+            if all(h - i in tk for i in range(4)):
+                a = sum(tk[h - i][0] for i in range(4))
+                b = sum(tk[h - i][1] for i in range(4)) or 1
+                v = _vote_acheteurs(a / b)
+                if v:
+                    gains["acheteurs"].append(v * r)
+            if h in oi and h - 24 in oi and oi[h - 24]:
+                var24 = prix[h] / prix[h - 24] - 1
+                if oi[h] / oi[h - 24] - 1 >= 0.03 and var24:
+                    gains["interet"].append((1 if var24 > 0 else -1) * r)
+    try:
+        fng = {int(x["timestamp"]) // 86400: int(x["value"]) for x in _lire("https://api.alternative.me/fng/?limit=1000")["data"]}
+        for sym in cryptos:
+            j = _lire(f"https://api.binance.com/api/v3/klines?symbol={sym}&interval=1d&limit=1000")
+            c = {int(x[0]) // 86400000: float(x[4]) for x in j}
+            for d, val in fng.items():
+                if d in c and d + 1 in c:
+                    v = _vote_peur(val)
+                    if v:
+                        gains["peur"].append(v * (c[d + 1] / c[d] - 1))
+    except Exception as e:
+        trace(f"  peur & avidité ignoré ({e})")
+    return {"t": time.time(), "periode": [debut * 3600 if debut else None, fin * 3600 if fin else None],
+            "horizon_h": HORIZON_H, "resultats": {k: _juger(g) for k, g in gains.items()}}
+
+
+def pretest_texte(p):
+    if not p or not p.get("resultats"):
+        return ""
+    morceaux = []
+    for k, x in p["resultats"].items():
+        if "gain_moyen" in x:
+            morceaux.append(f"{k} : {x['verdict']} (dans le sens du vote, {x['gain_moyen']:+.2%} en moyenne, "
+                            f"{x['reussite']:.0%} de réussite, t = {x['t']:+.1f}, {x['n']} cas)")
+        else:
+            morceaux.append(f"{k} : {x['verdict']}")
+    return ("TEST DES SOURCES SUR L'HISTORIQUE RÉCENT (foule, acheteurs, intérêt : ~3 semaines, horizon 12 h ; peur : "
+            "~3 ans, horizon 24 h ; « fiable » = gain moyen au-dessus des frais avec t ≥ 2) : " + " ; ".join(morceaux))

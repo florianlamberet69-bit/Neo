@@ -59,6 +59,33 @@ POIDS_BASE = {"crypto": {"flux": 0.25, "volatilite": 0.2, "carnet": 0.2, "balein
 CALIBRABLES = {"crypto": ["flux", "volatilite"], "action": SIGNAUX["action"]}   # calculables sur l'historique
 NB_TIRAGES = 80
 FRAIS = {"crypto": 0.0005, "action": 0.001, "tendance": 0.0005, "momentum": 0.001}   # par sens : contrat perpétuel « taker » / courtier en ligne
+# Glissement (par sens) : l'écart entre le prix affiché et le prix réellement obtenu par un ordre « au marché »
+# (demi-écart achat/vente + mouvement pendant l'exécution). Ajouté aux frais, mémorisé sur chaque position (frais_taux)
+# pour que le compte reste exact même si ces chiffres changent.
+CRYPTOS_LIQUIDES = ("BTCUSDT", "ETHUSDT")
+CRYPTOS_MOYENNES = ("SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT")
+
+
+def _glissement(sym):
+    if sym in CRYPTOS_LIQUIDES:
+        return 0.0002
+    if sym in CRYPTOS_MOYENNES:
+        return 0.0004
+    if sym.endswith("USDT"):
+        return 0.0008                    # petites cryptos : carnet d'ordres plus mince
+    if sym.endswith("=F"):
+        return 0.0002
+    return 0.0005 if "." in sym else 0.0003      # Europe / États-Unis
+
+
+def _taux_frais(sym, cl):
+    return FRAIS[cl] + _glissement(sym)
+
+
+def _ft(p):
+    return p.get("frais_taux", FRAIS[p.get("classe", "crypto")])
+
+
 HORIZON_ACTION = 10                           # jours de Bourse simulés pour une action
 REGLAGES = {
     "actif": False,          # le desk tourne-t-il tout seul ?
@@ -113,7 +140,15 @@ TENDANCE_ECART = 0.35                    # on ne retouche une position que si la
 # 2020-2026, les 12 actions suivies : Sharpe 1,58, gagnante sur les deux moitiés ; mais la liste d'actions a été
 # choisie après coup, d'où une part modeste). Tous les ~21 jours de Bourse : on détient à parts égales les 3 actions
 # dont la hausse sur 12 mois, hors dernier mois, est la plus forte. Les ordres attendent l'ouverture de leur Bourse.
-MOMENTUM_GARDER = 3
+MOMENTUM_GARDER = 5
+# Univers large (et pas seulement les actions suivies, choisies après coup) : au test 2019-2026 sur ces 55 valeurs,
+# le top 5 a fait +32 %/an, Sharpe 0,98 (0,78 / 1,18 sur les deux moitiés), contre 0,83 pour les 55 à parts égales
+# et 0,67 pour le S&P 500. Biais restant : ce sont les grandes valeurs D'AUJOURD'HUI.
+UNIVERS_MOMENTUM = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "AMD", "JPM", "V", "MA", "UNH", "JNJ",
+                    "XOM", "CVX", "PG", "KO", "PEP", "WMT", "COST", "HD", "LLY", "MRK", "ABBV", "ORCL", "CRM", "ADBE",
+                    "NFLX", "INTC", "CSCO", "QCOM", "TXN", "IBM", "BA", "CAT", "GE", "DIS", "NKE", "MCD", "GS", "BAC",
+                    "PFE", "T", "VZ", "MC.PA", "OR.PA", "TTE.PA", "AIR.PA", "SAN.PA", "BNP.PA", "SU.PA", "AI.PA",
+                    "RMS.PA", "SAF.PA"]
 MOMENTUM_TOUS_LES = 28 * 86400           # ≈ 21 jours de Bourse
 MOMENTUM_STOP = 0.5                      # stop de catastrophe seulement
 
@@ -151,7 +186,7 @@ CONSIGNES_MAX = 5
 _verrou = threading.RLock()
 _etat = None
 _analyse = {"crypto": False, "action": False, "pause": False, "calibration": False, "bilan": False, "tendance": False,
-            "macro": False, "momentum": False}
+            "macro": False, "momentum": False, "pretest": False}
 _fil = threading.local()                 # quel desk (crypto / action) parle dans ce fil, pour la trace
 NOMS_DESK = {"crypto": "CRYPTOS", "action": "BOURSE"}
 
@@ -503,7 +538,7 @@ def analyser_action(symbole):
     tp = sl * 1.8
     sens = "short" if vente_possible(symbole) and etat["p_long"] < 0.5 else "long"
     p_dir = etat["p_long"] if sens == "long" else 1 - etat["p_long"]
-    mc = monte_carlo(c[-251:], sens, p_dir, sigma, tp, sl, pas=HORIZON_ACTION, tous_les=1, frais=FRAIS["action"])
+    mc = monte_carlo(c[-251:], sens, p_dir, sigma, tp, sl, pas=HORIZON_ACTION, tous_les=1, frais=_taux_frais(symbole, "action"))
     try:
         horaire = marche.bougies(symbole, "1h", 100)
         prix, mini = horaire["c"][-1], [round(v, 6) for v in horaire["c"][-96:]]
@@ -559,7 +594,7 @@ def analyser_crypto(symbole):
     # (0,1 % l'aller-retour) ne mangent qu'une petite part du risque ; objectif 1,8 fois plus loin
     sl = _borne(sigma * 12, 0.012, 0.08)
     tp = sl * 1.8
-    mc = monte_carlo([b["c"] for b in b5], sens, p_dir, sigma, tp, sl)
+    mc = monte_carlo([b["c"] for b in b5], sens, p_dir, sigma, tp, sl, frais=_taux_frais(symbole, "crypto"))
     return {"symbole": symbole, "classe": "crypto", "nom": court(symbole), "signaux": {k: round(v, 3) for k, v in s.items()},
             "details": details, **etat, "sens": sens, "p_dir": round(p_dir, 4), "mc": mc, "prix": b5[-1]["c"],
             "t": time.time(), "mini": [round(b["c"], 8) for b in b5[-96:]], "taux": taux, "ouvert": True,
@@ -669,7 +704,7 @@ def valeur(etat=None):
 
 def _fermer(pos, prix, motif):
     etat = charger()
-    frais = pos["notionnel"] * FRAIS[pos.get("classe", "crypto")]
+    frais = pos["notionnel"] * _ft(pos)
     financement = _cout_financement(pos)
     gain = max(-pos["marge"], _pnl(pos, prix) - frais - financement)
     etat["cash"] += pos["marge"] + gain
@@ -709,6 +744,7 @@ def _nouvelle_position(analyse, decision, marge):
             "mc": analyse["mc"]["p"], "kelly": analyse["mc"]["kelly"], "signaux": analyse["signaux"],
             "taux": analyse.get("taux"), "proba_gain": decision.get("proba_gain"),
             "tendance_fond": _tendance_fond(analyse["symbole"]) if analyse["classe"] == "crypto" else None,
+            "frais_taux": _taux_frais(analyse["symbole"], analyse["classe"]),
             "sources": sources.votes(analyse["symbole"], analyse["classe"],
                                      (charger()["pieces"].get(analyse["symbole"]) or {}).get("var24"))}
 
@@ -779,7 +815,7 @@ def _ouvrir(analyse, decision, verif, mise):
         return None
     pos = _nouvelle_position(analyse, decision, marge)
     pos["verif"] = verif["score"]
-    etat["cash"] -= marge + pos["notionnel"] * FRAIS[pos["classe"]]
+    etat["cash"] -= marge + pos["notionnel"] * _ft(pos)
     etat["positions"].append(pos)
     _tracer("exec", _esp(f"OUVERT {court(analyse['symbole'])} {decision['sens']} {pos['levier']}x, mise "
                          f"{marge:,.0f} $, objectif {pos['tp']:.6g}, stop {pos['sl']:.6g}"))
@@ -817,7 +853,7 @@ def _resultat(pos, p):
         if avance >= 1.5 * risque:
             nouveau = p - sens * risque                                     # suit le prix à 1 risque de distance
         elif avance >= risque:
-            nouveau = pos["entree"] * (1 + sens * 2.5 * FRAIS[pos["classe"]])   # au prix d'entrée, frais couverts
+            nouveau = pos["entree"] * (1 + sens * 2.5 * _ft(pos))   # au prix d'entrée, frais couverts
         if nouveau is not None and sens * (nouveau - pos["sl"]) > 0:
             pos["sl"] = nouveau
             pos["suiveur"] = True
@@ -860,7 +896,7 @@ def suivre_positions(avec_actions=False):
             pos["prix"] = p
             motif = _resultat(pos, p)
             if motif:
-                frais = pos["notionnel"] * FRAIS[pos["classe"]] * 2
+                frais = pos["notionnel"] * _ft(pos) * 2
                 gain = round(max(-pos["marge"], _pnl(pos, p) - frais), 2)
                 etat["ombres"].remove(pos)
                 etat["ombres_closes"].append({k: pos[k] for k in ("symbole", "classe", "sens", "levier", "entree",
@@ -1161,7 +1197,7 @@ def _contexte(etat, pieces, candidats=None):
     macro = _macro_texte(etat)
     if macro:
         texte += "\n" + macro + "\n"
-    src = sources.texte(montres, etat.get("sources_notes"))
+    src = sources.texte(montres, etat.get("sources_notes"), etat.get("sources_pretest"))
     if src:
         texte += "\n" + src + "\n"
     infos = _veille_texte(etat, montres)
@@ -1503,12 +1539,12 @@ def decider(force=False, cl="crypto"):
         p_dir = analyse["p_long"] if decision["sens"] == "long" else 1 - analyse["p_long"]
         if analyse["classe"] == "crypto":
             mc = monte_carlo([b["c"] for b in bougies(sym, "5m", 288)], decision["sens"], p_dir, analyse["sigma"],
-                             decision["tp_pct"] / 100, decision["sl_pct"] / 100)
+                             decision["tp_pct"] / 100, decision["sl_pct"] / 100, frais=_taux_frais(sym, "crypto"))
         else:
             jours = marche.bougies(sym, "1d", 260)["c"]
             sigma = statistics.pstdev([math.log(jours[i] / jours[i - 1]) for i in range(len(jours) - 60, len(jours))])
             mc = monte_carlo(jours, decision["sens"], p_dir, sigma, decision["tp_pct"] / 100, decision["sl_pct"] / 100,
-                             pas=HORIZON_ACTION, tous_les=1, frais=FRAIS["action"])
+                             pas=HORIZON_ACTION, tous_les=1, frais=_taux_frais(sym, "action"))
         analyse = dict(analyse, mc=mc, p_dir=round(p_dir, 4))
         message = (contexte + f"\n\nPROPOSITION DU DÉCIDEUR : {decision['sens']} {sym}, levier {decision['levier']}, "
                    f"objectif +{decision['tp_pct']:.2f} %, stop -{decision['sl_pct']:.2f} %, confiance "
@@ -1676,18 +1712,19 @@ def _cibles_tendance():
 
 def _ouvrir_tendance(etat, sym, notionnel, prix, c):
     sens = 1 if notionnel > 0 else -1
-    n = round(min(abs(notionnel), etat["cash"] / (1 + FRAIS["tendance"])), 2)
+    taux_f = _taux_frais(sym, "tendance")
+    n = round(min(abs(notionnel), etat["cash"] / (1 + taux_f)), 2)
     if n < 20:
         return None
     taux = _financement(sym)
     pos = {"id": uuid.uuid4().hex[:8], "symbole": sym, "classe": "tendance", "nom": court(sym), "tendance": True,
            "sens": "long" if sens > 0 else "short", "levier": 1, "entree": prix, "prix": prix, "marge": n,
-           "notionnel": n, "ouvert_le": time.time(), "tp": prix * 100 if sens > 0 else 0.0,
+           "notionnel": n, "ouvert_le": time.time(), "tp": prix * 100 if sens > 0 else 0.0, "frais_taux": taux_f,
            "sl": prix * (1 - sens * TENDANCE_STOP), "liquidation": 0.0 if sens > 0 else prix * 100,
            "taux": taux, "raison": f"tendance {TENDANCE_JOURS} j {c['tendance']:+.1%}, volatilité {c['vol']:.0%}/an "
                                    f"→ {abs(c['poids']):.1%} du budget"}
     pos["sl_initial"] = pos["sl"]
-    etat["cash"] -= n * (1 + FRAIS["tendance"])
+    etat["cash"] -= n * (1 + taux_f)
     etat["positions"].append(pos)
     return pos
 
@@ -1733,13 +1770,13 @@ def reequilibrer_tendance():
                     fill = _fermer(pos, px, "TENDANCE RETOURNÉE" if retournee else "RÉÉQUILIBRAGE")
                     fill["tendance"] = True
                     fermes.append(f"{court(sym)} {fill['gain']:+.0f} $")
-                    ligne.update(gain=fill["gain"], frais=round(fill["notionnel"] * FRAIS["tendance"], 2),
+                    ligne.update(gain=fill["gain"], frais=round(fill["notionnel"] * _ft(fill), 2),
                                  action="retournée" if retournee else "ajustée", duree=round(time.time() - pos["ouvert_le"]))
                 nouvelle = _ouvrir_tendance(etat, sym, voulu, px, c)
                 if nouvelle:
                     ouverts.append(f"{court(sym)} {'▲' if voulu > 0 else '▼'}")
                     ligne["apres"] = round(nouvelle["notionnel"] * (1 if nouvelle["sens"] == "long" else -1), 2)
-                    ligne["frais"] = round(ligne["frais"] + nouvelle["notionnel"] * FRAIS["tendance"], 2)
+                    ligne["frais"] = round(ligne["frais"] + nouvelle["notionnel"] * _ft(nouvelle), 2)
                     ligne.setdefault("action", "ouverte")
                 else:
                     ligne.setdefault("action", "trop petite")
@@ -1779,7 +1816,8 @@ def _classement_momentum(r):
     """Score 12-1 de chaque action suivie : hausse entre il y a 12 mois et il y a 1 mois (le dernier mois, souvent
     un retour en arrière, est exclu)."""
     scores = {}
-    for sym in r.get("actions") or []:
+    univers = list(dict.fromkeys(UNIVERS_MOMENTUM + [x for x in r.get("actions") or [] if not x.endswith("=F")]))
+    for sym in univers:
         try:
             c = marche.bougies(sym, "1d", 400)["c"]
         except Exception:
@@ -1800,7 +1838,11 @@ def reequilibrer_momentum():
         with _verrou:
             r = dict(charger()["reglages"])
             _etat.setdefault("momentum", {})["essai"] = time.time()
-        classement = _classement_momentum(r)
+        m0 = charger().get("momentum") or {}
+        if m0.get("classement") and time.time() - m0.get("classement_t", 0) < 86400:
+            classement = [tuple(x) for x in m0["classement"]]          # (le réessai d'un ordre en attente le réutilise)
+        else:
+            classement = _classement_momentum(r)
         if len(classement) < MOMENTUM_GARDER + 2:
             _tracer("momentum", "desk momentum : historique des actions incomplet, on réessaiera")
             return
@@ -1838,20 +1880,24 @@ def reequilibrer_momentum():
                 if not (ouvert.get(sym) and sym in prix):
                     attente.append(sym)
                     continue
-                n = round(min(voulu, etat["cash"] / (1 + FRAIS["momentum"])), 2)
+                taux_f = _taux_frais(sym, "momentum")
+                n = round(min(voulu, etat["cash"] / (1 + taux_f)), 2)
                 if n < 20:
                     continue
                 px = prix[sym]
                 pos = {"id": uuid.uuid4().hex[:8], "symbole": sym, "classe": "action", "nom": extras.nom(sym),
                        "momentum": True, "sens": "long", "levier": 1, "entree": px, "prix": px, "marge": n, "notionnel": n,
+                       "frais_taux": taux_f,
                        "ouvert_le": time.time(), "tp": px * 100, "sl": px * (1 - MOMENTUM_STOP), "liquidation": 0.0,
                        "taux": 0.0, "raison": f"momentum 12-1 {dict(classement)[sym]:+.0%}, n° {podium.index(sym) + 1} "
                                               f"sur {len(classement)} → {n:,.0f} $"}
                 pos["sl_initial"] = pos["sl"]
-                etat["cash"] -= n * (1 + FRAIS["momentum"])
+                etat["cash"] -= n * (1 + taux_f)
                 etat["positions"].append(pos)
                 lignes.append({"symbole": sym, "action": "achetée", "score": dict(classement)[sym], "montant": n})
-            m.update(classement=classement, budget=round(budget, 2), en_attente=sorted(set(attente)))
+            if m.get("classement") != [list(x) for x in classement]:
+                m["classement_t"] = time.time()
+            m.update(classement=[list(x) for x in classement], budget=round(budget, 2), en_attente=sorted(set(attente)))
             if not attente:
                 m["t"] = time.time()                   # rééquilibrage complet : le prochain dans ~4 semaines
             if lignes:
@@ -1870,9 +1916,29 @@ def reequilibrer_momentum():
         _analyse["momentum"] = False
 
 
+def pretester_sources():
+    """Chaque semaine : les sources complémentaires testées sur l'historique récent (gratuit, ~1 min)."""
+    if _analyse["pretest"]:
+        return
+    _analyse["pretest"] = True
+    try:
+        p = sources.pretester(CRYPTOS, trace=lambda t: None)
+        with _verrou:
+            charger()["sources_pretest"] = p
+            _sauver()
+        _tracer("sources", "sources testées sur l'historique : " + ", ".join(
+            f"{k} {x['verdict']}" for k, x in p["resultats"].items()))
+    except Exception as e:
+        with _verrou:
+            charger().setdefault("sources_pretest", {})["t"] = time.time() - sources.PRETEST_TOUS_LES + 3600
+        _tracer("sources", f"test des sources impossible ({e}) : nouvel essai dans 1 h")
+    finally:
+        _analyse["pretest"] = False
+
+
 def _momentum_du(etat):
     r, m = etat["reglages"], etat.get("momentum") or {}
-    if not (r.get("momentum_active", True) and r.get("momentum_part", 0) > 0 and r.get("actions")):
+    if not (r.get("momentum_active", True) and r.get("momentum_part", 0) > 0):
         return False
     if time.time() - m.get("essai", 0) < 1800:
         return False
@@ -1925,7 +1991,7 @@ def _famille(p):
 
 
 def _frais_entree(p):
-    return p["notionnel"] * FRAIS[p.get("classe", "crypto")]
+    return p["notionnel"] * _ft(p)
 
 
 def _compter(cumul, fill):
@@ -2000,6 +2066,59 @@ def _avec_contre(fills):
     return s
 
 
+def _parts(r):
+    t = r.get("tendance_part", 0) if r.get("tendance_active", True) else 0
+    m = r.get("momentum_part", 0) if r.get("momentum_active", True) else 0
+    return {"ia": max(0.0, 1 - t - m), "tendance": t, "momentum": m}
+
+
+def _risque_desks(etat):
+    """Pour chaque desk, d'après sa courbe de résultat (un point toutes les 10 min, frais compris) : le pire recul
+    (en $ et en part de l'argent qui lui est confié), la régularité (Sharpe journalier annualisé, dès 7 jours) et le
+    rapport gain / pire recul. C'est ce qui permet de juger un desk sur autre chose que la chance d'une journée."""
+    debut = etat.get("courbe_desks_debut", 0)
+    pts = [p for p in etat["courbe_desks"] if p[0] >= debut]
+    maintenant = _resultats_desks(etat)
+    pts = pts + [[time.time()] + [maintenant[k] for k in FAMILLES]]
+    capital = etat["reglages"]["capital_depart"]
+    parts = _parts(etat["reglages"])
+    sortie = {}
+    for i, k in enumerate(FAMILLES):
+        v = [p[i + 1] if len(p) > i + 1 else 0.0 for p in pts]
+        sommet, recul = v[0], 0.0
+        for x in v:
+            sommet = max(sommet, x)
+            recul = min(recul, x - sommet)
+        jours = {}
+        for p, x in zip(pts, v):
+            jours[int(p[0] // 86400)] = x
+        j = list(jours.values())
+        d = [j[n] - j[n - 1] for n in range(1, len(j))]
+        confie = capital * parts.get(k, 0) if k in parts else None
+        sharpe = (round(statistics.mean(d) / statistics.pstdev(d) * math.sqrt(365), 2)
+                  if len(d) >= 7 and statistics.pstdev(d) > 0 else None)
+        gain = maintenant[k] - v[0]
+        sortie[k] = {"recul": round(recul, 2), "recul_pct": round(recul / confie, 4) if confie else None,
+                     "sharpe": sharpe, "jours": len(d), "gain_sur_recul": round(gain / -recul, 2) if recul < -1 else None,
+                     "confie": round(confie, 2) if confie else None}
+    return sortie
+
+
+def _risque_texte(etat):
+    noms = {"ia": "vos deux desks", "tendance": "desk tendance", "momentum": "desk momentum", "moi": "propriétaire"}
+    morceaux = []
+    for k, x in _risque_desks(etat).items():
+        if k == "moi" and not x["recul"]:
+            continue
+        morceaux.append(f"{noms[k]} : pire recul {x['recul']:+,.0f} $"
+                        + (f" ({x['recul_pct']:+.1%} de sa part)" if x["recul_pct"] is not None else "")
+                        + (f", gain/recul {x['gain_sur_recul']:.2f}" if x["gain_sur_recul"] is not None else "")
+                        + (f", régularité (Sharpe) {x['sharpe']:+.2f} sur {x['jours']} j" if x["sharpe"] is not None
+                           else f", régularité : pas encore assez de jours ({x['jours']}/7)"))
+    return ("RISQUE PAR DESK (depuis le début du suivi ; c'est sur ces chiffres, pas sur le gain d'une journée, que "
+            "doit se juger l'allocation) : " + " ; ".join(morceaux)) if morceaux else ""
+
+
 def comparaison(etat=None):
     etat = etat or charger()
     r = etat["reglages"]
@@ -2014,6 +2133,7 @@ def comparaison(etat=None):
             "confie": {"ia": round(r["capital_depart"] * (1 - part - part_m), 2),
                        "tendance": round(r["capital_depart"] * part, 2), "momentum": round(r["capital_depart"] * part_m, 2)},
             "operations": {k: dict(etat["cumul"][k]) for k in FAMILLES}, "sens": _avec_contre(etat["fills"]),
+            "risque": _risque_desks(etat),
             "conclusion": {"t": dernier["t"], "texte": dernier["synthese"]["face_a_la_tendance"]} if dernier else None,
             "jours": TENDANCE_JOURS}
 
@@ -2041,8 +2161,12 @@ def _face_texte(etat, depuis=None):
                          + (f", desk momentum actions {p.get('momentum') or 0:+,.2f} $" if cp["part_momentum"]
                             or cp["operations"]["momentum"]["n"] else "") for p in per),
               (f"Desk MOMENTUM (sans IA, {cp['part_momentum']:.0%} du compte) : chaque mois, les {MOMENTUM_GARDER} actions "
-               "les plus fortes sur 12 mois (hors dernier mois), à parts égales." if cp["part_momentum"] else ""),
+               f"les plus fortes sur 12 mois (hors dernier mois) parmi {len(UNIVERS_MOMENTUM)} grandes valeurs, à parts égales."
+               if cp["part_momentum"] else ""),
               "Constaté : " + _sens_texte(cp["sens"]) + "."]
+    rq = _risque_texte(etat)
+    if rq:
+        lignes.append(rq)
     if cp["conclusion"]:
         lignes.append(f"Votre conclusion du bilan du {time.strftime('%d/%m', time.gmtime(cp['conclusion']['t']))} : "
                       f"{cp['conclusion']['texte'][:400]}")
@@ -2223,7 +2347,7 @@ def _dossier_bilan(etat):
         _esp(f"- {court(o['symbole'])} {o['sens']} ({o['pourquoi']}) : {o['motif']}, aurait fait {o['gain']:+,.2f} $")
         for o in ombres] + ([] if ombres else ["- aucune"])
     lignes += ["", "SOURCES COMPLÉMENTAIRES (foule, acheteurs, intérêt ouvert, peur & avidité) : "
-               + sources.notes_texte(etat.get("sources_notes") or {})]
+               + sources.notes_texte(etat.get("sources_notes") or {}), sources.pretest_texte(etat.get("sources_pretest"))]
     lignes += ["", f"FIABILITÉ GLOBALE : {_fiabilite(etat)}",
                f"POIDS DES SIGNAUX : cryptos — {_poids_texte('crypto', etat)} ; actions — {_poids_texte('action', etat)}",
                "", "RÉGLAGES MODIFIABLES (valeur actuelle → bornes) :"]
@@ -2461,7 +2585,7 @@ def vue():
                                                      "reserve": RESERVE_BILAN},
                 "momentum": {**(etat.get("momentum") or {}), "garder": MOMENTUM_GARDER, "en_cours": _analyse["momentum"],
                              "journal": (etat.get("reequilibrages_momentum") or [])[-6:][::-1]},
-                "sources": sources.vue(etat.get("sources_notes") or {}),
+                "sources": sources.vue(etat.get("sources_notes") or {}, etat.get("sources_pretest")),
                 "signaux": SIGNAUX, "poids": poids, "tirages": NB_TIRAGES,
                 "calibration_t": etat["calibration"].get("t", 0), "lecons": etat["lecons"][-12:][::-1],
                 "ombres": {"en_cours": len(etat["ombres"]), "n": len(o), "gagnes": sum(x["gain"] > 0 for x in o),
@@ -2561,7 +2685,8 @@ def acheter_moi(d):
         return {"ok": False, "message": f"Prix introuvable : {e}"}
     with _verrou:
         etat = charger()
-        if montant < 10 or montant * (1 + FRAIS[cl]) > etat["cash"]:
+        taux_f = _taux_frais(sym, cl)
+        if montant < 10 or montant * (1 + taux_f) > etat["cash"]:
             return {"ok": False, "message": f"Montant entre 10 $ et l'argent libre ({etat['cash']:,.0f} $).".replace(",", " ")}
         s = 1 if sens == "long" else -1
         pos = {"id": uuid.uuid4().hex[:8], "symbole": sym, "classe": cl, "nom": court(sym) if cl == "crypto" else extras.nom(sym),
@@ -2570,12 +2695,13 @@ def acheter_moi(d):
                "tp": prix * (1 + s * objectif / 100) if objectif else (prix * 1000 if s > 0 else 0.0),
                "sl": prix * (1 - s * stop / 100) if stop else (0.0 if s > 0 else prix * 1000),
                "liquidation": 0.0 if s > 0 else prix * 100, "taux": _financement(sym) if cl == "crypto" else None,
+               "frais_taux": taux_f,
                "raison": str(d.get("note") or "").strip()[:300] or "achat à la main", "stop_pct": stop, "objectif_pct": objectif,
                "tendance_fond": _tendance_fond(sym) if cl == "crypto" else None,
                "signaux": dict(etat["pieces"].get(sym, {}).get("signaux") or {}), "p_dir": etat["pieces"].get(sym, {}).get("p_dir"),
                "mc": (etat["pieces"].get(sym, {}).get("mc") or {}).get("p")}
         pos["sl_initial"] = pos["sl"]
-        etat["cash"] -= montant * (1 + FRAIS[cl])
+        etat["cash"] -= montant * (1 + taux_f)
         etat["positions"].append(pos)
         _tracer("exec", _esp(f"{'🔒' if pos['verrou'] else '🔓'} TOI : {'achat' if s > 0 else 'vente à découvert'} "
                              f"{court(sym)} {montant:,.0f} $ à {prix:.6g} — "
@@ -2631,7 +2757,7 @@ def historique_actif(sym):
             g["gain"] = round(g["gain"] + f["gain"], 2)
         return {"symbole": sym, "positions": positions, "fills": fills, "ombres": ombres, "journal": journal,
                 "reequilibrages": reeq, "par_famille": par, "cash": round(etat["cash"], 2),
-                "tendance_fond": _tendance_fond(sym), "frais": FRAIS[classe(sym)],
+                "tendance_fond": _tendance_fond(sym), "frais": _taux_frais(sym, classe(sym)),
                 "vente_possible": classe(sym) == "crypto" or sym.endswith("=F"),
                 "ouvert": extras.ouvert(sym)[0] if classe(sym) == "action" else True}
 
@@ -2689,6 +2815,8 @@ def boucle():
             elif (not (r.get("tendance_active", True) and r.get("tendance_part", 0) > 0) and not _analyse["tendance"]
                   and time.time() - (etat.get("tendance") or {}).get("t", 0) > 86400):
                 threading.Thread(target=maj_fond, daemon=True).start()     # desk arrêté : la tendance de fond reste lue
+            if not _analyse["pretest"] and time.time() - (etat.get("sources_pretest") or {}).get("t", 0) > sources.PRETEST_TOUS_LES:
+                threading.Thread(target=pretester_sources, daemon=True).start()       # chaque semaine
             if not _analyse["momentum"] and _momentum_du(etat):
                 threading.Thread(target=reequilibrer_momentum, daemon=True).start()   # chaque mois, Bourse ouverte
             try:
