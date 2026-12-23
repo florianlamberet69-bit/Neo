@@ -116,6 +116,9 @@ REGLAGES = {
     "tri_haiku": True,       # Haiku trie les candidats avant d'appeler Fable (≈ 0,01 $ au lieu de ≈ 0,25 $)
     "momentum_active": True, # desk MOMENTUM : les 3 actions les plus fortes sur 12 mois (hors dernier mois), chaque mois
     "momentum_part": 0.2,    # part du compte confiée au desk momentum
+    "role_ia": "auto",       # « trader » : les IA ouvrent leurs propres opérations ; « surcouche » : elles ne font
+                             # qu'alléger les desks sans IA avant un risque ; « auto » : surcouche si, après 14 jours,
+                             # leur desk fait moins bien que les deux desks sans IA
 }
 BORNES = {"capital_depart": (100, 10_000_000), "levier_max": (1, 20), "kelly_fraction": (0.1, 1),
           "mise_max": (0.02, 0.5), "seuil_verif": (0.5, 0.99), "seuil_mc": (0.3, 0.9), "positions_max": (1, 10),
@@ -1241,6 +1244,9 @@ def _contexte(etat, pieces, candidats=None):
         if interdits:
             texte += (f"\nRESPONSABLE DU RISQUE : exposition nette {'cryptos' if cl_ == 'crypto' else 'Bourse'} "
                       f"{nette:+.0%} du compte → tout nouveau pari {' / '.join(interdits)} sur cette famille sera REFUSÉ.\n")
+    for d_, m_ in (etat.get("manques") or {}).items():
+        texte += (f"\nDESK {d_.upper()} À COURT D'ARGENT : il lui manque {m_['manque']:,.0f} $ sur {m_['budget']:,.0f} $ "
+                  f"visés (argent engagé par : {m_['qui']}).\n")
     texte += (f"\nCapital encore disponible pour vos deux desks (leur part du compte moins les mises engagées) : "
               f"{_capital_ia_libre(etat):,.0f} $.\n")
     infos = _veille_texte(etat, montres)
@@ -1259,6 +1265,12 @@ METHODE = """MÉTHODE DE RAISONNEMENT (formules du trading quantitatif actuel) :
 3. Horizon et régime : sur les cryptos, à quelques heures, les mouvements récents ont plutôt eu tendance à se
    retourner (retour à la moyenne, mesuré par la calibration) ; la tendance compte davantage sur plusieurs semaines.
    Les autres cryptos suivent souvent le bitcoin : ne prends pas une alt contre le régime du BTC sans raison forte.
+   FAIT MESURÉ (un an de données horaires, 12 cryptos, frais et glissement du desk compris) : AUCUN signal à court
+   terme (24 h ou moins : élan, retour en arrière, flux d'achats, volume) ne rapporte après frais — l'effet de retour
+   en arrière existe mais il est 2 à 3 fois plus petit que les frais, et le jouer systématiquement a perdu 36 à 53 %.
+   Les seuls avantages durables jouent sur PLUSIEURS JOURS ou semaines : la tendance de fond, et plus faiblement un
+   financement extrême lu à contre-courant sur ~3 jours. Donc : peu d'opérations, un horizon de plusieurs jours, et
+   une raison qui dépasse le bruit de quelques heures (actualité forte, événement, tendance de fond).
    La tendance de fond sur 30 jours de chaque crypto est fournie (c'est elle que suit le desk tendance, sans IA) :
    aller contre est permis, mais dis-le dans « raison » et justifie-le, au vu de ton bilan constaté dans le sens /
    contre cette tendance.
@@ -1320,6 +1332,11 @@ def _noter(cl, decision, issue, **extra):
 def _jour(etat):
     jour = time.strftime("%Y-%m-%d", time.gmtime())
     if etat["appels"]["jour"] != jour:
+        if etat["appels"].get("jour"):
+            cj = etat.setdefault("couts_jours", {})
+            cj[etat["appels"]["jour"]] = {k: etat["appels"].get(k, 0) for k in ("n", "cout", "tri", "tri_non")}
+            for k in sorted(cj)[:-60]:
+                del cj[k]
         etat["appels"] = {"jour": jour, "n": 0, "cout": 0.0, "tri": 0, "tri_non": 0}
 
 
@@ -1457,6 +1474,10 @@ def decider(force=False, cl="crypto"):
             sources.calendrier()                       # en cache 6 h
         except Exception:
             pass
+        with _verrou:
+            role, _ = _role_ia(charger())
+        if role == "surcouche":
+            return surveiller(cl, pieces, duree, force)
         with _verrou:
             etat = charger()
             dans_ce_desk = {a["symbole"] for a in pieces}
@@ -1766,10 +1787,12 @@ def _cibles_tendance():
     return cibles
 
 
-def _ouvrir_tendance(etat, sym, notionnel, prix, c):
+def _ouvrir_tendance(etat, sym, notionnel, prix, c, manque=None):
     sens = 1 if notionnel > 0 else -1
     taux_f = _taux_frais(sym, "tendance")
     n = round(min(abs(notionnel), etat["cash"] / (1 + taux_f)), 2)
+    if manque is not None and abs(notionnel) >= 20:
+        manque.append(abs(notionnel) - (n if n >= 20 else 0))
     if n < 20:
         return None
     taux = _financement(sym)
@@ -1802,7 +1825,7 @@ def reequilibrer_tendance():
             r = etat["reglages"]
             budget = r["tendance_part"] * valeur(etat)
             prix = {s: etat["pieces"].get(s, {}).get("prix") for s in cibles}
-            ouverts, fermes, gardes = [], [], 0
+            ouverts, fermes, gardes, manque = [], [], 0, []
             fiche = []                                         # le détail, crypto par crypto, pour l'onglet Long terme
             for sym, c in cibles.items():
                 px = prix.get(sym)
@@ -1813,6 +1836,12 @@ def reequilibrer_tendance():
                          "voulu": round(voulu, 2), "prix": px, "avant": 0.0, "apres": 0.0, "gain": None, "frais": 0.0,
                          "latent": None}
                 pos = next((p for p in etat["positions"] if p.get("tendance") and p["symbole"] == sym), None)
+                if _allege_actif(etat, sym, "tendance"):
+                    gardes += 1
+                    ligne.update(action="allégée par les IA", apres=round(pos["notionnel"] * (1 if pos["sens"] == "long" else -1), 2)
+                                 if pos else 0.0)
+                    fiche.append(ligne)
+                    continue
                 if pos:
                     actuel = pos["notionnel"] * (1 if pos["sens"] == "long" else -1)
                     ligne["avant"] = round(actuel, 2)
@@ -1828,7 +1857,7 @@ def reequilibrer_tendance():
                     fermes.append(f"{court(sym)} {fill['gain']:+.0f} $")
                     ligne.update(gain=fill["gain"], frais=round(fill["notionnel"] * _ft(fill), 2),
                                  action="retournée" if retournee else "ajustée", duree=round(time.time() - pos["ouvert_le"]))
-                nouvelle = _ouvrir_tendance(etat, sym, voulu, px, c)
+                nouvelle = _ouvrir_tendance(etat, sym, voulu, px, c, manque)
                 if nouvelle:
                     ouverts.append(f"{court(sym)} {'▲' if voulu > 0 else '▼'}")
                     ligne["apres"] = round(nouvelle["notionnel"] * (1 if nouvelle["sens"] == "long" else -1), 2)
@@ -1839,6 +1868,7 @@ def reequilibrer_tendance():
                     if pos:
                         ligne["action"] = "fermée"
                 fiche.append(ligne)
+            _noter_manque(etat, "tendance", sum(manque), budget)
             etat.setdefault("reequilibrages", []).append({
                 "t": time.time(), "budget": round(budget, 2), "valeur": round(valeur(etat), 2), "part": r["tendance_part"],
                 "frais": round(sum(x["frais"] for x in fiche), 2), "realise": round(sum(x["gain"] or 0 for x in fiche), 2),
@@ -1917,9 +1947,11 @@ def reequilibrer_momentum():
             m = etat.setdefault("momentum", {})
             budget = r["momentum_part"] * valeur(etat)
             voulu = budget / MOMENTUM_GARDER
-            lignes, attente = [], []
+            lignes, attente, manque = [], [], []
             for pos in [p for p in etat["positions"] if p.get("momentum")]:
                 sym = pos["symbole"]
+                if _allege_actif(etat, sym, "momentum"):
+                    continue
                 garder = sym in podium and abs(pos["notionnel"] - voulu) <= TENDANCE_ECART * pos["notionnel"]
                 if garder:
                     lignes.append({"symbole": sym, "action": "gardée", "score": dict(classement).get(sym),
@@ -1935,6 +1967,7 @@ def reequilibrer_momentum():
                                        "gain": fill["gain"], "montant": pos["notionnel"]})
                     else:                                     # on complète la position existante
                         ajout = round(min(voulu - pos["notionnel"], etat["cash"] / (1 + _ft(pos))), 2)
+                        manque.append(voulu - pos["notionnel"] - (ajout if ajout >= 20 else 0))
                         if ajout >= 20:
                             _renforcer(etat, pos, ajout, prix[sym])
                             lignes.append({"symbole": sym, "action": "renforcée", "score": dict(classement).get(sym),
@@ -1942,13 +1975,14 @@ def reequilibrer_momentum():
                 else:
                     attente.append(sym)
             for sym in podium:
-                if any(p.get("momentum") and p["symbole"] == sym for p in etat["positions"]):
+                if any(p.get("momentum") and p["symbole"] == sym for p in etat["positions"]) or _allege_actif(etat, sym, "momentum"):
                     continue
                 if not (ouvert.get(sym) and sym in prix):
                     attente.append(sym)
                     continue
                 taux_f = _taux_frais(sym, "momentum")
                 n = round(min(voulu, etat["cash"] / (1 + taux_f)), 2)
+                manque.append(voulu - (n if n >= 20 else 0))
                 if n < 20:
                     continue
                 px = prix[sym]
@@ -1965,8 +1999,12 @@ def reequilibrer_momentum():
             if m.get("classement") != [list(x) for x in classement]:
                 m["classement_t"] = time.time()
             m.update(classement=[list(x) for x in classement], budget=round(budget, 2), en_attente=sorted(set(attente)))
+            for a in etat.get("allegements") or []:
+                if a["famille"] == "momentum" and a["fin"] <= time.time():
+                    a["retabli"] = True
             if not attente:
                 m["t"] = time.time()                   # rééquilibrage complet : le prochain dans ~4 semaines
+            _noter_manque(etat, "momentum", sum(manque), budget)
             if lignes:
                 etat.setdefault("reequilibrages_momentum", []).append(
                     {"t": time.time(), "budget": round(budget, 2), "podium": podium, "lignes": lignes,
@@ -2014,13 +2052,222 @@ def _renforcer(etat, pos, ajout, px):
     etat["cash"] -= ajout * (1 + _ft(pos))
 
 
+def _noter_manque(etat, desk, manque, budget):
+    """Un desk sans IA n'a pas pu atteindre la taille visée faute d'argent libre : on le dit (trace, tableau de bord,
+    dossier des IA), en précisant qui tient l'argent."""
+    manques = etat.setdefault("manques", {})
+    if manque < max(20.0, 0.05 * budget):
+        manques.pop(desk, None)
+        return
+    tenu = {}
+    for p in etat["positions"]:
+        tenu[_famille(p)] = tenu.get(_famille(p), 0) + p["marge"]
+    noms = {"ia": "les IA", "moi": "toi", "tendance": "le desk tendance", "momentum": "le desk momentum"}
+    qui = ", ".join(f"{noms[k]} {v:,.0f} $" for k, v in sorted(tenu.items(), key=lambda x: -x[1]) if k != desk and v > 0)
+    manques[desk] = {"t": time.time(), "manque": round(manque, 2), "budget": round(budget, 2), "qui": qui,
+                     "cash": round(etat["cash"], 2)}
+    _tracer(desk, _esp(f"⚠ desk {desk} : il manque {manque:,.0f} $ d'argent libre pour atteindre sa taille visée "
+                       f"({budget:,.0f} $). L'argent est engagé par : {qui}."))
+
+
+# ---------------------------------------------------------------- les IA en surcouche ------------------------
+# Constat de l'étude du 23/12 : aucun signal crypto à court terme ne bat les frais ; les avantages mesurés sont ceux des
+# desks systématiques (tendance, momentum). Si le desk des IA fait durablement moins bien qu'eux, leur meilleur usage
+# n'est plus d'inventer des paris mais de PROTÉGER ces desks : alléger une position avant un risque précis (annonce,
+# résultats, nouvelle grave), pour une durée limitée. Chaque allègement est ensuite NOTÉ : a-t-il évité une perte ?
+
+ROLE_JOURS = 14
+ALLEGEMENT_DUREE = (12, 120)           # heures
+SCHEMA_SURCOUCHE = {"type": "object", "additionalProperties": False,
+                    "required": ["action", "symbole", "part", "duree_h", "raison"],
+                    "properties": {"action": {"type": "string", "enum": ["rien", "alleger"]},
+                                   "symbole": {"type": "string"}, "part": {"type": "number"},
+                                   "duree_h": {"type": "number"}, "raison": {"type": "string"}}}
+CONSIGNE_SURCOUCHE = (
+    "Tu es Fable, gérant d'un compte de trading (simulation, mais l'argent doit être traité comme réel). Ton rôle a "
+    "changé : les mesures ont montré que tes propres paris faisaient moins bien que les desks SANS IA (desk tendance : "
+    "chaque crypto dans le sens de sa tendance de 30 jours ; desk momentum : les actions les plus fortes sur 12 mois). "
+    "Tu n'ouvres donc plus de positions. Tu les PROTÈGES : tu peux proposer d'ALLÉGER une de leurs positions (part 0,5 "
+    "ou 1 = tout) pendant une durée limitée (12 à 120 h), seulement face à un risque PRÉCIS, daté et sérieux qui "
+    "touche cet actif dans le sens défavorable : annonce économique majeure, résultats de l'entreprise, nouvelle grave "
+    "(piratage, procès, régulateur, déblocage massif de jetons…). La tendance elle-même n'est PAS une raison : ces "
+    "desks gagnent justement en la suivant sans s'en mêler, et chaque allègement coûte des frais et sera noté (a-t-il "
+    "évité une perte ?). Dans le doute, réponds « rien ». Raison en français, 40 mots au plus, avec le fait précis.")
+
+
+def _role_ia(etat):
+    """(« trader » | « surcouche », raison)."""
+    r = etat["reglages"]
+    choix = r.get("role_ia", "auto")
+    if choix in ("trader", "surcouche"):
+        return choix, "choisi dans les réglages"
+    fixe = etat.get("role_ia")
+    if fixe and fixe.get("mode") == "surcouche":
+        return "surcouche", fixe.get("raison", "")
+    rq = _risque_desks(etat)
+    if rq["ia"]["jours"] < ROLE_JOURS:
+        return "trader", f"période d'essai ({rq['ia']['jours']}/{ROLE_JOURS} jours mesurés)"
+    debut = time.time() - ROLE_JOURS * 86400
+    avant = _valeur_desks_a(etat, debut)
+    if not avant:
+        return "trader", "pas assez d'historique"
+    parts = _parts(r)
+    res = _resultats_desks(etat)
+    pour100 = {k: (res[k] - avant[k]) / (r["capital_depart"] * parts[k]) * 100 for k in ("ia", "tendance", "momentum")
+               if parts.get(k)}
+    autres = [k for k in ("tendance", "momentum") if k in pour100]
+    if "ia" in pour100 and autres and all(pour100["ia"] < pour100[k] for k in autres):
+        raison = (f"sur {ROLE_JOURS} jours, desk IA {pour100['ia']:+.2f} $ pour 100 $ contre "
+                  + ", ".join(f"{k} {pour100[k]:+.2f} $" for k in autres))
+        etat["role_ia"] = {"mode": "surcouche", "depuis": time.time(), "raison": raison}
+        _tracer("coeur", f"les IA passent en SURCOUCHE : {raison}")
+        return "surcouche", raison
+    return "trader", "le desk IA tient la comparaison"
+
+
+def _allege_actif(etat, sym, famille=None):
+    return any(a["symbole"] == sym and a["fin"] > time.time() and (famille is None or a["famille"] == famille)
+               for a in etat.get("allegements") or [])
+
+
+def _noter_allegements(etat):
+    """À la fin de chaque allègement : valeur ajoutée = perte évitée (ou gain manqué) − frais de l'aller-retour."""
+    for a in etat.get("allegements") or []:
+        if a.get("valeur") is not None or a["fin"] > time.time():
+            continue
+        px = (etat["pieces"].get(a["symbole"]) or {}).get("prix") or next(
+            (p.get("prix") for p in etat["positions"] if p["symbole"] == a["symbole"] and p.get("prix")), None)
+        if not px:
+            continue
+        sens = 1 if a["sens"] == "long" else -1
+        a["prix_fin"] = px
+        a["valeur"] = round(-sens * (px / a["prix"] - 1) * a["notionnel"] - 2 * a["notionnel"] * a["frais_taux"], 2)
+        _tracer("coeur", _esp(f"allègement de {court(a['symbole'])} ({a['famille']}) terminé : "
+                              + (f"perte évitée, {a['valeur']:+,.2f} $" if a["valeur"] > 0 else f"a coûté {a['valeur']:+,.2f} $")))
+
+
+def _surcouche_texte(etat):
+    al = [a for a in etat.get("allegements") or [] if a.get("valeur") is not None]
+    if not al:
+        return "Aucun allègement noté pour l'instant."
+    return (f"{len(al)} allègement(s) notés, valeur ajoutée totale {sum(a['valeur'] for a in al):+,.2f} $ "
+            f"({sum(a['valeur'] > 0 for a in al)} utile(s)).")
+
+
+def surveiller(cl, pieces, duree, force=False):
+    """Un tour des IA en surcouche : protéger les positions du desk sans IA de cette famille (tendance pour les cryptos,
+    momentum pour la Bourse)."""
+    famille = "tendance" if cl == "crypto" else "momentum"
+    with _verrou:
+        etat = charger()
+        r = etat["reglages"]
+        _jour(etat)
+        tenues = [p for p in etat["positions"] if _famille(p) == famille]
+        depuis = time.time() - (etat.get("derniere_decision") or {}).get(cl, 0)
+        motif = ("aucune position du desk " + famille + " à protéger" if not tenues else
+                 None if force else
+                 (f"crédit de l'API Anthropic épuisé : pause" if (etat.get("alerte_api") or {}).get("jusqua", 0) > time.time() else
+                  f"budget IA du moment atteint" if etat["appels"]["cout"] >= _budget_permis(r) else
+                  f"surcouche : prochain passage dans {(r['pause_min'] * 60 - depuis) / 60:.0f} min"
+                  if depuis < r["pause_min"] * 60 else None))
+        if motif:
+            _tracer_balayage(cl, pieces, duree, motif)
+            _sauver()
+            return {"ok": True, "message": motif}
+        etat["derniere_decision"][cl] = time.time()
+        _tracer_balayage(cl, pieces, duree, f"surcouche : les IA surveillent le desk {famille}")
+        choix = sorted(tenues, key=lambda p: -p["notionnel"])
+        syms = [p["symbole"] for p in choix]
+        cand = [a for a in pieces if a["symbole"] in syms] or pieces[:NB_CANDIDATS]
+        _sauver()
+    try:
+        sources.rafraichir(cand)
+    except Exception:
+        pass
+    with _verrou:
+        dossier = (f"TU SURVEILLES LE DESK {famille.upper()} (sans IA). Ses positions sont étiquetées ci-dessous. "
+                   f"Bilan de tes allègements passés : {_surcouche_texte(charger())}\n\n"
+                   + _contexte(charger(), pieces, cand))
+    if not force and r.get("tri_haiku", True):
+        tri, _ = _appeler(RAPIDE, CONSIGNE_TRI.replace("une ouverture a de vraies chances d'être rentable APRÈS frais",
+                                                       "une position du desk sans IA est menacée par un risque précis et daté"),
+                          dossier, SCHEMA_TRI, "low")
+        with _verrou:
+            ap = charger()["appels"]
+            ap["tri"] = ap.get("tri", 0) + 1
+            ap["tri_non"] = ap.get("tri_non", 0) + (not tri["appeler"])
+        if not tri["appeler"]:
+            _tracer("tri", f"Haiku : rien à protéger — {tri['raison']}")
+            with _verrou:
+                _sauver()
+            return {"ok": True, "message": "surcouche : rien à protéger"}
+    if r.get("veille_web", True):
+        try:
+            _veille(charger(), [a for a in pieces if a["symbole"] in syms][:NB_VEILLE] or cand[:NB_VEILLE])
+            with _verrou:
+                dossier = dossier.split("\n\n", 1)[0] + "\n\n" + _contexte(charger(), pieces, cand)
+        except Exception as e:
+            _tracer("veille", f"recherche impossible ({e})")
+    with _verrou:
+        charger()["appels"]["n"] += 1
+    _tracer("fable", f"surcouche : examine les {len(choix)} positions du desk {famille}…")
+    d, _ = _appeler(DECIDEUR, CONSIGNE_SURCOUCHE, dossier, SCHEMA_SURCOUCHE, "medium")
+    if d["action"] != "alleger":
+        _tracer("fable", f"surcouche : rien à alléger — {d['raison']}")
+        _noter(cl, {"action": "attendre", "raison": "surcouche : " + d["raison"]}, "attendre")
+        with _verrou:
+            _sauver()
+        return {"ok": True, "decision": d}
+    sym = d["symbole"].upper().replace("/", "").strip()
+    with _verrou:
+        pos = next((p for p in charger()["positions"] if _famille(p) == famille and p["symbole"] in (sym, sym + "USDT")), None)
+    if not pos:
+        _tracer("coeur", f"surcouche : {sym} n'est pas une position du desk {famille}")
+        return {"ok": False}
+    part = 1.0 if float(d.get("part") or 0.5) > 0.75 else 0.5
+    duree_h = _borne(float(d.get("duree_h") or 48), *ALLEGEMENT_DUREE)
+    message = (dossier + f"\n\nPROPOSITION DU DÉCIDEUR : ALLÉGER de {part:.0%} la position {pos['sens']} {pos['symbole']} "
+               f"du desk {famille} pendant {duree_h:.0f} h. Raison : {d['raison']}\nTu juges une PROTECTION, pas une "
+               "ouverture : accord seulement si le risque est précis, daté, sérieux et dans le sens défavorable à la "
+               "position ; la simple volatilité ou la tendance ne suffisent pas (le desk gagne en la suivant).")
+    _tracer("opus", "contre-vérifie l'allègement…")
+    verif, _ = _appeler(VERIFICATEUR, CONSIGNE_VERIF, message, SCHEMA_VERIF, "medium")
+    verif["score"] = round(_borne(float(verif["score"]), 0, 1), 2)
+    with _verrou:
+        etat = charger()
+        pos = next((p for p in etat["positions"] if p["id"] == pos["id"]), None)
+        if not pos or not verif["accord"] or verif["score"] < etat["reglages"]["seuil_verif"]:
+            _tracer("coeur", f"allègement de {court(sym)} refusé par Opus ({verif['score']:.2f}) — {verif['critique']}")
+            _noter(cl, {"action": "alleger", "symbole": sym, "raison": d["raison"]}, "refus", motif="allègement refusé",
+                   opus=verif["score"], critique=verif["critique"])
+            _sauver()
+            return {"ok": True, "verif": verif}
+        px = pos.get("prix", pos["entree"])
+        notionnel = round(pos["notionnel"] * part, 2)
+        fill = _reduire(pos, part, px, "ALLÉGÉE PAR LES IA")
+        if famille == "tendance":
+            fill["tendance"] = True
+        etat.setdefault("allegements", []).append({
+            "t": time.time(), "fin": time.time() + duree_h * 3600, "symbole": pos["symbole"], "famille": famille,
+            "sens": pos["sens"], "part": part, "notionnel": notionnel, "prix": px, "frais_taux": _ft(pos),
+            "raison": d["raison"], "opus": verif["score"], "valeur": None})
+        del etat["allegements"][:-100]
+        _tracer("coeur", _esp(f"🛡 {court(pos['symbole'])} ({famille}) allégée de {part:.0%} pendant {duree_h:.0f} h — {d['raison']}"))
+        _noter(cl, {"action": "alleger", "symbole": sym, "raison": d["raison"]}, "ordre", opus=verif["score"],
+               critique=verif["critique"], motif="allègement")
+        _sauver()
+        return {"ok": True, "decision": d, "verif": verif}
+
+
 def _momentum_du(etat):
     r, m = etat["reglages"], etat.get("momentum") or {}
     if not (r.get("momentum_active", True) and r.get("momentum_part", 0) > 0):
         return False
     if time.time() - m.get("essai", 0) < 1800:
         return False
-    return (time.time() - m.get("t", 0) > MOMENTUM_TOUS_LES or bool(m.get("en_attente"))
+    fini = any(a["famille"] == "momentum" and a["fin"] <= time.time() and not a.get("retabli")
+               for a in etat.get("allegements") or [])
+    return (fini or time.time() - m.get("t", 0) > MOMENTUM_TOUS_LES or bool(m.get("en_attente"))
             or not any(p.get("momentum") for p in etat["positions"]))
 
 
@@ -2434,6 +2681,8 @@ def _dossier_bilan(etat):
                f"momentum_part {r.get('momentum_part', 0)} (desk momentum actions, sans IA), le reste à vos deux desks. "
                f"Chaque part bouge d'au plus 0,1 par bilan, total des deux ≤ {PARTS_TOTAL_MAX}."]
     ap = etat["appels"]
+    role, pourquoi = _role_ia(etat)
+    lignes += [f"RÔLE DES IA : {role} ({pourquoi})" + (f". Allègements : {_surcouche_texte(etat)}" if role == "surcouche" else "")]
     lignes += [f"BUDGET IA : {ap['cout']:.2f} $ dépensés aujourd'hui sur {r.get('budget_jour', 3.0):.2f} $/jour "
                f"({ap['n']} décisions de Fable ; Haiku a trié {ap.get('tri', 0)} fois et écarté {ap.get('tri_non', 0)} "
                "candidats sans déranger Fable)."]
@@ -2476,7 +2725,8 @@ def _appliquer(r, changements, avis):
             bas, haut = avant - 1, avant + 1
         elif k in PARTS:
             autres = sum(r.get(p, 0) for p in PARTS if p != k)
-            bas, haut = avant - 0.1, min(avant + 0.1, PARTS_TOTAL_MAX - autres)
+            total_max = 0.9 if _role_ia(charger())[0] == "surcouche" else PARTS_TOTAL_MAX
+            bas, haut = avant - 0.1, min(avant + 0.1, total_max - autres)
         else:
             bas, haut = avant * (1 - PAS_MAX), avant * (1 + PAS_MAX)
         bas, haut = max(min(a, avant), bas), min(max(b, avant), haut)   # hors bornes : on peut y revenir pas à pas
@@ -2571,10 +2821,89 @@ def lancer_bilan():
     return True
 
 
+RAPPORT_JOUR = 0            # lundi (UTC)
+NOMS_FAMILLES = {"ia": "Desks IA (Fable + Opus)", "tendance": "Desk tendance", "momentum": "Desk momentum", "moi": "Tes positions"}
+
+
+def faire_rapport(force=False):
+    """Le rapport de la semaine : résultat et risque de chaque desk, coût des IA, sources, décisions. Sans IA."""
+    with _verrou:
+        etat = charger()
+        _jour(etat)
+        maintenant = time.time()
+        debut = maintenant - 7 * 86400
+        res = _resultats_desks(etat)
+        avant = _valeur_desks_a(etat, debut)
+        parts = _parts(etat["reglages"])
+        capital = etat["reglages"]["capital_depart"]
+        pts = [p for p in etat["courbe_desks"] if p[0] >= max(debut, etat.get("courbe_desks_debut", 0))]
+        desks = {}
+        for i, k in enumerate(FAMILLES):
+            gain = round(res[k] - avant[k], 2) if avant else None
+            serie = [p[i + 1] if len(p) > i + 1 else 0.0 for p in pts] + [res[k]]
+            sommet, recul = serie[0], 0.0
+            for x in serie:
+                sommet = max(sommet, x)
+                recul = min(recul, x - sommet)
+            fills = [x for x in etat["fills"] if x["ferme_le"] >= debut and _famille(x) == k]
+            confie = capital * parts.get(k, 0) if k in parts else None
+            desks[k] = {"nom": NOMS_FAMILLES[k], "gain": gain, "pour100": round(gain / confie * 100, 2) if gain is not None and confie else None,
+                        "recul": round(recul, 2), "operations": len(fills), "gagnees": sum(x["gain"] > 0 for x in fills),
+                        "ouvertes": sum(_famille(p) == k for p in etat["positions"])}
+        jours = [(j, c) for j, c in (etat.get("couts_jours") or {}).items()
+                 if j >= time.strftime("%Y-%m-%d", time.gmtime(debut))]
+        jours.append((etat["appels"]["jour"], etat["appels"]))
+        cout = {"total": round(sum(c.get("cout", 0) for _, c in jours), 2), "decisions": sum(c.get("n", 0) for _, c in jours),
+                "tri": sum(c.get("tri", 0) for _, c in jours), "tri_non": sum(c.get("tri_non", 0) for _, c in jours),
+                "jours": len(jours), "budget_jour": etat["reglages"].get("budget_jour", 3.0)}
+        try:
+            from neo.trading import previsions
+            cout["previsions"] = round(sum(x.get("cout", 0) for x in previsions.charger().get("series", [])
+                                           if x.get("t", 0) >= debut), 2)
+        except Exception:
+            cout["previsions"] = None
+        journal = [j for j in etat.get("journal") or [] if j["t"] >= debut]
+        issues = {}
+        for j in journal:
+            issues[j["issue"]] = issues.get(j["issue"], 0) + 1
+        fills = sorted([x for x in etat["fills"] if x["ferme_le"] >= debut], key=lambda x: x["gain"])
+        v = valeur(etat)
+        courbe = [p for p in etat["courbe"] if p[0] >= debut]
+        rapport = {
+            "t": maintenant, "debut": debut, "valeur": round(v, 2),
+            "valeur_debut": courbe[0][1] if courbe else None,
+            "desks": desks, "cout": cout, "decisions": issues,
+            "meilleures": [{k: x.get(k) for k in ("symbole", "sens", "gain", "motif")} | {"famille": _famille(x)} for x in fills[::-1][:3] if x["gain"] > 0],
+            "pires": [{k: x.get(k) for k in ("symbole", "sens", "gain", "motif")} | {"famille": _famille(x)} for x in fills[:3] if x["gain"] < 0],
+            "allocation": [c for b in etat.get("bilans") or [] if b["t"] >= debut for c in b.get("changements", [])
+                           if c["parametre"] in PARTS and c.get("statut") == "appliqué"],
+            "parts": {k: round(x, 3) for k, x in parts.items()},
+            "sources": {k: x["verdict"] for k, x in ((etat.get("sources_pretest") or {}).get("resultats") or {}).items()},
+            "manques": etat.get("manques") or {}, "consignes": len(etat.get("consignes") or []),
+        }
+        tri = sorted([(k, x) for k, x in desks.items() if x["pour100"] is not None and parts.get(k)], key=lambda x: -x[1]["pour100"])
+        rapport["meilleur"] = tri[0][0] if tri and tri[0][1]["pour100"] != (tri[-1][1]["pour100"] if len(tri) > 1 else None) else None
+        etat.setdefault("rapports", []).append(rapport)
+        del etat["rapports"][:-12]
+        etat["rapport_semaine"] = time.strftime("%G-%V", time.gmtime())
+        _tracer("conseil", _esp(f"rapport de la semaine : compte {v:,.0f} $"
+                                + (f" ({v - rapport['valeur_debut']:+,.0f} $)" if rapport["valeur_debut"] else "")
+                                + f", coût des IA {cout['total']:.2f} $"))
+        _sauver()
+        return rapport
+
+
+def _rapport_du(etat):
+    g = time.gmtime()
+    return (g.tm_wday == RAPPORT_JOUR and g.tm_hour * 60 + g.tm_min >= 30
+            and etat.get("rapport_semaine") != time.strftime("%G-%V", g))
+
+
 def conseil():
     with _verrou:
         etat = charger()
         return {"bilans": (etat.get("bilans") or [])[-20:][::-1], "consignes": etat.get("consignes") or [],
+                "rapports": (etat.get("rapports") or [])[-6:][::-1],
                 "en_cours": _analyse["bilan"], "params": {k: list(v) for k, v in PARAMS_IA.items()},
                 "heure": list(HEURE_BILAN), "reglages": {k: etat["reglages"].get(k) for k in ("conseil_actif", "conseil_modifie")}}
 
@@ -2668,6 +2997,10 @@ def vue():
                 "momentum": {**(etat.get("momentum") or {}), "garder": MOMENTUM_GARDER, "en_cours": _analyse["momentum"],
                              "journal": (etat.get("reequilibrages_momentum") or [])[-6:][::-1]},
                 "alerte_api": etat.get("alerte_api") if (etat.get("alerte_api") or {}).get("t", 0) > time.time() - 6 * 3600 else None,
+                "manques": etat.get("manques") or {},
+                "role_ia": (lambda x: {"mode": x[0], "raison": x[1], "jours": ROLE_JOURS,
+                                       "allegements": (etat.get("allegements") or [])[-10:][::-1],
+                                       "valeur": round(sum(a.get("valeur") or 0 for a in etat.get("allegements") or []), 2)})(_role_ia(etat)),
                 "sources": sources.vue(etat.get("sources_notes") or {}, etat.get("sources_pretest")),
                 "signaux": SIGNAUX, "poids": poids, "tirages": NB_TIRAGES,
                 "calibration_t": etat["calibration"].get("t", 0), "lecons": etat["lecons"][-12:][::-1],
@@ -2697,6 +3030,11 @@ def modifier_reglages(d):
                     threading.Thread(target=_fermer_tendance, daemon=True).start()
                 if k == "momentum_active" and not v:
                     threading.Thread(target=_fermer_momentum, daemon=True).start()
+            elif k == "role_ia" and v in ("auto", "trader", "surcouche"):
+                r[k] = v
+                if v != "surcouche":
+                    _etat.pop("role_ia", None)            # « auto » repart d'une évaluation neuve
+                _tracer("coeur", f"rôle des IA : {v}")
             elif k in ("actions", "etf", "futures"):
                 liste = [s.strip().upper() for s in (v.split(",") if isinstance(v, str) else v or [])]
                 liste = [s for s in dict.fromkeys(liste) if s and len(s) <= 12 and all(c.isalnum() or c in ".-^=" for c in s)
@@ -2900,6 +3238,12 @@ def boucle():
                 threading.Thread(target=maj_fond, daemon=True).start()     # desk arrêté : la tendance de fond reste lue
             if not _analyse["pretest"] and time.time() - (etat.get("sources_pretest") or {}).get("t", 0) > sources.PRETEST_TOUS_LES:
                 threading.Thread(target=pretester_sources, daemon=True).start()       # chaque semaine
+            if any(a.get("valeur") is None and a["fin"] <= time.time() for a in etat.get("allegements") or []):
+                with _verrou:
+                    _noter_allegements(etat)
+                    _sauver()
+            if _rapport_du(etat):
+                faire_rapport()                                   # chaque lundi vers 00 h 30 UTC (gratuit)
             if not _analyse["momentum"] and _momentum_du(etat):
                 threading.Thread(target=reequilibrer_momentum, daemon=True).start()   # chaque mois, Bourse ouverte
             try:

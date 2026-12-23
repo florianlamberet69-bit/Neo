@@ -58,6 +58,8 @@
     desk_peur: ["Peur & avidité", "Un indice de 0 à 100 publié chaque jour pour les cryptos (volatilité, volumes, réseaux sociais, part du bitcoin…). Sous 20 : peur extrême, souvent proche d'un creux ; au-dessus de 80 : euphorie, souvent proche d'un sommet. Il est lu à contre-courant, et sa fiabilité réelle est mesurée sur nos propres opérations."],
     desk_sources: ["Fiabilité des sources", "Chaque source complémentaire (foule = part des comptes qui parient à la hausse, lue à contre-courant ; acheteurs = achats au marché contre ventes sur 4 h ; intérêt = argent frais engagé dans les contrats sur 24 h ; peur = indice peur & avidité) donne un avis hausse / baisse / neutre au moment de chaque ouverture, réelle ou fantôme. À la clôture, on compte si les opérations allaient dans son sens ou contre lui, et lesquelles ont gagné. Après 20 opérations notées : « fiable » si les opérations dans son sens gagnent nettement plus souvent (15 points d'écart ou plus), « à ignorer » si ce n'est pas le cas. Sans attendre, chaque source est aussi testée chaque semaine sur l'historique récent (≈ 3 semaines pour les trois premières, 3 ans pour l'indice) : « fiable » seulement si, dans le sens de son avis, le gain moyen dépasse les frais de façon nette. Fable et Opus voient les deux verdicts avant chaque décision."],
     desk_risque_desks: ["Risque par desk", "Le gain seul ne suffit pas : un desk peut gagner par chance en prenant de gros risques. Pour chacun : le pire recul (la plus grosse baisse depuis un sommet, en $ et en part de l'argent qui lui est confié), le rapport gain / pire recul (au-dessus de 1, le gain dépasse la pire baisse traversée) et la régularité (ratio de Sharpe, calculé dès 7 jours : au-dessus de 1, c'est bon ; sous 0, ça perd). Le bilan du soir s'appuie sur ces chiffres pour répartir l'argent entre les desks."],
+    desk_role: ["Rôle des IA", "Les mesures du 23 décembre ont montré qu'aucun signal crypto à court terme ne bat les frais : les seuls avantages mesurés sont ceux des desks sans IA (tendance, momentum). En mode « surcouche », Fable et Opus n'ouvrent plus leurs propres paris : ils surveillent les positions des desks sans IA et peuvent en ALLÉGER une (moitié ou totalité, 12 h à 5 jours) face à un risque précis et daté (annonce, résultats, nouvelle grave). Chaque allègement est noté à la fin : perte évitée ou gain manqué, frais compris. En « automatique », le passage en surcouche se fait si, après 14 jours, le desk IA a moins rapporté pour 100 $ confiés que les deux desks sans IA ; l'argent qui lui était réservé peut alors aller à ces desks (jusqu'à 90 %, par le bilan du soir)."],
+    desk_rapport: ["Rapport de la semaine", "Fait automatiquement chaque lundi (sans IA, donc gratuit) : ce que chaque desk a gagné ou perdu sur 7 jours, rapporté à l'argent qui lui est confié (« pour 100 $ »), sa pire baisse, ses opérations, ce que les IA ont coûté (et combien d'appels à Fable le tri de Haiku a évités), les changements d'allocation décidés au bilan et le verdict des sources. C'est le bon rythme pour juger : un jour, c'est surtout du hasard."],
     desk_momentum: ["Desk momentum (sans IA)", "Chaque mois environ, on détient à parts égales les 5 actions dont la hausse sur 12 mois, sans compter le dernier mois, est la plus forte, parmi 55 grandes valeurs américaines et européennes. Le dernier mois est exclu car les actions qui viennent de bondir ont tendance à reculer un peu. Au test 2019-2026 : +32 % par an, Sharpe 0,98 (positif sur les deux moitiés), contre 0,67 pour le S&P 500 — mais avec des reculs jusqu'à −38 %. Biais restant : ce sont les grandes valeurs d'aujourd'hui. Sans IA donc sans coût ; un ordre attend l'ouverture de sa Bourse. Le bilan du soir peut ajuster cette part (±10 points au plus par soir)."],
     desk_desks: ["Deux desks, un compte", "Le desk CRYPTOS (24 h/24, hausse ou baisse, levier possible) et le desk BOURSE (actions et ETF en achat seul ; futures d'indices et de matières premières en achat ou en vente, sans levier) décident en parallèle, chacun avec son duo Fable + Opus, sur le même argent. Les actifs sont vérifiés en continu (gratuit) ; les IA ne sont appelées que pour une vraie occasion."],
     desk_positions: ["Positions ouvertes", "Toutes les positions des trois desks. La jauge va du stop (perte maximale prévue, à gauche) à l'objectif (à droite) ; le point = le prix actuel, le trait blanc = le prix d'entrée. Les positions du desk tendance sont regroupées : clique sur la ligne pour les voir."],
@@ -183,6 +185,7 @@
       <section class="d-onglet" id="o-conseil">
         <div id="c-tete" class="d-bloc"></div>
         ${bloc("c-consignes", "Consignes en vigueur · lues avant chaque décision", "desk_consignes", '<div id="c-consignes-liste"></div>')}
+        ${bloc("c-rapport", "Rapport de la semaine · chaque lundi, sans IA", "desk_rapport", '<div id="c-rapport-corps"></div>')}
         <div id="c-bilans"></div>
       </section>
 
@@ -225,6 +228,7 @@
           <label class="case"><input type="checkbox" data-c="momentum_active"> Desk momentum actions (sans IA)</label>
           <label>Part du compte pour le desk momentum<input type="number" data-r="momentum_part" min="0" max="0.5" step="0.05"></label>
           <label>Budget des IA par jour ($)<input type="number" data-r="budget_jour" min="0" max="50" step="0.5"></label>
+          <label class="large" data-aide="desk_role">Rôle des IA<select id="d-role"><option value="auto">automatique : surcouche si, après 14 jours, elles font moins bien que les desks sans IA</option><option value="trader">elles ouvrent leurs propres opérations</option><option value="surcouche">surcouche : elles protègent seulement les desks sans IA</option></select></label>
           <label class="case"><input type="checkbox" data-c="tri_haiku"> Haiku trie avant d'appeler Fable (économise)</label>
           <label class="case"><input type="checkbox" data-c="veille_web"> Chercher les actualités sur le web (Sonnet)</label>
           <label class="large">Actions suivies (symboles Yahoo, séparés par des virgules — ex. AAPL, MC.PA)<input type="text" id="d-actions"></label>
@@ -263,6 +267,7 @@
       let corps = null;
       if (t.dataset.r) corps = { [t.dataset.r]: Number(t.value) };
       else if (t.dataset.c) corps = { [t.dataset.c]: t.checked };
+      else if (t.id === "d-role") corps = { role_ia: t.value };
       else if (t.id === "d-actions") corps = { actions: t.value };
       else if (t.id === "d-etf") corps = { etf: t.value };
       else if (t.id === "d-futures") corps = { futures: t.value };
@@ -345,6 +350,11 @@
       if (rc) {
         if (!confirm("Retirer cette consigne ?")) return;
         await envoyer("/trading/desk/conseil/retirer", { i: Number(rc.dataset.retirer) });
+        return chargerConseil(true);
+      }
+      if (e.target.closest("#c-rapport-faire")) {
+        await envoyer("/trading/desk/conseil/rapport", {});
+        toast("Rapport de la semaine mis à jour");
         return chargerConseil(true);
       }
       if (e.target.closest("#c-lancer")) {
@@ -496,6 +506,10 @@
     if (/maximal de positions/.test(t)) return ["plein", "complet : plus de place"];
     if (/Bourses fermées/.test(t)) return ["pause", "marchés fermés"];
     if (/quota/.test(t)) return ["pause", "quota du jour atteint"];
+    if (/surcouche : prochain/.test(t)) return ["veille", "🛡 surcouche : " + t.split(": ").slice(1).join(": ")];
+    if (/rien à protéger|surcouche : rien/.test(t)) return ["veille", "🛡 surcouche : rien à protéger"];
+    if (/surveillent/.test(t)) return ["analyse", "🛡 surcouche : surveillance en cours"];
+    if (/aucune position du desk/.test(t)) return ["veille", "🛡 surcouche : rien à protéger"];
     if (/budget IA/.test(t)) return ["pause", "budget IA du moment atteint : reprend bientôt"];
     if (/crédit de l'API/.test(t)) return ["pause", "⚠ crédit de l'API Anthropic épuisé"];
     if (/capital libre/.test(t)) return ["plein", "part du compte des IA entièrement engagée"];
@@ -553,6 +567,7 @@
     const fortes = Object.entries(T.cibles || {}).sort((a, b) => Math.abs(b[1].tendance) - Math.abs(a[1].tendance)).slice(0, 4);
     const tuileTendance = `<div class="d-bloc b-desk tendance" style="--c:#ffd479" data-aide="desk_tendance">
         <div class="b-desk-tete"><i class="b-pt ${r.tendance_active ? "veille" : "pause"}"></i><b>DESK TENDANCE</b><span class="d-gris">sans IA · ${D.tendance_jours} jours · ${pct(r.tendance_part)} du compte</span></div>
+        ${(D.manques || {}).tendance ? `<div class="b-desk-etat d-baisse" title="${esc("Argent engagé par : " + D.manques.tendance.qui)}">⚠ il manque ${dollars(D.manques.tendance.manque, 0)} d'argent libre pour atteindre sa taille</div>` : ""}
         <div class="b-desk-etat">${!r.tendance_active ? "arrêté" : T.t ? `rééquilibré à ${heure(T.t)} · prochain ${dans(prochainUTC(0, 5))}` : "premier rééquilibrage imminent"}</div>
         <div class="b-chiffres"><div><small>positions</small><b>${td.length} <span class="d-gris" style="font-size:11px">${td.filter((p) => p.sens === "long").length}▲ ${td.filter((p) => p.sens !== "long").length}▼</span></b></div>
           <div><small>en cours</small><b>${val(latT)}</b></div><div><small>réalisé</small><b>${val(resT.total)}</b></div><div><small>engagé</small><b>${dollars(engT, 0)}</b></div></div>
@@ -564,6 +579,7 @@
     const prochainM = M.t ? M.t + 28 * 86400 : 0;
     const tuileMomentum = `<div class="d-bloc b-desk momentum" style="--c:#8dffb4" data-aide="desk_momentum">
         <div class="b-desk-tete"><i class="b-pt ${r.momentum_active && r.momentum_part > 0 ? "veille" : "pause"}"></i><b>DESK MOMENTUM</b><span class="d-gris">sans IA · actions · ${pct(r.momentum_part || 0)} du compte</span></div>
+        ${(D.manques || {}).momentum ? `<div class="b-desk-etat d-baisse" title="${esc("Argent engagé par : " + D.manques.momentum.qui)}">⚠ il manque ${dollars(D.manques.momentum.manque, 0)} d'argent libre pour atteindre sa taille</div>` : ""}
         <div class="b-desk-etat">${!(r.momentum_active && r.momentum_part > 0) ? "arrêté" : M.en_cours ? "rééquilibrage en cours…"
           : (M.en_attente || []).length ? `en attente d'ouverture de Bourse : ${M.en_attente.join(", ")}`
           : M.t ? `rééquilibré le ${new Date(M.t * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} · prochain ${dans(prochainM * 1000 - Date.now() > 0 ? prochainM : Date.now() / 1000)}` : "premier rééquilibrage à l'ouverture de la Bourse"}</div>
@@ -572,8 +588,9 @@
         <div class="b-ligne"><small>Classement 12 mois</small>${(M.classement || []).slice(0, (M.garder || 3) + 2).map(([sym, x], i) => `<span class="b-cand${i < (M.garder || 3) ? " position" : ""}" data-sel="${sym}">${i + 1}. ${esc(sym)} <span class="${x >= 0 ? "d-hausse" : "d-baisse"}">${x >= 0 ? "▲" : "▼"}${Math.abs(x * 100).toFixed(0)} %</span></span>`).join("") || '<span class="d-gris">—</span>'}</div>
         <div class="b-ligne"><small>Règle</small><span class="d-gris">les ${M.garder || 3} plus fortes sur 12 mois (hors dernier mois) parmi ${(M.classement || []).length || 55} grandes valeurs, à parts égales, revues chaque mois</span></div>
       </div>`;
-    el("b-desks").innerHTML = tuile("crypto", "DESK CRYPTOS", "Fable + Opus · 24 h/24 · levier", "#ff9d6c")
-      + tuile("action", "DESK BOURSE", "Fable + Opus · actions, ETF, futures", "#c3b1ff") + tuileTendance + tuileMomentum;
+    const RI = D.role_ia || { mode: "trader" }, sc = RI.mode === "surcouche";
+    el("b-desks").innerHTML = tuile("crypto", "DESK CRYPTOS", sc ? "Fable + Opus · 🛡 surcouche du desk tendance" : "Fable + Opus · 24 h/24 · levier", "#ff9d6c")
+      + tuile("action", "DESK BOURSE", sc ? "Fable + Opus · 🛡 surcouche du desk momentum" : "Fable + Opus · actions, ETF, futures", "#c3b1ff") + tuileTendance + tuileMomentum;
 
     rendrePositions([...mes, ...ia, ...mo], td);
     rendreRepartition(P, c);
@@ -969,6 +986,31 @@
   const valParam = (k, v) => ["seuil_mc", "mise_max", "risque_par_operation"].includes(k) ? (v * 100).toFixed(k === "risque_par_operation" ? 1 : 0) + " %"
     : ["seuil_verif", "kelly_fraction"].includes(k) ? Number(v).toFixed(2) : String(v);
 
+  function rendreRapport() {
+    const R = (C.rapports || [])[0];
+    el("c-rapport-info").innerHTML = `${R ? `du ${new Date(R.debut * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} au ${new Date(R.t * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} · ` : ""}<button class="d-bouton petit" id="c-rapport-faire" type="button">↻ Faire le rapport maintenant</button>`;
+    if (!R) { el("c-rapport-corps").innerHTML = '<div class="d-vide">Premier rapport lundi vers 1 h 30 (heure de Paris), ou maintenant avec le bouton.</div>'; return; }
+    const ordre = ["ia", "tendance", "momentum", "moi"].filter((k) => R.desks[k] && (k !== "moi" || R.desks[k].ouvertes || R.desks[k].operations));
+    const c = R.cout, evol = R.valeur_debut ? R.valeur - R.valeur_debut : null;
+    const op = (x) => `${x.symbole} ${x.sens === "long" ? "▲" : "▼"} <b class="${x.gain >= 0 ? "d-hausse" : "d-baisse"}">${signe(x.gain)}</b> <span class="d-gris">${esc(x.famille)}</span>`;
+    el("c-rapport-corps").innerHTML = `
+      <div class="r-tete"><div><small>COMPTE</small><b>${dollars(R.valeur, 0)}</b>${evol != null ? `<span class="${evol >= 0 ? "d-hausse" : "d-baisse"}">${signe(evol, 0)} sur la semaine</span>` : ""}</div>
+        <div><small>COÛT DES IA</small><b>${dollars(c.total, 2)}</b><span>${c.decisions} décisions de Fable · Haiku en a évité ${c.tri_non}/${c.tri}${c.previsions ? ` · prévisions ${dollars(c.previsions, 2)}` : ""}</span></div>
+        <div><small>MEILLEUR DESK</small><b>${R.meilleur ? esc(R.desks[R.meilleur].nom) : "—"}</b><span>au rendement pour 100 $ confiés</span></div></div>
+      <div class="d-table r-table"><div class="d-th"><span>Desk</span><span>Gain</span><span>Pour 100 $</span><span>Pire recul</span><span>Opérations closes</span></div>
+        ${ordre.map((k) => { const x = R.desks[k]; return `<div class="d-tr"><span>${esc(x.nom)}</span><span>${x.gain == null ? '<span class="d-gris">—</span>' : val(x.gain, 2)}</span>
+          <span>${x.pour100 == null ? '<span class="d-gris">—</span>' : val(x.pour100, 2)}</span><span>${val(x.recul, 0)}</span>
+          <span>${x.operations} <span class="d-gris">(${x.gagnees} gagnée${x.gagnees > 1 ? "s" : ""}) · ${x.ouvertes} ouverte${x.ouvertes > 1 ? "s" : ""}</span></span></div>`; }).join("")}</div>
+      <div class="r-bas">
+        <div><small>Décisions des IA</small>${Object.entries(R.decisions).map(([k, n]) => `<span class="c-puce">${esc(k)} ${n}</span>`).join("") || '<span class="d-gris">aucune</span>'}</div>
+        <div><small>Meilleures opérations</small>${R.meilleures.map(op).join(" · ") || '<span class="d-gris">aucune</span>'}</div>
+        <div><small>Pires opérations</small>${R.pires.map(op).join(" · ") || '<span class="d-gris">aucune</span>'}</div>
+        <div><small>Allocation</small>tendance ${pct(R.parts.tendance)} · momentum ${pct(R.parts.momentum)} · IA ${pct(R.parts.ia)}${R.allocation.length ? ` — modifiée cette semaine : ${R.allocation.map((a) => `${a.parametre} ${a.avant} → ${a.apres}`).join(", ")}` : ""}</div>
+        <div><small>Sources (test sur l'historique)</small>${Object.entries(R.sources).map(([k, v]) => `${esc(k)} : ${esc(v)}`).join(" · ") || '<span class="d-gris">—</span>'}</div>
+        ${Object.keys(R.manques || {}).length ? `<div class="d-baisse"><small>À court d'argent</small>${Object.entries(R.manques).map(([k, m]) => `desk ${k} : il manquait ${dollars(m.manque, 0)}`).join(" · ")}</div>` : ""}
+      </div>`;
+  }
+
   async function chargerConseil(force = false) {
     const cle = D ? `${D.conseil?.dernier}|${D.conseil?.en_cours}|${(D.conseil?.consignes || []).length}` : "";
     if (!force && C && cle === cCle && Date.now() - cTemps < 60000) return rendreConseil();
@@ -1003,6 +1045,7 @@
         <label class="case"><input type="checkbox" data-cr="conseil_modifie" ${rg.conseil_modifie ? "checked" : ""}> Les IA peuvent modifier les réglages</label>
         <button class="d-bouton" id="c-lancer" type="button" ${C.en_cours ? "disabled" : ""}>🧠 Faire le bilan maintenant</button>
       </div>`;
+    rendreRapport();
     el("c-consignes-info").textContent = C.consignes.length ? `${C.consignes.length} / 5` : "";
     el("c-consignes-liste").innerHTML = C.consignes.map((c, i) => `<div class="c-consigne"><span>${i + 1}</span><p>${esc(c)}</p>
       <button data-retirer="${i}" title="Retirer cette consigne">✕</button></div>`).join("")
@@ -1265,6 +1308,7 @@
     const r = D.reglages;
     document.querySelectorAll("#d-reglages [data-r]").forEach((i) => { if (document.activeElement !== i) i.value = r[i.dataset.r]; });
     document.querySelectorAll("#d-reglages [data-c]").forEach((i) => (i.checked = !!r[i.dataset.c]));
+    if (document.activeElement !== el("d-role")) el("d-role").value = r.role_ia || "auto";
     if (document.activeElement !== el("d-actions")) el("d-actions").value = (r.actions || []).join(", ");
     if (document.activeElement !== el("d-etf")) el("d-etf").value = (r.etf || []).join(", ");
     if (document.activeElement !== el("d-futures")) el("d-futures").value = (r.futures || []).join(", ");

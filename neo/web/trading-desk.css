@@ -539,3 +539,11 @@ body.desk-ouvert #desk { display: flex; flex-direction: column; gap: 8px; }
 .d-tag.momentum { color: #8dffb4; border-color: rgba(141, 255, 180, 0.45); }
 .a-pos.momentum { border-left-color: #8dffb4; }
 .b-cal { font-size: 11.5px; padding: 2px 0; }
+.r-tete { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.r-tete > div { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; background: rgba(255, 255, 255, 0.03); border-radius: 6px; }
+.r-tete small, .r-bas small { color: #7f9aab; letter-spacing: 0.08em; font-size: 10px; margin-right: 8px; }
+.r-tete b { font-size: 17px; } .r-tete span { font-size: 11px; }
+.r-bas { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; font-size: 12px; }
+.d-bouton.petit { padding: 2px 8px; font-size: 11px; }
+.r-table .d-th, .r-table .d-tr { grid-template-columns: 1.6fr 1fr 1fr 1fr 2.2fr !important; gap: 8px; align-items: center; }
+.r-table .d-tr > * { display: block !important; }
