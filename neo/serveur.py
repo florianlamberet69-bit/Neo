@@ -2072,6 +2072,11 @@ def trading_desk_bilan():
     return jsonify(lance=trading_desk.lancer_bilan())
 
 
+@app.post("/trading/desk/frein/reprendre")
+def trading_desk_frein_reprendre():
+    return jsonify(trading_desk.reprendre_frein())
+
+
 @app.post("/trading/desk/conseil/rapport")
 def trading_desk_rapport():
     return jsonify(rapport=trading_desk.faire_rapport(force=True))

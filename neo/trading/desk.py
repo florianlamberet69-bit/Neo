@@ -112,7 +112,7 @@ REGLAGES = {
     "tendance_part": 0.3,    # part du compte confiée au desk tendance
     "conseil_actif": True,   # bilan du soir : Fable et Opus analysent leur journée
     "conseil_modifie": True, # ... et peuvent modifier les réglages (dans des limites étroites, annulable)
-    "budget_jour": 3.0,      # $ d'appels aux IA par jour (décisions, veille, leçons, bilan), étalés sur la journée
+    "budget_jour": 1.0,      # $ d'appels aux IA par jour (décisions, veille, leçons, bilan), étalés sur la journée
     "tri_haiku": True,       # Haiku trie les candidats avant d'appeler Fable (≈ 0,01 $ au lieu de ≈ 0,25 $)
     "momentum_active": True, # desk MOMENTUM : les 3 actions les plus fortes sur 12 mois (hors dernier mois), chaque mois
     "momentum_part": 0.2,    # part du compte confiée au desk momentum
@@ -143,7 +143,7 @@ TENDANCE_ECART = 0.35                    # on ne retouche une position que si la
 # 2020-2026, les 12 actions suivies : Sharpe 1,58, gagnante sur les deux moitiés ; mais la liste d'actions a été
 # choisie après coup, d'où une part modeste). Tous les ~21 jours de Bourse : on détient à parts égales les 3 actions
 # dont la hausse sur 12 mois, hors dernier mois, est la plus forte. Les ordres attendent l'ouverture de leur Bourse.
-MOMENTUM_GARDER = 5
+MOMENTUM_GARDER = 8          # 8 plutôt que 5 : moins concentré (test 2019-2026 : top 5 Sharpe 0,98, top 10 0,88)
 # Univers large (et pas seulement les actions suivies, choisies après coup) : au test 2019-2026 sur ces 55 valeurs,
 # le top 5 a fait +32 %/an, Sharpe 0,98 (0,78 / 1,18 sur les deux moitiés), contre 0,83 pour les 55 à parts égales
 # et 0,67 pour le S&P 500. Biais restant : ce sont les grandes valeurs D'AUJOURD'HUI.
@@ -158,7 +158,17 @@ MOMENTUM_STOP = 0.5                      # stop de catastrophe seulement
 # Seuil d'écart P(long) − 0,5 pour soumettre un actif à Fable. Au test sur l'historique (un an de cryptos), 0,08
 # perdait 22 % et 0,15 gagnait 79 % (positif sur les deux moitiés) ; pour les actions, 0,08 restait meilleur.
 SEUIL_NET = {"crypto": 0.15, "action": 0.08}
-RESERVE_BILAN = 0.6                      # $ gardés chaque jour pour le conseil du soir
+RESERVE_BILAN = 0.5                      # $ gardés chaque jour pour le conseil du soir
+# Les réglages ne bougent plus chaque soir (c'était ajuster le système sur le bruit de la veille) : le bilan PROPOSE,
+# et la revue mensuelle n'applique que ce qui a été proposé au moins REVUE_MIN fois, toujours dans le même sens.
+REVUE_JOURS = 30
+REVUE_MIN = 3
+# Frein de sécurité sur le compte ENTIER (depuis son sommet, ou depuis ta dernière reprise) :
+FREIN_1 = 0.10                           # −10 % : toutes les mises et la taille des desks sans IA divisées par 2
+FREIN_2 = 0.20                           # −20 % : plus aucune ouverture ni rééquilibrage jusqu'à ton accord
+# Plafond de l'exposition NETTE aux cryptos, tous desks confondus (les 12 cryptos bougent presque ensemble :
+# c'est en réalité un seul pari sur la direction du bitcoin).
+EXPO_CRYPTO_NETTE = 0.5
 # Le responsable du risque (sans IA) regarde le compte ENTIER, tous desks confondus, avant chaque ouverture des IA :
 EXPO_REDUITE = 0.4                       # au-delà de 40 % du compte parié dans le même sens sur une famille : mise ×0,5
 EXPO_MAX = 0.6                           # au-delà de 60 % : refus
@@ -189,7 +199,7 @@ CONSIGNES_MAX = 5
 _verrou = threading.RLock()
 _etat = None
 _analyse = {"crypto": False, "action": False, "pause": False, "calibration": False, "bilan": False, "tendance": False,
-            "macro": False, "momentum": False, "pretest": False}
+            "macro": False, "momentum": False, "pretest": False, "references": False}
 _fil = threading.local()                 # quel desk (crypto / action) parle dans ce fil, pour la trace
 NOMS_DESK = {"crypto": "CRYPTOS", "action": "BOURSE"}
 
@@ -218,7 +228,7 @@ def _neuf(capital=None):
             "apprentissage": {"crypto": {}, "action": {}}, "ombres": [], "ombres_closes": [], "lecons": [], "veille": {}, "vus": {},
             "journal": [], "bilans": [], "consignes": [], "bilan_jour": "", "tendance": {"jour": "", "t": 0, "cibles": {}}, "macro": {"t": 0, "liste": []},
             "cumul": _cumul_vide(), "courbe_desks": [[int(time.time()), 0.0, 0.0]], "tendance_fond_rempli": True,
-            "version": 5}
+            "version": 6}
 
 
 def charger():
@@ -258,6 +268,11 @@ def charger():
                     if _etat["reglages"].get("positions_max") == 4:
                         _etat["reglages"]["positions_max"] = 3
                     _etat["version"] = 5
+                if version < 6:                  # avis « trader expérimenté » du 23/12 : IA = recherche, 1 $/jour
+                    if _etat["reglages"].get("budget_jour") == 3.0:
+                        _etat["reglages"]["budget_jour"] = 1.0
+                    _etat.setdefault("derniere_revue", time.time())
+                    _etat["version"] = 6
             except (OSError, ValueError):
                 _etat = _neuf()
         return _etat
@@ -784,6 +799,10 @@ def _taille(etat, analyse, decision, mc):
     f_risque, notes_risque = _responsable_risque(etat, analyse, decision, v)
     notes += notes_risque
     mise = min(mise_kelly, mise_risque) * f_recul * f_corr * f_prudence * f_risque
+    ff = _facteur_frein(etat)
+    if ff < 1:
+        mise *= ff
+        notes.append("frein de sécurité ×" + str(ff).replace(".", ","))
     libre = _capital_ia_libre(etat)
     if mise > libre:
         notes.append(f"plafonnée à la part libre des IA ({libre:,.0f} $)")
@@ -792,6 +811,40 @@ def _taille(etat, analyse, decision, mc):
               f"{mise_risque:,.0f} $ ; recul ×{f_recul:.2f} ; corrélation ×{f_corr:.1f}"
               + "".join(" ; " + n for n in notes))
     return mise, _esp(detail)
+
+
+def _niveau_frein(etat, v=None):
+    """0 : normal ; 1 : recul ≥ 10 % (tout divisé par 2) ; 2 : recul ≥ 20 % (tout s'arrête jusqu'à ta reprise)."""
+    fr = etat.setdefault("frein", {"niveau": 0, "sommet": etat.get("sommet") or valeur(etat)})
+    v = valeur(etat) if v is None else v
+    fr["sommet"] = max(fr.get("sommet") or v, v)
+    recul = 1 - v / fr["sommet"] if fr["sommet"] else 0.0
+    avant = fr.get("niveau", 0)
+    niveau = 2 if avant == 2 or recul >= FREIN_2 else 1 if recul >= FREIN_1 else 0
+    if niveau != avant:
+        fr.update(niveau=niveau, t=time.time())
+        _tracer("coeur", {0: "frein de sécurité levé : le compte est revenu à moins de 10 % de son sommet",
+                          1: f"⚠ FREIN DE SÉCURITÉ : le compte a reculé de {recul:.0%} depuis son sommet → toutes les mises "
+                             "et la taille des desks sans IA sont divisées par 2",
+                          2: f"⛔ FREIN DE SÉCURITÉ : recul de {recul:.0%} → plus aucune ouverture ni rééquilibrage jusqu'à "
+                             "ton accord (bouton « Reprendre »)"}[niveau])
+    fr["recul"] = round(recul, 4)
+    return niveau
+
+
+def _facteur_frein(etat):
+    return {0: 1.0, 1: 0.5, 2: 0.0}[_niveau_frein(etat)]
+
+
+def reprendre_frein():
+    """Le propriétaire relance après un arrêt : le sommet de référence repart de la valeur actuelle."""
+    with _verrou:
+        etat = charger()
+        v = valeur(etat)
+        etat["frein"] = {"niveau": 0, "sommet": v, "t": time.time(), "reprise": time.time()}
+        _tracer("coeur", f"frein de sécurité : reprise demandée par le propriétaire (référence {v:,.0f} $)")
+        _sauver()
+        return {"ok": True}
 
 
 def _capital_ia_libre(etat):
@@ -933,6 +986,7 @@ def suivre_positions(avec_actions=False):
                                       f"{gain:+,.2f} $ — le refus {'a évité une perte' if gain < 0 else 'a coûté un gain'}"))
         v = valeur(etat)
         etat["sommet"] = max(etat["sommet"], v)
+        _niveau_frein(etat, v)
         etat["pire_recul"] = min(etat["pire_recul"], v - etat["sommet"])
         if time.time() - etat["courbe"][-1][0] >= 60:
             etat["courbe"].append([int(time.time()), round(v, 2)])
@@ -1497,6 +1551,8 @@ def decider(force=False, cl="crypto"):
                          "Bourses fermées" if cl == "action" and not any(a.get("ouvert") for a in pieces) else
                          "rien d'assez net : on attend" if not nets else
                          "plus de capital libre pour les IA (leur part du compte est engagée)" if _capital_ia_libre(etat) < 10 else
+                         "⛔ frein de sécurité : le compte a trop reculé, plus aucune ouverture jusqu'à ton accord"
+                         if _niveau_frein(etat) == 2 else
                          (f"crédit de l'API Anthropic épuisé : les IA sont en pause jusqu'à "
                           f"{time.strftime('%H:%M UTC', time.gmtime(etat['alerte_api']['jusqua']))}")
                          if (etat.get("alerte_api") or {}).get("jusqua", 0) > time.time() else
@@ -1767,6 +1823,19 @@ def _macro_texte(etat):
 
 # ---------------------------------------------------------------- le desk tendance (sans IA) --------------
 
+def _facteur_expo_crypto(etat, cibles, budget):
+    """Réduit le desk tendance si, avec les autres positions crypto (IA, toi), l'exposition nette dépasse le plafond."""
+    v = valeur(etat)
+    autres = sum(p["notionnel"] * (1 if p["sens"] == "long" else -1) for p in etat["positions"]
+                 if classe(p["symbole"]) == "crypto" and not p.get("tendance"))
+    net = sum(c["poids"] * budget for c in cibles.values())
+    if not net:
+        return 1.0
+    s = 1 if net > 0 else -1
+    permis = max(0.0, EXPO_CRYPTO_NETTE * v - s * autres)
+    return round(min(1.0, permis / abs(net)), 3)
+
+
 def _cibles_tendance():
     """Pour chaque crypto : tendance sur TENDANCE_JOURS jours (bougies jour closes), volatilité annuelle, poids visé
     dans le budget du desk (signé : + achat, − vente à découvert)."""
@@ -1823,7 +1892,16 @@ def reequilibrer_tendance():
         with _verrou:
             etat = charger()
             r = etat["reglages"]
-            budget = r["tendance_part"] * valeur(etat)
+            if _niveau_frein(etat) == 2:
+                etat["tendance"]["jour"] = time.strftime("%Y-%m-%d", time.gmtime())
+                _tracer("tendance", "desk tendance : frein de sécurité, pas de rééquilibrage aujourd'hui")
+                _sauver()
+                return
+            budget = r["tendance_part"] * valeur(etat) * _facteur_frein(etat)
+            f_expo = _facteur_expo_crypto(etat, cibles, budget)
+            if f_expo < 1:
+                _tracer("tendance", f"desk tendance : exposition nette aux cryptos plafonnée à {EXPO_CRYPTO_NETTE:.0%} du "
+                                    f"compte (tous desks confondus) → tailles ×{f_expo:.2f}")
             prix = {s: etat["pieces"].get(s, {}).get("prix") for s in cibles}
             ouverts, fermes, gardes, manque = [], [], 0, []
             fiche = []                                         # le détail, crypto par crypto, pour l'onglet Long terme
@@ -1831,7 +1909,7 @@ def reequilibrer_tendance():
                 px = prix.get(sym)
                 if not px:
                     continue
-                voulu = c["poids"] * budget
+                voulu = c["poids"] * budget * f_expo
                 ligne = {"symbole": sym, "tendance": c["tendance"], "vol": c["vol"], "poids": c["poids"],
                          "voulu": round(voulu, 2), "prix": px, "avant": 0.0, "apres": 0.0, "gain": None, "frais": 0.0,
                          "latent": None}
@@ -1945,7 +2023,11 @@ def reequilibrer_momentum():
         with _verrou:
             etat = charger()
             m = etat.setdefault("momentum", {})
-            budget = r["momentum_part"] * valeur(etat)
+            if _niveau_frein(etat) == 2:
+                _tracer("momentum", "desk momentum : frein de sécurité, pas de rééquilibrage")
+                _sauver()
+                return
+            budget = r["momentum_part"] * valeur(etat) * _facteur_frein(etat)
             voulu = budget / MOMENTUM_GARDER
             lignes, attente, manque = [], [], []
             for pos in [p for p in etat["positions"] if p.get("momentum")]:
@@ -2076,7 +2158,8 @@ def _noter_manque(etat, desk, manque, budget):
 # n'est plus d'inventer des paris mais de PROTÉGER ces desks : alléger une position avant un risque précis (annonce,
 # résultats, nouvelle grave), pour une durée limitée. Chaque allègement est ensuite NOTÉ : a-t-il évité une perte ?
 
-ROLE_JOURS = 14
+ROLE_JOURS = 60
+ROLE_ECART = 1.0                       # $ pour 100 $ confiés : en dessous, l'écart n'est que du bruit
 ALLEGEMENT_DUREE = (12, 120)           # heures
 SCHEMA_SURCOUCHE = {"type": "object", "additionalProperties": False,
                     "required": ["action", "symbole", "part", "duree_h", "raison"],
@@ -2116,7 +2199,7 @@ def _role_ia(etat):
     pour100 = {k: (res[k] - avant[k]) / (r["capital_depart"] * parts[k]) * 100 for k in ("ia", "tendance", "momentum")
                if parts.get(k)}
     autres = [k for k in ("tendance", "momentum") if k in pour100]
-    if "ia" in pour100 and autres and all(pour100["ia"] < pour100[k] for k in autres):
+    if "ia" in pour100 and autres and all(pour100["ia"] < pour100[k] - ROLE_ECART for k in autres):
         raison = (f"sur {ROLE_JOURS} jours, desk IA {pour100['ia']:+.2f} $ pour 100 $ contre "
                   + ", ".join(f"{k} {pour100[k]:+.2f} $" for k in autres))
         etat["role_ia"] = {"mode": "surcouche", "depuis": time.time(), "raison": raison}
@@ -2259,6 +2342,56 @@ def surveiller(cl, pieces, duree, force=False):
         return {"ok": True, "decision": d, "verif": verif}
 
 
+REFERENCES = {"bitcoin": "BTCUSDT", "sp500": "SPY", "obligations": "IEF"}
+
+
+def maj_references():
+    """Le vrai juge : aurait-il mieux valu garder simplement du bitcoin, un fonds S&P 500 ou un 60/40 ?"""
+    if _analyse["references"]:
+        return
+    _analyse["references"] = True
+    try:
+        with _verrou:
+            etat = charger()
+            t0 = etat["courbe"][0][0]
+            v0 = etat["reglages"]["capital_depart"]
+        series = {k: marche.bougies(sym, "1d", 400) for k, sym in REFERENCES.items()}
+
+        def rendement(b, depuis):
+            base = next((c for t, c in zip(reversed(b["t"]), reversed(b["c"])) if t <= depuis), b["c"][0])
+            return b["c"][-1] / base - 1
+
+        sortie = {}
+        for nom, depuis in (("depuis", t0), ("semaine", time.time() - 7 * 86400), ("mois", time.time() - 30 * 86400)):
+            if depuis < t0:
+                depuis = t0
+            x = {k: rendement(b, depuis) for k, b in series.items()}
+            x["60_40"] = 0.6 * x["sp500"] + 0.4 * x["obligations"]
+            with _verrou:
+                e = charger()
+                vd = next((v for t, v in reversed(e["courbe"]) if t <= depuis), v0) if depuis > t0 else v0
+                x["compte"] = valeur(e) / vd - 1
+            sortie[nom] = {k: round(v, 4) for k, v in x.items()}
+        with _verrou:
+            charger()["references"] = {"t": time.time(), **sortie}
+            _sauver()
+    except Exception as e:
+        with _verrou:
+            charger().setdefault("references", {})["t"] = time.time() - 3000      # nouvel essai dans 10 min
+        _tracer("coeur", f"références (bitcoin, S&P 500) indisponibles : {e}", remplacer=True)
+    finally:
+        _analyse["references"] = False
+
+
+def _references_texte(etat):
+    x = (etat.get("references") or {}).get("depuis")
+    if not x:
+        return ""
+    return (f"FACE AUX RÉFÉRENCES SIMPLES (depuis le départ du compte) : le compte {x['compte']:+.2%} ; garder du bitcoin "
+            f"{x['bitcoin']:+.2%} ; fonds S&P 500 {x['sp500']:+.2%} ; portefeuille 60 % actions / 40 % obligations "
+            f"{x['60_40']:+.2%}. Si le compte ne bat pas durablement ces placements passifs, sa complexité ne sert à rien.")
+
+
 def _momentum_du(etat):
     r, m = etat["reglages"], etat.get("momentum") or {}
     if not (r.get("momentum_active", True) and r.get("momentum_part", 0) > 0):
@@ -2268,7 +2401,7 @@ def _momentum_du(etat):
     fini = any(a["famille"] == "momentum" and a["fin"] <= time.time() and not a.get("retabli")
                for a in etat.get("allegements") or [])
     return (fini or time.time() - m.get("t", 0) > MOMENTUM_TOUS_LES or bool(m.get("en_attente"))
-            or not any(p.get("momentum") for p in etat["positions"]))
+            or sum(1 for p in etat["positions"] if p.get("momentum")) < MOMENTUM_GARDER)
 
 
 def _fermer_momentum(motif="DESK MOMENTUM ARRÊTÉ"):
@@ -2492,6 +2625,9 @@ def _face_texte(etat, depuis=None):
     rq = _risque_texte(etat)
     if rq:
         lignes.append(rq)
+    rf = _references_texte(etat)
+    if rf:
+        lignes.append(rf)
     if cp["conclusion"]:
         lignes.append(f"Votre conclusion du bilan du {time.strftime('%d/%m', time.gmtime(cp['conclusion']['t']))} : "
                       f"{cp['conclusion']['texte'][:400]}")
@@ -2677,6 +2813,11 @@ def _dossier_bilan(etat):
                f"POIDS DES SIGNAUX : cryptos — {_poids_texte('crypto', etat)} ; actions — {_poids_texte('action', etat)}",
                "", "RÉGLAGES MODIFIABLES (valeur actuelle → bornes) :"]
     lignes += [f"- {k} = {r[k]} → entre {a} et {b}" for k, (a, b) in PARAMS_IA.items()]
+    nb = len([p for p in etat.get("propositions") or [] if p["t"] > etat.get("derniere_revue", 0)])
+    lignes += [f"RYTHME DES CHANGEMENTS : vos propositions ne sont PLUS appliquées le soir même. La revue mensuelle "
+               f"(prochaine le {time.strftime('%d/%m', time.gmtime(etat.get('derniere_revue', time.time()) + REVUE_JOURS * 86400))}) "
+               f"n'applique que ce qui a été proposé au moins {REVUE_MIN} fois dans le mois, toujours dans le même sens "
+               f"({nb} proposition(s) en attente). Ne proposez donc que ce qui reste vrai d'un soir à l'autre."]
     lignes += [f"ALLOCATION DU CAPITAL : tendance_part {r.get('tendance_part', 0)} (desk tendance cryptos, sans IA), "
                f"momentum_part {r.get('momentum_part', 0)} (desk momentum actions, sans IA), le reste à vos deux desks. "
                f"Chaque part bouge d'au plus 0,1 par bilan, total des deux ≤ {PARTS_TOTAL_MAX}."]
@@ -2756,6 +2897,37 @@ def _appliquer(r, changements, avis):
     return sortie
 
 
+def revue_mensuelle(force=False):
+    """Tous les 30 jours : n'applique que les changements proposés au moins REVUE_MIN fois par les bilans du mois,
+    tous dans le même sens (valeur : la médiane des propositions, toujours bornée à ±30 % et 3 changements)."""
+    with _verrou:
+        etat = charger()
+        debut = etat.get("derniere_revue", 0)
+        props = [p for p in etat.get("propositions") or [] if p["t"] > debut]
+        r = etat["reglages"]
+        par = {}
+        for p in props:
+            par.setdefault(p["parametre"], []).append(p)
+        retenus, ecartes = [], []
+        for k, lst in par.items():
+            sens = {1 if p["apres"] > p["avant"] else -1 for p in lst}
+            if len(lst) >= REVUE_MIN and len(sens) == 1:
+                retenus.append({"parametre": k, "valeur": statistics.median(p["apres"] for p in lst),
+                                "raison": f"proposé {len(lst)} fois ce mois-ci : " + lst[-1]["raison"]})
+            else:
+                ecartes.append(f"{k} ({len(lst)} proposition(s){', sens contraires' if len(sens) > 1 else ''})")
+        changements = _appliquer(r, retenus, [{"parametre": c["parametre"], "position": "pour"} for c in retenus])
+        etat.setdefault("revues", []).append({"t": time.time(), "depuis": debut, "propositions": len(props),
+                                              "changements": changements, "ecartes": ecartes})
+        del etat["revues"][:-24]
+        etat["derniere_revue"] = time.time()
+        faits = [f"{c['parametre']} {c['avant']} → {c['apres']}" for c in changements if c["statut"] == "appliqué"]
+        _tracer("conseil", "revue mensuelle des réglages : " + (", ".join(faits) if faits else "aucun changement")
+                + (f" ; écartés (pas assez constants) : {', '.join(ecartes)}" if ecartes else ""))
+        _sauver()
+        return {"ok": True, "changements": changements, "ecartes": ecartes}
+
+
 def faire_bilan(force=False):
     """Le bilan du soir (ou à la demande). ≈ 3 appels : Fable, Opus, Fable."""
     with _verrou:
@@ -2774,12 +2946,12 @@ def faire_bilan(force=False):
                 return {"ok": True, "message": "Rien à analyser aujourd'hui."}
             _tracer("conseil", "bilan du jour : Fable fait son auto-analyse…")
             _sauver()
-        auto, _ = _appeler(DECIDEUR, CONSIGNE_BILAN_FABLE, dossier, SCHEMA_AUTO, "high")
+        auto, _ = _appeler(DECIDEUR, CONSIGNE_BILAN_FABLE, dossier, SCHEMA_AUTO, "medium")
         _tracer("conseil", "bilan du jour : Opus critique et fait la sienne…", remplacer=True)
         texte_auto = (f"AUTO-ANALYSE DE FABLE :\n{auto['analyse']}\nPoints positifs : " + " | ".join(auto["positifs"])
                       + "\nErreurs : " + " | ".join(auto["erreurs"]) + "\nPropositions : "
                       + ("; ".join(f"{x['parametre']} → {x['valeur']} ({x['raison']})" for x in auto["propositions"]) or "aucune"))
-        critique, _ = _appeler(VERIFICATEUR, CONSIGNE_BILAN_OPUS, dossier + "\n\n" + texte_auto, SCHEMA_CRITIQUE, "high")
+        critique, _ = _appeler(VERIFICATEUR, CONSIGNE_BILAN_OPUS, dossier + "\n\n" + texte_auto, SCHEMA_CRITIQUE, "medium")
         _tracer("conseil", "bilan du jour : Fable conclut…", remplacer=True)
         texte_opus = (f"RÉPONSE D'OPUS :\n{critique['reponse']}\nSon auto-critique — positifs : " + " | ".join(critique["positifs"])
                       + " ; erreurs : " + " | ".join(critique["erreurs"]) + "\nSes avis : "
@@ -2788,7 +2960,15 @@ def faire_bilan(force=False):
                                SCHEMA_SYNTHESE, "medium")
         with _verrou:
             etat = charger()
-            changements = _appliquer(etat["reglages"], synthese["changements"], critique["avis"])
+            essai = dict(etat["reglages"])                     # on calcule ce qui serait appliqué… sans l'appliquer
+            changements = _appliquer(essai, synthese["changements"], critique["avis"])
+            for c in changements:
+                if c["statut"] == "appliqué":
+                    c["statut"] = "proposé (revue mensuelle)"
+                    etat.setdefault("propositions", []).append({"t": time.time(), "parametre": c["parametre"],
+                                                                "avant": c["avant"], "apres": c["apres"],
+                                                                "raison": c.get("raison", "")})
+            del etat.setdefault("propositions", [])[:-200]
             etat["consignes"] = [c.strip()[:240] for c in synthese["consignes"] if c.strip()][:CONSIGNES_MAX]
             bilan = {"t": time.time(), "valeur": round(valeur(etat), 2), "stats": stats, "duree": round(time.time() - debut),
                      "cout": round(_fil.cout, 3), "auto": auto, "critique": critique, "synthese": synthese,
@@ -2855,7 +3035,7 @@ def faire_rapport(force=False):
         jours.append((etat["appels"]["jour"], etat["appels"]))
         cout = {"total": round(sum(c.get("cout", 0) for _, c in jours), 2), "decisions": sum(c.get("n", 0) for _, c in jours),
                 "tri": sum(c.get("tri", 0) for _, c in jours), "tri_non": sum(c.get("tri_non", 0) for _, c in jours),
-                "jours": len(jours), "budget_jour": etat["reglages"].get("budget_jour", 3.0)}
+                "jours": len(jours), "budget_jour": etat["reglages"].get("budget_jour", 1.0)}
         try:
             from neo.trading import previsions
             cout["previsions"] = round(sum(x.get("cout", 0) for x in previsions.charger().get("series", [])
@@ -2880,6 +3060,7 @@ def faire_rapport(force=False):
             "parts": {k: round(x, 3) for k, x in parts.items()},
             "sources": {k: x["verdict"] for k, x in ((etat.get("sources_pretest") or {}).get("resultats") or {}).items()},
             "manques": etat.get("manques") or {}, "consignes": len(etat.get("consignes") or []),
+            "references": (etat.get("references") or {}).get("semaine"),
         }
         tri = sorted([(k, x) for k, x in desks.items() if x["pour100"] is not None and parts.get(k)], key=lambda x: -x[1]["pour100"])
         rapport["meilleur"] = tri[0][0] if tri and tri[0][1]["pour100"] != (tri[-1][1]["pour100"] if len(tri) > 1 else None) else None
@@ -2998,6 +3179,11 @@ def vue():
                              "journal": (etat.get("reequilibrages_momentum") or [])[-6:][::-1]},
                 "alerte_api": etat.get("alerte_api") if (etat.get("alerte_api") or {}).get("t", 0) > time.time() - 6 * 3600 else None,
                 "manques": etat.get("manques") or {},
+                "references": etat.get("references") or {},
+                "frein": {**(etat.get("frein") or {"niveau": 0}), "seuils": [FREIN_1, FREIN_2]},
+                "revue": {"derniere": etat.get("derniere_revue"), "jours": REVUE_JOURS, "min": REVUE_MIN,
+                          "en_attente": [p for p in etat.get("propositions") or [] if p["t"] > etat.get("derniere_revue", 0)][-12:],
+                          "dernieres": (etat.get("revues") or [])[-3:][::-1]},
                 "role_ia": (lambda x: {"mode": x[0], "raison": x[1], "jours": ROLE_JOURS,
                                        "allegements": (etat.get("allegements") or [])[-10:][::-1],
                                        "valeur": round(sum(a.get("valeur") or 0 for a in etat.get("allegements") or []), 2)})(_role_ia(etat)),
@@ -3242,6 +3428,10 @@ def boucle():
                 with _verrou:
                     _noter_allegements(etat)
                     _sauver()
+            if not _analyse["references"] and time.time() - (etat.get("references") or {}).get("t", 0) > 3600:
+                threading.Thread(target=maj_references, daemon=True).start()          # chaque heure (gratuit)
+            if time.time() - etat.get("derniere_revue", time.time()) > REVUE_JOURS * 86400 and not _analyse["bilan"]:
+                revue_mensuelle()                                                   # tous les 30 jours
             if _rapport_du(etat):
                 faire_rapport()                                   # chaque lundi vers 00 h 30 UTC (gratuit)
             if not _analyse["momentum"] and _momentum_du(etat):
