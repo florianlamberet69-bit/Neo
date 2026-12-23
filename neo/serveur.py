@@ -2072,6 +2072,16 @@ def trading_desk_bilan():
     return jsonify(lance=trading_desk.lancer_bilan())
 
 
+@app.get("/trading/desk/export/fiscal")
+def trading_desk_export_fiscal():
+    try:
+        annee = int(request.args.get("annee") or time.strftime("%Y"))
+    except ValueError:
+        abort(400)
+    return Response(trading_desk.export_fiscal(annee), mimetype="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="neo-operations-{annee}.csv"'})
+
+
 @app.post("/trading/desk/frein/reprendre")
 def trading_desk_frein_reprendre():
     return jsonify(trading_desk.reprendre_frein())

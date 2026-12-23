@@ -160,6 +160,27 @@ def ouvert(symbole, maintenant=None):
     return False, f"Bourse fermée (ouvre à {debut.strftime('%H:%M')} heure de {'Paris' if p == 'paris' else 'New York'})"
 
 
+MINUTES_AGITEES = 15
+
+
+def ouvert_calme(symbole, maintenant=None):
+    """Comme ouvert(), mais une Bourse est considérée « pas encore prête » pendant ses 15 premières et 15 dernières
+    minutes : les écarts entre prix d'achat et de vente y sont les plus grands (les ordres y coûtent le plus)."""
+    ok, texte = ouvert(symbole, maintenant)
+    p = place(symbole)
+    if not ok or p not in ("paris", "newyork"):
+        return ok, texte
+    utc = dt.datetime.fromtimestamp(maintenant or time.time(), dt.timezone.utc).replace(tzinfo=None)
+    local = utc + _decalage(p, utc)
+    debut, fin = (dt.time(9, 0), dt.time(17, 30)) if p == "paris" else (dt.time(9, 30), dt.time(16, 0))
+    m = local.hour * 60 + local.minute
+    if m < debut.hour * 60 + debut.minute + MINUTES_AGITEES:
+        return False, "ouverture de Bourse agitée : on attend 15 min"
+    if m >= fin.hour * 60 + fin.minute - MINUTES_AGITEES:
+        return False, "clôture de Bourse agitée : on attend demain"
+    return True, texte
+
+
 # ---------------------------------------------------------------- corrélation ------------------------------
 _cache_corr = {}
 

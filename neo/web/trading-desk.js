@@ -64,7 +64,11 @@
     desk_references: ["Face aux placements simples", "Le vrai juge d'un système de trading : aurait-il mieux valu ne rien faire de compliqué ? On compare le compte à trois placements passifs : garder du bitcoin, un fonds S&P 500 (SPY), et un portefeuille 60 % actions / 40 % obligations d'État américaines (IEF). Mis à jour chaque heure. Sur quelques jours, l'écart ne veut rien dire ; sur plusieurs mois, si le compte ne bat pas ces références, sa complexité ne sert à rien."],
     desk_revue: ["Revue mensuelle des réglages", "Chaque soir, Fable et Opus PROPOSENT des changements de réglages, mais ils ne sont plus appliqués tout de suite : changer les règles chaque jour, c'est s'adapter au hasard de la veille et ne jamais pouvoir mesurer quoi que ce soit. Tous les 30 jours, la revue n'applique que les changements proposés au moins 3 fois dans le mois, toujours dans le même sens (à la valeur médiane, ±30 % au plus, 3 changements au plus). Les consignes écrites, elles, restent mises à jour chaque soir."],
     desk_courtier: ["Exécution réelle (comptes de test)", "Étape 2 avant l'argent réel : les positions du desk sont reproduites toutes les 2 minutes sur de vrais courtiers, mais sur des comptes de TEST (argent fictif fourni par le courtier) : Binance démo pour les cryptos, Alpaca paper pour les actions américaines. On mesure ce que la simulation ne voit pas : le prix vraiment obtenu (en « pb », points de base : 10 pb = 0,1 % ; positif = moins bien que prévu), les ordres refusés et les actifs indisponibles. Les actions de Paris et les contrats à terme restent simulés. Aucune adresse de courtier réel n'est acceptée par le programme."],
-    desk_momentum: ["Desk momentum (sans IA)", "Chaque mois environ, on détient à parts égales les 8 actions dont la hausse sur 12 mois, sans compter le dernier mois, est la plus forte, parmi 55 grandes valeurs américaines et européennes. Le dernier mois est exclu car les actions qui viennent de bondir ont tendance à reculer un peu. 8 plutôt que 5 pour moins dépendre d'une seule action (au test 2019-2026, top 5 : +32 % par an, Sharpe 0,98 ; top 10 : Sharpe 0,88), contre 0,67 pour le S&P 500 — mais avec des reculs jusqu'à −38 %. Biais restant : ce sont les grandes valeurs d'aujourd'hui. Sans IA donc sans coût ; un ordre attend l'ouverture de sa Bourse. Le bilan du soir peut ajuster cette part (±10 points au plus par soir)."],
+    desk_garde_fou: ["Garde-fous techniques", "Ils protègent contre une panne ou un emballement du PROGRAMME (pas contre le marché, c'est le rôle du frein). Aucune ouverture si : les données de marché manquent depuis 10 min ; un prix fait un bond absurde (plus de 25 % en 15 s) ; le prix d'une crypto date de plus de 3 min ; plus de 80 ordres ont été passés dans l'heure ; un ordre dépasserait la moitié du compte. Les fermetures et les stops, eux, jouent toujours. Le bandeau rouge « le desk ne tourne plus » apparaît si la boucle du desk est bloquée depuis 2 min ; « serveur injoignable » si la page ne reçoit plus rien. Une copie du compte est faite chaque jour sur le serveur (30 jours gardés) ; recuperer-sauvegardes-desk.ps1 les rapatrie sur ton PC."],
+    desk_certitude: ["Talent ou chance ?", "Un résultat positif peut venir de la chance. Ce tableau calcule, à partir des gains et pertes de chaque jour, la probabilité que la moyenne soit vraiment positive (un test statistique classique), et combien de mois il faudrait encore, au même rythme, pour en être sûr à 95 %. Avec des gains réguliers, il faut souvent 6 à 18 mois. Tant que la probabilité est sous 80 %, aucune conclusion ferme : ni « ça marche », ni « ça ne marche pas »."],
+    desk_vol: ["Agitation du compte", "La volatilité annuelle estimée du compte entier, en tenant compte du fait que les cryptos bougent ensemble (corrélations, 60 derniers jours). Au-delà de 20 %, les desks sans IA rétrécissent d'autant. Au test sur 2020-2026, une cible plus basse (12-15 %) faisait PERDRE de l'argent (on rétrécit juste avant les rebonds) : c'est donc un coupe-circuit pour les périodes extrêmes, pas un pilote permanent."],
+    desk_reel: ["Prêt pour l'argent réel ?", "Les conditions à remplir TOUTES avant de mettre de l'argent réel, vérifiées automatiquement : assez de recul (90 jours), battre un placement simple (60/40), une perte maximale contenue, une probabilité d'avantage réel d'au moins 80 %, une exécution réelle mesurée sur les comptes de test, un frein jamais déclenché au niveau d'arrêt, et un test sur l'historique solide sur ses deux moitiés. Même « PRÊT », on commence avec une petite somme que l'on peut perdre."],
+    desk_momentum: ["Desk momentum (sans IA)", "Chaque mois environ, la MOITIÉ du desk détient à parts égales les 8 actions dont la hausse sur 12 mois, sans compter le dernier mois, est la plus forte, parmi 55 grandes valeurs américaines et européennes. Le dernier mois est exclu car les actions qui viennent de bondir ont tendance à reculer un peu. L'AUTRE MOITIÉ détient les 4 fonds indiciels (secteurs, pays, or, obligations…) les plus forts selon la même règle, seulement s'ils montent : les fonds n'ont pas le biais « grandes valeurs d'aujourd'hui » des actions (au test 2020-2026 : actions seules Sharpe 1,50 mais gonflé par ce biais, fonds 1,33, mélange 1,39). 8 plutôt que 5 pour moins dépendre d'une seule action (au test 2019-2026, top 5 : +32 % par an, Sharpe 0,98 ; top 10 : Sharpe 0,88), contre 0,67 pour le S&P 500 — mais avec des reculs jusqu'à −38 %. Biais restant : ce sont les grandes valeurs d'aujourd'hui. Sans IA donc sans coût ; un ordre attend l'ouverture de sa Bourse. Le bilan du soir peut ajuster cette part (±10 points au plus par soir)."],
     desk_desks: ["Deux desks, un compte", "Le desk CRYPTOS (24 h/24, hausse ou baisse, levier possible) et le desk BOURSE (actions et ETF en achat seul ; futures d'indices et de matières premières en achat ou en vente, sans levier) décident en parallèle, chacun avec son duo Fable + Opus, sur le même argent. Les actifs sont vérifiés en continu (gratuit) ; les IA ne sont appelées que pour une vraie occasion."],
     desk_positions: ["Positions ouvertes", "Toutes les positions des trois desks. La jauge va du stop (perte maximale prévue, à gauche) à l'objectif (à droite) ; le point = le prix actuel, le trait blanc = le prix d'entrée. Les positions du desk tendance sont regroupées : clique sur la ligne pour les voir."],
     desk_repartition: ["Où est l'argent", "La valeur du compte découpée : l'argent libre (cash), ce qui est engagé par chaque desk (mise + résultat en cours). Dessous : combien est parié à la hausse et à la baisse."],
@@ -152,6 +156,7 @@
         <div id="b-droite">
           ${bloc("b-repartition", "Où est l'argent", "desk_repartition", '<div id="b-repartition-corps"></div>')}
           ${bloc("b-climat", "Climat du marché", "desk_macro", '<div id="b-climat-corps"></div>')}
+          ${bloc("b-reel", "Prêt pour l'argent réel ?", "desk_reel", '<div id="b-reel-corps"></div>')}
           ${bloc("b-courtier", "Exécution réelle · comptes de test", "desk_courtier", '<div id="b-courtier-corps"></div>')}
           ${bloc("b-avenir", "À venir", "", '<div id="b-avenir-corps"></div>')}
         </div>
@@ -417,13 +422,23 @@
     } catch (e) { toast("Serveur injoignable : " + e.message); return null; }
   }
 
+  let horsLigneDepuis = null;
+  function horsLigne(oui) {
+    let b = document.getElementById("d-hors-ligne");
+    if (!oui) { horsLigneDepuis = null; if (b) b.remove(); return; }
+    horsLigneDepuis = horsLigneDepuis || new Date();
+    if (!b) { b = document.createElement("div"); b.id = "d-hors-ligne"; document.body.appendChild(b); }
+    b.textContent = `⛔ Serveur injoignable depuis ${horsLigneDepuis.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} : les chiffres affichés ne sont plus à jour.`;
+  }
+
   async function charger() {
     try {
       const r = await fetch("/trading/desk");
       if (r.status === 401) { location.href = "/connexion"; return; }
       if (!r.ok) throw new Error("erreur " + r.status);
       D = await r.json();
-    } catch (e) { return; }
+      horsLigne(false);
+    } catch (e) { horsLigne(true); return; }
     if (!sel || !D.pieces.some((p) => p.symbole === sel)) sel = D.focus;
     rendre();
   }
@@ -545,7 +560,10 @@
     const risque = ia.reduce((a, p) => a + risqueStop(p), 0);
     const realise = Object.values(c.par_classe).reduce((a, x) => a + (x.total || 0), 0);
     const F = D.frein || { niveau: 0 };
-    el("b-kpi").innerHTML = `${F.niveau ? `<div class="k-frein n${F.niveau}" data-aide="desk_frein">${F.niveau === 2
+    const G = D.garde_fou || {};
+    const bandeauGF = (G.battement > 120 ? `<div class="k-frein n2" data-aide="desk_garde_fou">⛔ <b>LE DESK NE TOURNE PLUS</b> depuis ${Math.round(G.battement / 60)} min : les prix et les stops ne sont plus suivis. Redémarre Néo sur le serveur.</div>` : "")
+      + (G.motif ? `<div class="k-frein n1" data-aide="desk_garde_fou">⚠ <b>GARDE-FOU</b> : ${esc(G.motif)} — aucune ouverture pour l'instant (les stops jouent toujours).</div>` : "");
+    el("b-kpi").innerHTML = bandeauGF + `${F.niveau ? `<div class="k-frein n${F.niveau}" data-aide="desk_frein">${F.niveau === 2
         ? `⛔ <b>FREIN DE SÉCURITÉ</b> : le compte a reculé de ${pct(F.recul || 0, 1)} depuis son sommet (${dollars(F.sommet, 0)}). Plus aucune ouverture ni rééquilibrage jusqu'à ton accord. <button class="d-bouton petit" id="d-frein-reprendre" type="button">Reprendre</button>`
         : `⚠ <b>FREIN DE SÉCURITÉ</b> : recul de ${pct(F.recul || 0, 1)} depuis le sommet (${dollars(F.sommet, 0)}) → toutes les mises sont divisées par deux.`}</div>` : ""}
       <div class="k grand"><small>VALEUR DU COMPTE</small><b class="${perf < 0 ? "d-baisse" : "d-hausse"}">${dollars(c.valeur)}</b>
@@ -594,15 +612,16 @@
     const latM = mo.reduce((a, p) => a + gainPos(p), 0), engM = mo.reduce((a, p) => a + p.notionnel, 0);
     const prochainM = M.t ? M.t + 28 * 86400 : 0;
     const tuileMomentum = `<div class="d-bloc b-desk momentum" style="--c:#8dffb4" data-aide="desk_momentum">
-        <div class="b-desk-tete"><i class="b-pt ${r.momentum_active && r.momentum_part > 0 ? "veille" : "pause"}"></i><b>DESK MOMENTUM</b><span class="d-gris">sans IA · actions · ${pct(r.momentum_part || 0)} du compte</span></div>
+        <div class="b-desk-tete"><i class="b-pt ${r.momentum_active && r.momentum_part > 0 ? "veille" : "pause"}"></i><b>DESK MOMENTUM</b><span class="d-gris">sans IA · actions + fonds · ${pct(r.momentum_part || 0)} du compte</span></div>
         ${(D.manques || {}).momentum ? `<div class="b-desk-etat d-baisse" title="${esc("Argent engagé par : " + D.manques.momentum.qui)}">⚠ il manque ${dollars(D.manques.momentum.manque, 0)} d'argent libre pour atteindre sa taille</div>` : ""}
         <div class="b-desk-etat">${!(r.momentum_active && r.momentum_part > 0) ? "arrêté" : M.en_cours ? "rééquilibrage en cours…"
           : (M.en_attente || []).length ? `en attente d'ouverture de Bourse : ${M.en_attente.join(", ")}`
           : M.t ? `rééquilibré le ${new Date(M.t * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} · prochain ${dans(prochainM * 1000 - Date.now() > 0 ? prochainM : Date.now() / 1000)}` : "premier rééquilibrage à l'ouverture de la Bourse"}</div>
-        <div class="b-chiffres"><div><small>positions</small><b>${mo.length}/${M.garder || 3}</b></div><div><small>en cours</small><b>${val(latM)}</b></div>
+        <div class="b-chiffres"><div><small>positions</small><b>${mo.length}/${(M.garder || 3) + (M.fonds || []).length}</b></div><div><small>en cours</small><b>${val(latM)}</b></div>
           <div><small>réalisé</small><b>${val(resM.total)}</b></div><div><small>engagé</small><b>${dollars(engM, 0)}</b></div></div>
         <div class="b-ligne"><small>Classement 12 mois</small>${(M.classement || []).slice(0, (M.garder || 3) + 2).map(([sym, x], i) => `<span class="b-cand${i < (M.garder || 3) ? " position" : ""}" data-sel="${sym}">${i + 1}. ${esc(sym)} <span class="${x >= 0 ? "d-hausse" : "d-baisse"}">${x >= 0 ? "▲" : "▼"}${Math.abs(x * 100).toFixed(0)} %</span></span>`).join("") || '<span class="d-gris">—</span>'}</div>
-        <div class="b-ligne"><small>Règle</small><span class="d-gris">les ${M.garder || 3} plus fortes sur 12 mois (hors dernier mois) parmi ${(M.classement || []).length || 55} grandes valeurs, à parts égales, revues chaque mois</span></div>
+        ${(M.classement_fonds || []).length ? `<div class="b-ligne"><small>Fonds 12 mois</small>${M.classement_fonds.slice(0, 6).map(([sym, x], i) => `<span class="b-cand${(M.fonds || []).includes(sym) ? " position" : ""}" data-sel="${sym}">${i + 1}. ${esc(sym)} <span class="${x >= 0 ? "d-hausse" : "d-baisse"}">${x >= 0 ? "▲" : "▼"}${Math.abs(x * 100).toFixed(0)} %</span></span>`).join("")}</div>` : ""}
+        <div class="b-ligne"><small>Règle</small><span class="d-gris">moitié : les ${M.garder || 3} actions les plus fortes sur 12 mois (hors dernier mois) parmi ${(M.classement || []).length || 55} grandes valeurs ; moitié : les 4 fonds indiciels les plus forts, s'ils montent ; à parts égales, revus chaque mois</span></div>
       </div>`;
     const RI = D.role_ia || { mode: "trader" }, sc = RI.mode === "surcouche";
     el("b-desks").innerHTML = tuile("crypto", "DESK CRYPTOS", sc ? "Fable + Opus · 🛡 surcouche du desk tendance" : "Fable + Opus · 24 h/24 · levier", "#ff9d6c")
@@ -617,6 +636,15 @@
     dessinerCourbe();
     rendreFace();
     rendreCourtier();
+    rendreReel();
+  }
+
+  function rendreReel() {
+    const P = D.pret_reel;
+    if (!P) return;
+    const ok = P.criteres.filter((c) => c.ok).length;
+    el("b-reel-info").innerHTML = P.pret ? '<b class="d-hausse">PRÊT</b>' : `<b class="d-baisse">PAS PRÊT</b> · ${ok}/${P.criteres.length}`;
+    el("b-reel-corps").innerHTML = `<div class="ct-liste">${P.criteres.map((c) => `<span>${c.ok ? '<b class="d-hausse">✓</b>' : '<b class="d-baisse">✗</b>'} ${esc(c.nom)} <small class="d-gris">— ${esc(c.detail)}</small></span>`).join("")}</div>`;
   }
 
   function rendreCourtier() {
@@ -640,6 +668,18 @@
 
   // ---- les IA face au desk tendance : chiffres, sens de la tendance, courbes
   const COUL_IA = "#5fd8ff";
+  function certitudeTable() {
+    const CE = D.certitude || {};
+    const noms = [["compte", "Le compte"], ["ia", "Desks IA"], ["tendance", "Tendance"], ["momentum", "Momentum"]].filter(([k]) => CE[k]);
+    const VC = D.vol_compte;
+    const agit = VC ? `<div class="f-moi" data-aide="desk_vol"><small class="d-gris">Agitation du compte :</small> <b>${(VC.vol * 100).toFixed(0)} %/an</b> <span class="d-gris">(coupe-circuit à ${(VC.cible * 100).toFixed(0)} %${VC.facteur < 1 ? ` → desks sans IA ×${VC.facteur.toFixed(2)}` : " : pas de réduction"})</span></div>` : "";
+    if (!noms.length) return agit;
+    return `<div class="d-table f-table f-ref" data-aide="desk_certitude"><div class="d-th"><span>Talent ou chance ?</span><span>Jours</span><span>Rendement / an</span><span>Probabilité d'un vrai avantage</span><span>Pour en être sûr</span></div>
+      ${noms.map(([k, nom]) => { const x = CE[k]; return `<div class="d-tr"><span>${nom}</span><span>${x.jours}</span><span class="${x.rendement_an >= 0 ? "d-hausse" : "d-baisse"}">${x.rendement_an >= 0 ? "+" : "−"}${Math.abs(x.rendement_an * 100).toFixed(1).replace(".", ",")} %</span>
+        <span><b class="${x.proba >= 0.8 ? "d-hausse" : x.proba < 0.5 ? "d-baisse" : ""}">${Math.round(x.proba * 100)} %</b></span>
+        <span>${x.proba >= 0.95 ? '<span class="d-hausse">c\'est établi</span>' : x.mois_restants != null ? `encore ~${x.mois_restants.toFixed(0)} mois` : '<span class="d-gris">aucun avantage visible</span>'}</span></div>`; }).join("")}</div>${agit}`;
+  }
+
   function referencesTable() {
     const R = D.references;
     if (!R || !R.depuis) return "";
@@ -672,6 +712,7 @@
           .map(([k, nom]) => { const x = cp.risque[k]; return `<div class="d-tr"><span>${nom}</span><span>${val(x.recul, 0)}${x.recul_pct != null ? ` <small class="d-gris">${(x.recul_pct * 100).toFixed(1)} % de sa part</small>` : ""}</span>
             <span>${x.gain_sur_recul != null ? `<b class="${x.gain_sur_recul >= 1 ? "d-hausse" : x.gain_sur_recul < 0 ? "d-baisse" : ""}">${x.gain_sur_recul.toFixed(2)}</b>` : '<span class="d-gris">—</span>'}</span>
             <span>${x.sharpe != null ? `<b class="${x.sharpe >= 1 ? "d-hausse" : x.sharpe < 0 ? "d-baisse" : ""}">${x.sharpe.toFixed(2)}</b> <small class="d-gris">${x.jours} j</small>` : `<span class="d-gris">dans ${Math.max(1, 7 - x.jours)} j</span>`}</span></div>`; }).join("")}</div>` : ""}
+      ${certitudeTable()}
       ${referencesTable()}
       ${cp.part_momentum || cp.operations.momentum?.n ? `<div class="f-moi" style="color:#8dffb4">📈 Desk momentum actions (sans IA, ${pct(cp.part_momentum)} du compte) : <b>${val(fin.momentum || 0)}</b> depuis le début${cp.confie.momentum ? ` <small class="d-gris">· ${((fin.momentum || 0) / cp.confie.momentum * 100).toFixed(2)} $ pour 100 $</small>` : ""} · ${cp.operations.momentum?.n || 0} terminée(s)</div>` : ""}
       ${cp.operations.moi?.n || D.positions.some((p) => p.manuel) ? `<div class="f-moi">🔒 Tes propres positions : <b>${val(fin.moi || 0)}</b> depuis le début · ${cp.operations.moi?.n || 0} terminée(s)</div>` : ""}
@@ -1049,7 +1090,7 @@
 
   function rendreRapport() {
     const R = (C.rapports || [])[0];
-    el("c-rapport-info").innerHTML = `${R ? `du ${new Date(R.debut * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} au ${new Date(R.t * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} · ` : ""}<button class="d-bouton petit" id="c-rapport-faire" type="button">↻ Faire le rapport maintenant</button>`;
+    el("c-rapport-info").innerHTML = `${R ? `du ${new Date(R.debut * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} au ${new Date(R.t * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} · ` : ""}<button class="d-bouton petit" id="c-rapport-faire" type="button">↻ Faire le rapport maintenant</button> <a class="d-bouton petit" href="/trading/desk/export/fiscal?annee=${new Date().getFullYear()}" download title="Toutes les opérations closes de l'année, au format tableur, classées comme pour la déclaration d'impôts">⬇ Export impôts ${new Date().getFullYear()}</a>`;
     if (!R) { el("c-rapport-corps").innerHTML = '<div class="d-vide">Premier rapport lundi vers 1 h 30 (heure de Paris), ou maintenant avec le bouton.</div>'; return; }
     const ordre = ["ia", "tendance", "momentum", "moi"].filter((k) => R.desks[k] && (k !== "moi" || R.desks[k].ouvertes || R.desks[k].operations));
     const c = R.cout, evol = R.valeur_debut ? R.valeur - R.valeur_debut : null;

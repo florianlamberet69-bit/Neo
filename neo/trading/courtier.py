@@ -32,6 +32,8 @@ ADRESSES_TEST = {"binance": ("https://demo-fapi.binance.com", "https://testnet.b
                  "alpaca": ("https://paper-api.alpaca.markets",)}
 TOUTES_LES = 120                 # s entre deux alignements
 TOLERANCE = 10.0                 # $ : en dessous, un écart de position n'est pas corrigé (bruit d'arrondi)
+LIMITE = 0.003                   # ordres à prix limite 0,3 % au-delà du prix : exécutés tout de suite en temps normal,
+                                 # mais jamais à un prix absurde si le carnet d'ordres est vide (protection)
 NOMS = {"binance": "Binance (démo, cryptos)", "alpaca": "Alpaca (paper, actions US)"}
 
 _verrou = threading.RLock()
@@ -137,6 +139,7 @@ def _regles_binance():
         f = {x["filterType"]: x for x in s["filters"]}
         lot = f.get("MARKET_LOT_SIZE") or f.get("LOT_SIZE") or {}
         regles[s["symbol"]] = {"pas": float(lot.get("stepSize", 0.001)), "min": float(lot.get("minQty", 0)),
+                               "tick": float((f.get("PRICE_FILTER") or {}).get("tickSize", 0.01)),
                                "notionnel_min": float((f.get("MIN_NOTIONAL") or {}).get("notional", 5))}
     _cache["binance_regles"] = (time.time(), regles)
     return regles
@@ -211,13 +214,19 @@ def _aligner_binance(voulu, prix, compte):
         if not reduit and abs(d) * px < rg["notionnel_min"]:
             ecarts.append({"symbole": sym, "voulu": a, "tenu": b, "raison": f"sous le minimum du courtier ({rg['notionnel_min']:.0f} $)"})
             continue
-        p = {"symbol": sym, "side": "BUY" if d > 0 else "SELL", "type": "MARKET",
+        limite = math.floor(px * (1 + LIMITE) / rg["tick"]) * rg["tick"] if d > 0 else math.ceil(px * (1 - LIMITE) / rg["tick"]) * rg["tick"]
+        p = {"symbol": sym, "side": "BUY" if d > 0 else "SELL", "type": "LIMIT", "timeInForce": "IOC",
+             "price": f"{limite:.10f}".rstrip("0").rstrip("."),
              "quantity": f"{abs(d):.8f}".rstrip("0").rstrip("."), "newOrderRespType": "RESULT"}
         if reduit:
             p["reduceOnly"] = "true"
         try:
             r = _binance("POST", "/fapi/v1/order", p)
-            _noter("binance", sym, "achat" if d > 0 else "vente", abs(d), float(r.get("avgPrice") or 0) or None, px, r.get("orderId"))
+            fait = float(r.get("executedQty") or 0)
+            if fait:
+                _noter("binance", sym, "achat" if d > 0 else "vente", fait, float(r.get("avgPrice") or 0) or None, px, r.get("orderId"))
+            else:
+                ecarts.append({"symbole": sym, "voulu": a, "tenu": b, "raison": "non exécuté au prix limite (marché trop mobile) : nouvel essai dans 2 min"})
         except ErreurCourtier as e:
             ecarts.append({"symbole": sym, "voulu": a, "tenu": b, "raison": "ordre refusé : " + str(e)[:160]})
     try:
@@ -250,7 +259,7 @@ def _aligner_alpaca(voulu, prix, compte):
             pass
     for sym in sorted(set(voulu) | {s for s, q in pos.items() if q}):
         px = prix.get(sym)
-        if not px or not extras.ouvert(sym)[0]:
+        if not px or not extras.ouvert_calme(sym)[0]:
             continue
         info = _actif_alpaca(sym)
         a, b = voulu.get(sym, 0.0), pos.get(sym, 0.0)
@@ -267,8 +276,10 @@ def _aligner_alpaca(voulu, prix, compte):
             ecarts.append({"symbole": sym, "voulu": a, "tenu": b, "raison": "vente à découvert impossible chez ce courtier"})
             continue
         try:
+            lim = px * (1 + LIMITE) if d > 0 else px * (1 - LIMITE)
             o = _alpaca("POST", "/v2/orders", {"symbol": sym, "qty": str(abs(d)), "side": "buy" if d > 0 else "sell",
-                                               "type": "market", "time_in_force": "day"})
+                                               "type": "limit", "limit_price": f"{lim:.2f}" if lim >= 1 else f"{lim:.4f}",
+                                               "time_in_force": "day"})
             _noter("alpaca", sym, "achat" if d > 0 else "vente", abs(d),
                    float(o["filled_avg_price"]) if o.get("filled_avg_price") else None, px, o.get("id"))
         except ErreurCourtier as e:
