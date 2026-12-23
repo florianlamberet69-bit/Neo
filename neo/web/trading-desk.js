@@ -67,7 +67,10 @@
     desk_garde_fou: ["Garde-fous techniques", "Ils protègent contre une panne ou un emballement du PROGRAMME (pas contre le marché, c'est le rôle du frein). Aucune ouverture si : les données de marché manquent depuis 10 min ; un prix fait un bond absurde (plus de 25 % en 15 s) ; le prix d'une crypto date de plus de 3 min ; plus de 80 ordres ont été passés dans l'heure ; un ordre dépasserait la moitié du compte. Les fermetures et les stops, eux, jouent toujours. Le bandeau rouge « le desk ne tourne plus » apparaît si la boucle du desk est bloquée depuis 2 min ; « serveur injoignable » si la page ne reçoit plus rien. Une copie du compte est faite chaque jour sur le serveur (30 jours gardés) ; recuperer-sauvegardes-desk.ps1 les rapatrie sur ton PC."],
     desk_certitude: ["Talent ou chance ?", "Un résultat positif peut venir de la chance. Ce tableau calcule, à partir des gains et pertes de chaque jour, la probabilité que la moyenne soit vraiment positive (un test statistique classique), et combien de mois il faudrait encore, au même rythme, pour en être sûr à 95 %. Avec des gains réguliers, il faut souvent 6 à 18 mois. Tant que la probabilité est sous 80 %, aucune conclusion ferme : ni « ça marche », ni « ça ne marche pas »."],
     desk_vol: ["Agitation du compte", "La volatilité annuelle estimée du compte entier, en tenant compte du fait que les cryptos bougent ensemble (corrélations, 60 derniers jours). Au-delà de 20 %, les desks sans IA rétrécissent d'autant. Au test sur 2020-2026, une cible plus basse (12-15 %) faisait PERDRE de l'argent (on rétrécit juste avant les rebonds) : c'est donc un coupe-circuit pour les périodes extrêmes, pas un pilote permanent."],
-    desk_reel: ["Prêt pour l'argent réel ?", "Les conditions à remplir TOUTES avant de mettre de l'argent réel, vérifiées automatiquement : assez de recul (90 jours), battre un placement simple (60/40), une perte maximale contenue, une probabilité d'avantage réel d'au moins 80 %, une exécution réelle mesurée sur les comptes de test, un frein jamais déclenché au niveau d'arrêt, et un test sur l'historique solide sur ses deux moitiés. Même « PRÊT », on commence avec une petite somme que l'on peut perdre."],
+    desk_reel: ["Prêt pour l'argent réel ?", "Les conditions à remplir TOUTES avant de mettre de l'argent réel, vérifiées automatiquement : assez de recul (90 jours), battre un placement simple (60/40), une perte maximale contenue, une probabilité d'avantage réel d'au moins 80 %, une exécution réelle mesurée sur les comptes de test, un frein jamais déclenché au niveau d'arrêt, et un test sur l'historique solide sur ses deux moitiés et qui reste probable à 95 % même en tenant compte du nombre de variantes essayées (plus on essaie de variantes sur les mêmes données, plus la meilleure est flatteuse par hasard). Même « PRÊT », on commence avec une petite somme que l'on peut perdre."],
+    desk_tresorerie: ["Trésorerie", "Une bonne partie du compte n'est pas investie (la part des IA attend des occasions, les desks sans IA n'utilisent que leur part). Chez un vrai courtier, cet argent est placé dans un fonds monétaire et rapporte le taux des bons du Trésor américains à 3 mois (≈ 4 %/an fin 2026). La simulation le compte désormais, au taux réel du jour. Au test 2020-2026 : +3,6 points par an. Seul l'argent vraiment libre rapporte (pas les marges engagées, pas l'argent des ventes à découvert)."],
+    desk_euros: ["Le compte en euros", "Le desk compte en dollars, mais toi tu vis en euros. Ici : la valeur du compte convertie au cours du jour, ton gain en euros, et la part de ce gain (ou de cette perte) qui vient SEULEMENT de la variation du dollar face à l'euro depuis le départ. Si le dollar baisse de 10 %, un compte qui gagne 5 % en dollars perd de l'argent en euros. En réel, ce risque peut se couvrir ; ici, il est d'abord mesuré."],
+    desk_ventes: ["Paris à la baisse du desk tendance", "Le desk tendance vend à découvert les cryptos en baisse. Pour un particulier en France, ces contrats (« perpétuels ») sont souvent interdits ou restreints selon la plateforme : si c'est le cas, décoche — le desk ne tiendra que les cryptos en hausse (au test 2020-2026, c'est aussi bon : Sharpe 1,79 contre 1,68, mais −7,7 % en 2022, année de baisse, contre +2,8 %)."],
     desk_momentum: ["Desk momentum (sans IA)", "Chaque mois environ, la MOITIÉ du desk détient à parts égales les 8 actions dont la hausse sur 12 mois, sans compter le dernier mois, est la plus forte, parmi 55 grandes valeurs américaines et européennes. Le dernier mois est exclu car les actions qui viennent de bondir ont tendance à reculer un peu. L'AUTRE MOITIÉ détient les 4 fonds indiciels (secteurs, pays, or, obligations…) les plus forts selon la même règle, seulement s'ils montent : les fonds n'ont pas le biais « grandes valeurs d'aujourd'hui » des actions (au test 2020-2026 : actions seules Sharpe 1,50 mais gonflé par ce biais, fonds 1,33, mélange 1,39). 8 plutôt que 5 pour moins dépendre d'une seule action (au test 2019-2026, top 5 : +32 % par an, Sharpe 0,98 ; top 10 : Sharpe 0,88), contre 0,67 pour le S&P 500 — mais avec des reculs jusqu'à −38 %. Biais restant : ce sont les grandes valeurs d'aujourd'hui. Sans IA donc sans coût ; un ordre attend l'ouverture de sa Bourse. Le bilan du soir peut ajuster cette part (±10 points au plus par soir)."],
     desk_desks: ["Deux desks, un compte", "Le desk CRYPTOS (24 h/24, hausse ou baisse, levier possible) et le desk BOURSE (actions et ETF en achat seul ; futures d'indices et de matières premières en achat ou en vente, sans levier) décident en parallèle, chacun avec son duo Fable + Opus, sur le même argent. Les actifs sont vérifiés en continu (gratuit) ; les IA ne sont appelées que pour une vraie occasion."],
     desk_positions: ["Positions ouvertes", "Toutes les positions des trois desks. La jauge va du stop (perte maximale prévue, à gauche) à l'objectif (à droite) ; le point = le prix actuel, le trait blanc = le prix d'entrée. Les positions du desk tendance sont regroupées : clique sur la ligne pour les voir."],
@@ -242,6 +245,8 @@
           <label class="large" data-aide="desk_role">Rôle des IA<select id="d-role"><option value="auto">automatique : surcouche si, après 60 jours, elles font nettement moins bien que les desks sans IA</option><option value="trader">elles ouvrent leurs propres opérations</option><option value="surcouche">surcouche : elles protègent seulement les desks sans IA</option></select></label>
           <label class="case"><input type="checkbox" data-c="tri_haiku"> Haiku trie avant d'appeler Fable (économise)</label>
           <label class="case"><input type="checkbox" data-c="execution_test"> Reproduire sur les comptes de test (Binance démo, Alpaca paper)</label>
+          <label class="case" data-aide="desk_tresorerie"><input type="checkbox" data-c="tresorerie"> L'argent qui dort rapporte le taux monétaire</label>
+          <label class="case" data-aide="desk_ventes"><input type="checkbox" data-c="tendance_ventes"> Desk tendance : paris à la baisse permis</label>
           <label class="case"><input type="checkbox" data-c="veille_web"> Chercher les actualités sur le web (Sonnet)</label>
           <label class="large">Actions suivies (symboles Yahoo, séparés par des virgules — ex. AAPL, MC.PA)<input type="text" id="d-actions"></label>
           <label class="large">ETF suivis (achat seul — ex. SPY, QQQ, GLD)<input type="text" id="d-etf"></label>
@@ -567,7 +572,8 @@
         ? `⛔ <b>FREIN DE SÉCURITÉ</b> : le compte a reculé de ${pct(F.recul || 0, 1)} depuis son sommet (${dollars(F.sommet, 0)}). Plus aucune ouverture ni rééquilibrage jusqu'à ton accord. <button class="d-bouton petit" id="d-frein-reprendre" type="button">Reprendre</button>`
         : `⚠ <b>FREIN DE SÉCURITÉ</b> : recul de ${pct(F.recul || 0, 1)} depuis le sommet (${dollars(F.sommet, 0)}) → toutes les mises sont divisées par deux.`}</div>` : ""}
       <div class="k grand"><small>VALEUR DU COMPTE</small><b class="${perf < 0 ? "d-baisse" : "d-hausse"}">${dollars(c.valeur)}</b>
-        <span>${val(perf, 2)} (${(perf / c.depart * 100).toFixed(2)} %) depuis le départ (${dollars(c.depart, 0)})</span></div>
+        <span>${val(perf, 2)} (${(perf / c.depart * 100).toFixed(2)} %) depuis le départ (${dollars(c.depart, 0)})</span>
+        ${D.euros ? `<span data-aide="desk_euros">≈ ${Math.round(D.euros.valeur).toLocaleString("fr-FR")} € · <span class="${D.euros.gain >= 0 ? "d-hausse" : "d-baisse"}">${D.euros.gain >= 0 ? "+" : "−"}${Math.abs(Math.round(D.euros.gain)).toLocaleString("fr-FR")} €</span> <small class="d-gris">dont dollar ${D.euros.effet_dollar >= 0 ? "+" : "−"}${Math.abs(Math.round(D.euros.effet_dollar)).toLocaleString("fr-FR")} €</small></span>` : ""}</div>
       <div class="k"><small>AUJOURD'HUI</small><b class="${jour >= 0 ? "d-hausse" : "d-baisse"}">${signe(jour)}</b><span>${(jour / (c.valeur - jour) * 100).toFixed(2)} % depuis minuit</span></div>
       <div class="k"><small>EN COURS</small><b class="${c.ouvert >= 0 ? "d-hausse" : "d-baisse"}">${signe(c.ouvert)}</b><span>${P.length} position${P.length > 1 ? "s" : ""} · cash ${pct(c.cash / c.valeur)}</span></div>
       <div class="k" data-aide="desk_exposition"><small>EXPOSITION</small><b><span class="d-hausse">▲${dollars(hausse, 0)}</span> <span class="d-baisse">▼${dollars(baisse, 0)}</span></b>
@@ -610,18 +616,18 @@
       </div>`;
     const M = D.momentum || {}, resM = c.par_classe.momentum || { total: 0 };
     const latM = mo.reduce((a, p) => a + gainPos(p), 0), engM = mo.reduce((a, p) => a + p.notionnel, 0);
-    const prochainM = M.t ? M.t + 28 * 86400 : 0;
+    const prochainM = M.prochain || (M.t ? M.t + 28 * 86400 : 0);
     const tuileMomentum = `<div class="d-bloc b-desk momentum" style="--c:#8dffb4" data-aide="desk_momentum">
         <div class="b-desk-tete"><i class="b-pt ${r.momentum_active && r.momentum_part > 0 ? "veille" : "pause"}"></i><b>DESK MOMENTUM</b><span class="d-gris">sans IA · actions + fonds · ${pct(r.momentum_part || 0)} du compte</span></div>
         ${(D.manques || {}).momentum ? `<div class="b-desk-etat d-baisse" title="${esc("Argent engagé par : " + D.manques.momentum.qui)}">⚠ il manque ${dollars(D.manques.momentum.manque, 0)} d'argent libre pour atteindre sa taille</div>` : ""}
         <div class="b-desk-etat">${!(r.momentum_active && r.momentum_part > 0) ? "arrêté" : M.en_cours ? "rééquilibrage en cours…"
           : (M.en_attente || []).length ? `en attente d'ouverture de Bourse : ${M.en_attente.join(", ")}`
           : M.t ? `rééquilibré le ${new Date(M.t * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} · prochain ${dans(prochainM * 1000 - Date.now() > 0 ? prochainM : Date.now() / 1000)}` : "premier rééquilibrage à l'ouverture de la Bourse"}</div>
-        <div class="b-chiffres"><div><small>positions</small><b>${mo.length}/${(M.garder || 3) + (M.fonds || []).length}</b></div><div><small>en cours</small><b>${val(latM)}</b></div>
+        <div class="b-chiffres"><div><small>positions</small><b>${new Set(mo.map((p) => p.symbole)).size}/${(M.garder || 3) + (M.fonds || []).length}</b></div><div><small>en cours</small><b>${val(latM)}</b></div>
           <div><small>réalisé</small><b>${val(resM.total)}</b></div><div><small>engagé</small><b>${dollars(engM, 0)}</b></div></div>
         <div class="b-ligne"><small>Classement 12 mois</small>${(M.classement || []).slice(0, (M.garder || 3) + 2).map(([sym, x], i) => `<span class="b-cand${i < (M.garder || 3) ? " position" : ""}" data-sel="${sym}">${i + 1}. ${esc(sym)} <span class="${x >= 0 ? "d-hausse" : "d-baisse"}">${x >= 0 ? "▲" : "▼"}${Math.abs(x * 100).toFixed(0)} %</span></span>`).join("") || '<span class="d-gris">—</span>'}</div>
         ${(M.classement_fonds || []).length ? `<div class="b-ligne"><small>Fonds 12 mois</small>${M.classement_fonds.slice(0, 6).map(([sym, x], i) => `<span class="b-cand${(M.fonds || []).includes(sym) ? " position" : ""}" data-sel="${sym}">${i + 1}. ${esc(sym)} <span class="${x >= 0 ? "d-hausse" : "d-baisse"}">${x >= 0 ? "▲" : "▼"}${Math.abs(x * 100).toFixed(0)} %</span></span>`).join("")}</div>` : ""}
-        <div class="b-ligne"><small>Règle</small><span class="d-gris">moitié : les ${M.garder || 3} actions les plus fortes sur 12 mois (hors dernier mois) parmi ${(M.classement || []).length || 55} grandes valeurs ; moitié : les 4 fonds indiciels les plus forts, s'ils montent ; à parts égales, revus chaque mois</span></div>
+        <div class="b-ligne"><small>Règle</small><span class="d-gris">moitié : les ${M.garder || 3} actions les plus fortes sur 12 mois (hors dernier mois) parmi ${(M.classement || []).length || 55} grandes valeurs ; moitié : les 4 fonds indiciels les plus forts, s'ils montent ; à parts égales ; en 4 tranches revues chacune toutes les 4 semaines (une par semaine)</span></div>
       </div>`;
     const RI = D.role_ia || { mode: "trader" }, sc = RI.mode === "surcouche";
     el("b-desks").innerHTML = tuile("crypto", "DESK CRYPTOS", sc ? "Fable + Opus · 🛡 surcouche du desk tendance" : "Fable + Opus · 24 h/24 · levier", "#ff9d6c")
@@ -715,6 +721,7 @@
       ${certitudeTable()}
       ${referencesTable()}
       ${cp.part_momentum || cp.operations.momentum?.n ? `<div class="f-moi" style="color:#8dffb4">📈 Desk momentum actions (sans IA, ${pct(cp.part_momentum)} du compte) : <b>${val(fin.momentum || 0)}</b> depuis le début${cp.confie.momentum ? ` <small class="d-gris">· ${((fin.momentum || 0) / cp.confie.momentum * 100).toFixed(2)} $ pour 100 $</small>` : ""} · ${cp.operations.momentum?.n || 0} terminée(s)</div>` : ""}
+      ${D.tresorerie && D.tresorerie.gain ? `<div class="f-moi" style="color:#9fd3ff" data-aide="desk_tresorerie">🏦 Trésorerie : <b>${val(D.tresorerie.gain, 2)}</b> d'intérêts sur l'argent qui dort${D.tresorerie.taux ? ` <small class="d-gris">(taux monétaire ${D.tresorerie.taux.toFixed(2).replace(".", ",")} %/an)</small>` : ""}</div>` : ""}
       ${cp.operations.moi?.n || D.positions.some((p) => p.manuel) ? `<div class="f-moi">🔒 Tes propres positions : <b>${val(fin.moi || 0)}</b> depuis le début · ${cp.operations.moi?.n || 0} terminée(s)</div>` : ""}
       <div class="f-bas"><div class="f-sens-titre" title="Opérations crypto des IA, selon la tendance des ${cp.jours} jours au moment d'ouvrir">Les IA et la tendance ${cp.jours} j</div>
         ${sens("avec", "dans le sens")}${sens("contre", "contre elle")}
@@ -751,7 +758,21 @@
   }
 
   let tendanceOuverte = false;
+  // le momentum est tenu en 4 tranches : une seule ligne par action à l'écran
+  function fusionMomentum(liste) {
+    const out = [], par = {};
+    liste.forEach((p) => {
+      if (!p.momentum) { out.push(p); return; }
+      const q = par[p.symbole];
+      if (!q) { par[p.symbole] = { ...p, _u: p.notionnel / p.entree, _n: 1 }; out.push(par[p.symbole]); return; }
+      q._u += p.notionnel / p.entree; q.notionnel += p.notionnel; q.marge += p.marge; q._n += 1;
+      q.entree = q.notionnel / q._u; q.ouvert_le = Math.min(q.ouvert_le, p.ouvert_le);
+    });
+    return out;
+  }
+
   function rendrePositions(ia, td) {
+    ia = fusionMomentum(ia);
     const ligne = (p) => {
       const g = gainPos(p), px = p.prix || p.entree;
       const v = (x) => p.sens === "long" ? (x - p.sl) / ((p.tp - p.sl) || 1) : (p.sl - x) / ((p.sl - p.tp) || 1);
@@ -1092,7 +1113,7 @@
     const R = (C.rapports || [])[0];
     el("c-rapport-info").innerHTML = `${R ? `du ${new Date(R.debut * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} au ${new Date(R.t * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} · ` : ""}<button class="d-bouton petit" id="c-rapport-faire" type="button">↻ Faire le rapport maintenant</button> <a class="d-bouton petit" href="/trading/desk/export/fiscal?annee=${new Date().getFullYear()}" download title="Toutes les opérations closes de l'année, au format tableur, classées comme pour la déclaration d'impôts">⬇ Export impôts ${new Date().getFullYear()}</a>`;
     if (!R) { el("c-rapport-corps").innerHTML = '<div class="d-vide">Premier rapport lundi vers 1 h 30 (heure de Paris), ou maintenant avec le bouton.</div>'; return; }
-    const ordre = ["ia", "tendance", "momentum", "moi"].filter((k) => R.desks[k] && (k !== "moi" || R.desks[k].ouvertes || R.desks[k].operations));
+    const ordre = ["ia", "tendance", "momentum", "tresorerie", "moi"].filter((k) => R.desks[k] && (k !== "moi" || R.desks[k].ouvertes || R.desks[k].operations));
     const c = R.cout, evol = R.valeur_debut ? R.valeur - R.valeur_debut : null;
     const op = (x) => `${x.symbole} ${x.sens === "long" ? "▲" : "▼"} <b class="${x.gain >= 0 ? "d-hausse" : "d-baisse"}">${signe(x.gain)}</b> <span class="d-gris">${esc(x.famille)}</span>`;
     el("c-rapport-corps").innerHTML = `

@@ -130,6 +130,47 @@ find /var/backups/neo -name 'neo-*.tar.gz' -mtime +14 -delete
 EOF
 chmod 755 /etc/cron.daily/neo-sauvegarde
 
+etape "Sécurité : SSH par clé seulement, blocage des attaques répétées, mises à jour de sécurité automatiques"
+apt-get install -y -q fail2ban unattended-upgrades >/dev/null
+systemctl enable --now fail2ban >/dev/null 2>&1 || true
+systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
+if [ -s /root/.ssh/authorized_keys ]; then
+  # « 01- » : sshd garde la PREMIÈRE valeur lue, ce fichier passe donc avant les autres
+  printf 'PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+' > /etc/ssh/sshd_config.d/01-neo.conf
+  if sshd -t; then
+    systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
+    echo "SSH : connexion par clé uniquement."
+  else
+    rm -f /etc/ssh/sshd_config.d/01-neo.conf
+    echo "⚠ Réglage SSH refusé par sshd -t : laissé tel quel."
+  fi
+else
+  echo "⚠ Aucune clé SSH pour root : la connexion par mot de passe reste permise (sinon tu serais bloqué)."
+fi
+
+etape "Chien de garde : redémarre Néo si le desk de trading est figé depuis plus de 5 minutes"
+cat > /usr/local/bin/neo-surveillance <<'EOS'
+#!/bin/sh
+# Le desk écrit data/battement toutes les 15 s. S'il ne l'a pas fait depuis 5 min alors que le service tourne
+# depuis plus de 5 min, la boucle est bloquée : on redémarre (les positions sont rechargées depuis desk.json).
+F=/opt/neo/data/battement
+systemctl is-active --quiet neo || exit 0
+[ -f "$F" ] || exit 0
+maintenant=$(date +%s)
+age=$(( maintenant - $(stat -c %Y "$F") ))
+debut=$(date -d "$(systemctl show neo -p ActiveEnterTimestamp --value)" +%s 2>/dev/null || echo "$maintenant")
+if [ "$age" -gt 300 ] && [ $(( maintenant - debut )) -gt 300 ]; then
+  logger -t neo-surveillance "desk figé depuis ${age} s : redémarrage de Néo"
+  systemctl restart neo
+fi
+EOS
+chmod 755 /usr/local/bin/neo-surveillance
+echo '*/2 * * * * root /usr/local/bin/neo-surveillance' > /etc/cron.d/neo-surveillance
+chmod 644 /etc/cron.d/neo-surveillance
+
 etape "Mot de passe"
 if sudo -u neo -H bash -c "cd $DOSSIER && .venv/bin/python -c 'from neo import acces; exit(0 if acces.mot_de_passe_defini() else 1)'"; then
   echo "Le mot de passe de ton PC a été repris (data/acces.json)."

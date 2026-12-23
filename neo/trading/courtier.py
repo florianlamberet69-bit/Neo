@@ -32,6 +32,7 @@ ADRESSES_TEST = {"binance": ("https://demo-fapi.binance.com", "https://testnet.b
                  "alpaca": ("https://paper-api.alpaca.markets",)}
 TOUTES_LES = 120                 # s entre deux alignements
 TOLERANCE = 10.0                 # $ : en dessous, un écart de position n'est pas corrigé (bruit d'arrondi)
+STOP_SECOURS = 0.25             # stop « catastrophe » posé CHEZ le courtier : protège même si notre serveur est en panne
 LIMITE = 0.003                   # ordres à prix limite 0,3 % au-delà du prix : exécutés tout de suite en temps normal,
                                  # mais jamais à un prix absurde si le carnet d'ordres est vide (protection)
 NOMS = {"binance": "Binance (démo, cryptos)", "alpaca": "Alpaca (paper, actions US)"}
@@ -230,12 +231,41 @@ def _aligner_binance(voulu, prix, compte):
         except ErreurCourtier as e:
             ecarts.append({"symbole": sym, "voulu": a, "tenu": b, "raison": "ordre refusé : " + str(e)[:160]})
     try:
+        _stops_binance(regles, ecarts)
+    except ErreurCourtier as e:
+        ecarts.append({"symbole": "—", "voulu": 0, "tenu": 0, "raison": "stops de secours : " + str(e)[:160]})
+    try:
         c = _binance("GET", "/fapi/v2/account")
         compte.update(valeur=round(float(c["totalMarginBalance"]), 2), cash=round(float(c["availableBalance"]), 2),
                       latent=round(float(c["totalUnrealizedProfit"]), 2))
     except (ErreurCourtier, KeyError, ValueError):
         pass
     return ecarts
+
+
+def _stops_binance(regles, ecarts):
+    """Un stop de secours par position nette, chez Binance (ordre STOP_MARKET « fermer la position »), à 25 % du prix :
+    si notre serveur tombe un week-end, une chute brutale ne peut pas tout emporter. Repositionné si le prix a bougé."""
+    pos = {p["symbol"]: (float(p["positionAmt"]), float(p.get("markPrice") or 0)) for p in _binance("GET", "/fapi/v2/positionRisk")}
+    ordres = [o for o in _binance("GET", "/fapi/v1/openOrders") if o.get("type") == "STOP_MARKET" and o.get("closePosition")]
+    for o in ordres:                                    # stops devenus inutiles ou mal placés : on les retire
+        q, mark = pos.get(o["symbol"], (0.0, 0.0))
+        voulu = mark * (1 - STOP_SECOURS) if q > 0 else mark * (1 + STOP_SECOURS)
+        bon_cote = (q > 0 and o["side"] == "SELL") or (q < 0 and o["side"] == "BUY")
+        if not q or not bon_cote or abs(float(o["stopPrice"]) / voulu - 1) > 0.05:
+            _binance("DELETE", "/fapi/v1/order", {"symbol": o["symbol"], "orderId": o["orderId"]})
+            ordres = [x for x in ordres if x is not o]
+    for sym, (q, mark) in pos.items():
+        if not q or not mark or any(o["symbol"] == sym for o in ordres) or sym not in regles:
+            continue
+        tick = regles[sym]["tick"]
+        stop = math.floor(mark * (1 - STOP_SECOURS) / tick) * tick if q > 0 else math.ceil(mark * (1 + STOP_SECOURS) / tick) * tick
+        try:
+            _binance("POST", "/fapi/v1/order", {"symbol": sym, "side": "SELL" if q > 0 else "BUY", "type": "STOP_MARKET",
+                                                "stopPrice": f"{stop:.10f}".rstrip("0").rstrip("."), "closePosition": "true",
+                                                "workingType": "MARK_PRICE"})
+        except ErreurCourtier as e:
+            ecarts.append({"symbole": sym, "voulu": q, "tenu": q, "raison": "stop de secours refusé : " + str(e)[:120]})
 
 
 def _aligner_alpaca(voulu, prix, compte):

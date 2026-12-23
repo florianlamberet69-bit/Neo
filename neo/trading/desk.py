@@ -114,7 +114,9 @@ REGLAGES = {
     "tendance_part": 0.3,    # part du compte confiée au desk tendance
     "conseil_actif": True,   # bilan du soir : Fable et Opus analysent leur journée
     "conseil_modifie": True, # ... et peuvent modifier les réglages (dans des limites étroites, annulable)
-    "execution_test": True,  # reproduire les positions sur les comptes de TEST Binance / Alpaca (si les clés sont dans .env)
+    "execution_test": True,
+    "tresorerie": True,      # l'argent qui dort rapporte le taux monétaire (comme un fonds monétaire chez un courtier)
+    "tendance_ventes": True,  # le desk tendance peut parier à la baisse (False : hausse seulement, si c'est interdit en réel)  # reproduire les positions sur les comptes de TEST Binance / Alpaca (si les clés sont dans .env)
     "budget_jour": 1.0,      # $ d'appels aux IA par jour (décisions, veille, leçons, bilan), étalés sur la journée
     "tri_haiku": True,       # Haiku trie les candidats avant d'appeler Fable (≈ 0,01 $ au lieu de ≈ 0,25 $)
     "momentum_active": True, # desk MOMENTUM : les 3 actions les plus fortes sur 12 mois (hors dernier mois), chaque mois
@@ -157,6 +159,8 @@ FONDS_MOMENTUM = ["SPY", "QQQ", "IWM", "EFA", "EEM", "XLK", "XLF", "XLE", "XLV",
                   "EWJ", "EWG", "EWU", "EWQ", "EWZ", "FXI", "INDA", "EWC", "EWA", "EWY", "EWT", "GLD", "SLV", "DBC", "TLT",
                   "IEF", "LQD", "HYG", "VNQ"]
 FONDS_GARDER = 4
+MOMENTUM_TRANCHES = 4                     # 4 sous-portefeuilles décalés d'une semaine : moins dépendant du jour choisi
+TAUX_MONETAIRE = "^IRX"                   # taux des bons du Trésor US à 3 mois (Yahoo), en %/an
 FONDS_PART = 0.5                          # part du budget momentum confiée aux fonds
 UNIVERS_MOMENTUM = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "AMD", "JPM", "V", "MA", "UNH", "JNJ",
                     "XOM", "CVX", "PG", "KO", "PEP", "WMT", "COST", "HD", "LLY", "MRK", "ABBV", "ORCL", "CRM", "ADBE",
@@ -253,7 +257,7 @@ def _neuf(capital=None):
             "apprentissage": {"crypto": {}, "action": {}}, "ombres": [], "ombres_closes": [], "lecons": [], "veille": {}, "vus": {},
             "journal": [], "bilans": [], "consignes": [], "bilan_jour": "", "tendance": {"jour": "", "t": 0, "cibles": {}}, "macro": {"t": 0, "liste": []},
             "cumul": _cumul_vide(), "courbe_desks": [[int(time.time()), 0.0, 0.0]], "tendance_fond_rempli": True,
-            "version": 7}
+            "version": 8}
 
 
 def charger():
@@ -305,6 +309,9 @@ def charger():
                                 fa.write(json.dumps(x, ensure_ascii=False) + "\n")
                     _etat.setdefault("courbe_jour", [])
                     _etat["version"] = 7
+                if version < 8:                  # momentum en 4 tranches : chaque position actuelle coupée en 4 (sans frais)
+                    _migrer_tranches(_etat)
+                    _etat["version"] = 8
             except (OSError, ValueError):
                 _etat = _neuf()
         return _etat
@@ -1045,6 +1052,7 @@ def suivre_positions(avec_actions=False):
         if time.time() - etat["courbe"][-1][0] >= 60:
             etat["courbe"].append([int(time.time()), round(v, 2)])
             del etat["courbe"][:-3000]
+        _interets(etat)
         jour = time.strftime("%Y-%m-%d", time.gmtime())
         cj = etat.setdefault("courbe_jour", [])
         if not cj or cj[-1][0] != jour:
@@ -1891,14 +1899,22 @@ def _macro_texte(etat):
 # Ces fonctions ne lisent ni l'heure, ni le réseau, ni l'état : le banc d'essai (banc_desk.py) les rejoue telles quelles
 # sur l'historique. Toute règle de taille ou de choix doit passer par elles.
 
-def poids_tendance(c, n=None):
-    """c : clôtures journalières CLOSES d'une crypto (la plus récente à la fin) → tendance, volatilité, poids visé."""
+def poids_tendance(c, n=None, ventes=True):
+    """c : clôtures journalières CLOSES d'une crypto (la plus récente à la fin) → tendance, volatilité, poids visé.
+    ventes=False : desk « à la hausse seulement » (quand la vente à découvert n'est pas permise) — poids nul en baisse."""
     n = n or len(CRYPTOS)
     tend = math.log(c[-1] / c[-1 - TENDANCE_JOURS])
     r = [math.log(c[i] / c[i - 1]) for i in range(len(c) - 30, len(c))]
     vol = (statistics.pstdev(r) or 0.02) * math.sqrt(365)
     poids = (1 if tend > 0 else -1) * min(0.5, TENDANCE_VOL_CIBLE / vol / n)
+    if not ventes:
+        poids = max(0.0, poids)
     return {"tendance": round(tend, 4), "vol": round(vol, 3), "poids": round(poids, 4)}
+
+
+def interet_jour(cash, taux_pct):
+    """Intérêts d'une journée sur l'argent qui dort, placé au taux des bons du Trésor à 3 mois (en %/an)."""
+    return cash * max(0.0, taux_pct) / 100 / 365 if cash > 0 else 0.0
 
 
 def score_momentum(c):
@@ -1970,7 +1986,7 @@ def _facteur_expo_crypto(etat, cibles, budget):
     return facteur_expo(autres, sum(c["poids"] * budget for c in cibles.values()), valeur(etat))
 
 
-def _cibles_tendance():
+def _cibles_tendance(ventes=True):
     """Pour chaque crypto : tendance sur TENDANCE_JOURS jours (bougies jour closes), volatilité annuelle, poids visé
     dans le budget du desk (signé : + achat, − vente à découvert)."""
     cibles = {}
@@ -1982,7 +1998,7 @@ def _cibles_tendance():
         c = [float(x[4]) for x in k[:-1]]                      # la dernière bougie n'est pas finie
         if len(c) < max(TENDANCE_JOURS, 30) + 1:
             continue
-        cibles[sym] = poids_tendance(c)
+        cibles[sym] = poids_tendance(c, ventes=ventes)
     return cibles
 
 
@@ -2020,7 +2036,7 @@ def reequilibrer_tendance():
     _analyse["tendance"] = True
     _fil.desk = None
     try:
-        cibles = _cibles_tendance()
+        cibles = _cibles_tendance(ventes=charger()["reglages"].get("tendance_ventes", True))
         with _verrou:
             photo = json.loads(json.dumps(charger()))
         vc = _maj_vol_compte(photo)
@@ -2159,8 +2175,37 @@ def _classement_momentum(r, univers=None):
     return sorted(scores.items(), key=lambda x: -x[1])
 
 
-def reequilibrer_momentum():
-    """Tous les ~21 jours de Bourse : on vend ce qui est sorti du podium, on achète ce qui y entre (à parts égales).
+def _migrer_tranches(etat):
+    m = etat.setdefault("momentum", {})
+    for p in [p for p in etat["positions"] if p.get("momentum") and "tranche" not in p]:
+        etat["positions"].remove(p)
+        reste_n, reste_m = p["notionnel"], p["marge"]
+        for k in range(MOMENTUM_TRANCHES):
+            dernier = k == MOMENTUM_TRANCHES - 1          # la dernière part prend le reste exact (pas d'écart d'arrondi)
+            n = reste_n if dernier else round(p["notionnel"] / MOMENTUM_TRANCHES, 2)
+            mg = reste_m if dernier else round(p["marge"] / MOMENTUM_TRANCHES, 2)
+            reste_n, reste_m = reste_n - n, reste_m - mg
+            etat["positions"].append(dict(p, id=uuid.uuid4().hex[:8], tranche=k, notionnel=n, marge=mg))
+    base = m.get("t") or time.time()
+    m["tranches"] = {str(k): {"t": base - k * 7 * 86400, "en_attente": []} for k in range(MOMENTUM_TRANCHES)}
+
+
+def _tranche_due(etat):
+    """La tranche à revoir maintenant (la plus en retard), ou None."""
+    m = etat.get("momentum") or {}
+    tr = m.get("tranches") or {}
+    dues = []
+    for k in range(MOMENTUM_TRANCHES):
+        x = tr.get(str(k)) or {"t": 0, "en_attente": []}
+        vide = not any(p.get("momentum") and p.get("tranche", 0) == k for p in etat["positions"])
+        if time.time() - x["t"] > MOMENTUM_TOUS_LES or x.get("en_attente") or vide:
+            dues.append((x["t"], k))
+    return min(dues)[1] if dues else None
+
+
+def reequilibrer_momentum(tranche=None):
+    """Le desk est coupé en 4 tranches décalées d'une semaine (moins dépendant du jour choisi) : chaque tranche, tous
+    les ~21 jours de Bourse, vend ce qui est sorti du podium et achète ce qui y entre (à parts égales).
     Un ordre dont la Bourse est fermée attend : le desk réessaie toutes les 30 min jusqu'à ce que tout soit fait."""
     if _analyse["momentum"]:
         return
@@ -2170,6 +2215,11 @@ def reequilibrer_momentum():
         with _verrou:
             r = dict(charger()["reglages"])
             _etat.setdefault("momentum", {})["essai"] = time.time()
+            if "tranches" not in _etat["momentum"]:
+                _migrer_tranches(_etat)
+            k_tr = tranche if tranche is not None else _tranche_due(_etat)
+        if k_tr is None:
+            return
         m0 = charger().get("momentum") or {}
         if m0.get("classement") and m0.get("classement_fonds") is not None and time.time() - m0.get("classement_t", 0) < 86400:
             classement = [tuple(x) for x in m0["classement"]]          # (le réessai d'un ordre en attente le réutilise)
@@ -2184,7 +2234,7 @@ def reequilibrer_momentum():
         part_fonds = FONDS_PART if fonds else 0.0
         podium = [s for s, _ in classement[:MOMENTUM_GARDER]] + fonds
         tous_scores = dict(classement) | dict(classement_f)
-        tenues = {p["symbole"] for p in charger()["positions"] if p.get("momentum")}
+        tenues = {p["symbole"] for p in charger()["positions"] if p.get("momentum") and p.get("tranche", 0) == k_tr}
         prix, ouvert = {}, {}
         for sym in set(podium) | tenues:
             ouvert[sym] = extras.ouvert_calme(sym)[0]
@@ -2205,11 +2255,11 @@ def reequilibrer_momentum():
                 _tracer("momentum", f"desk momentum : rééquilibrage reporté — garde-fou : {gf}", remplacer=True)
                 return
             budget = (r["momentum_part"] * valeur(etat) * _facteur_frein(etat)
-                      * (etat.get("vol_compte") or {}).get("facteur", 1.0))
+                      * (etat.get("vol_compte") or {}).get("facteur", 1.0)) / MOMENTUM_TRANCHES
             cible = {s_: budget * (1 - part_fonds) / MOMENTUM_GARDER for s_ in podium[:MOMENTUM_GARDER]}
             cible.update({s_: budget * part_fonds / FONDS_GARDER for s_ in fonds})
             lignes, attente, manque = [], [], []
-            for pos in [p for p in etat["positions"] if p.get("momentum")]:
+            for pos in [p for p in etat["positions"] if p.get("momentum") and p.get("tranche", 0) == k_tr]:
                 sym = pos["symbole"]
                 if _allege_actif(etat, sym, "momentum"):
                     continue
@@ -2237,7 +2287,8 @@ def reequilibrer_momentum():
                 else:
                     attente.append(sym)
             for sym in podium:
-                if any(p.get("momentum") and p["symbole"] == sym for p in etat["positions"]) or _allege_actif(etat, sym, "momentum"):
+                if (any(p.get("momentum") and p["symbole"] == sym and p.get("tranche", 0) == k_tr for p in etat["positions"])
+                        or _allege_actif(etat, sym, "momentum")):
                     continue
                 if not (ouvert.get(sym) and sym in prix):
                     attente.append(sym)
@@ -2254,7 +2305,7 @@ def reequilibrer_momentum():
                        "momentum": True, "sens": "long", "levier": 1, "entree": px, "prix": px, "marge": n, "notionnel": n,
                        "frais_taux": taux_f,
                        "ouvert_le": time.time(), "tp": px * 100, "sl": px * (1 - MOMENTUM_STOP), "liquidation": 0.0,
-                       "taux": 0.0, "fonds": sym in fonds,
+                       "taux": 0.0, "fonds": sym in fonds, "tranche": k_tr,
                        "raison": (f"momentum 12-1 {tous_scores[sym]:+.0%}, "
                                   + (f"fonds n° {fonds.index(sym) + 1} sur {len(classement_f)}" if sym in fonds
                                      else f"n° {podium.index(sym) + 1} sur {len(classement)}") + f" → {n:,.0f} $")}
@@ -2264,21 +2315,28 @@ def reequilibrer_momentum():
                 lignes.append({"symbole": sym, "action": "achetée", "score": tous_scores[sym], "montant": n})
             if m.get("classement") != [list(x) for x in classement]:
                 m["classement_t"] = time.time()
+            tr = m.setdefault("tranches", {}).setdefault(str(k_tr), {"t": 0, "en_attente": []})
+            tr["en_attente"] = sorted(set(attente))
+            if not attente:
+                tr["t"] = time.time()                  # tranche complète : la prochaine revue dans ~4 semaines
             m.update(classement=[list(x) for x in classement], classement_fonds=[list(x) for x in classement_f],
-                     fonds=fonds, budget=round(budget, 2), en_attente=sorted(set(attente)))
+                     fonds=fonds, budget=round(budget * MOMENTUM_TRANCHES, 2),
+                     en_attente=sorted({s_ for x in m["tranches"].values() for s_ in x.get("en_attente") or []}),
+                     prochain=min(x["t"] for x in m["tranches"].values()) + MOMENTUM_TOUS_LES)
             for a in etat.get("allegements") or []:
                 if a["famille"] == "momentum" and a["fin"] <= time.time():
                     a["retabli"] = True
             if not attente:
-                m["t"] = time.time()                   # rééquilibrage complet : le prochain dans ~4 semaines
+                m["t"] = time.time()
             _noter_manque(etat, "momentum", sum(manque), budget)
             if lignes:
                 etat.setdefault("reequilibrages_momentum", []).append(
-                    {"t": time.time(), "budget": round(budget, 2), "podium": podium, "lignes": lignes,
+                    {"t": time.time(), "budget": round(budget, 2), "tranche": k_tr + 1, "podium": podium, "lignes": lignes,
                      "en_attente": sorted(set(attente))})
                 del etat["reequilibrages_momentum"][:-60]
             fait = [f"{x['action']} {x['symbole']}" for x in lignes if x["action"] != "gardée"]
-            _tracer("momentum", _esp(f"desk momentum (budget {budget:,.0f} $), podium {', '.join(podium)} : "
+            _tracer("momentum", _esp(f"desk momentum, tranche {k_tr + 1}/{MOMENTUM_TRANCHES} (budget {budget:,.0f} $), "
+                                     f"podium {', '.join(podium)} : "
                                      + (", ".join(fait) if fait else "rien à changer")
                                      + (f" ; en attente d'ouverture de Bourse : {', '.join(sorted(set(attente)))}" if attente else "")))
             _sauver()
@@ -2542,6 +2600,18 @@ def maj_references():
             t0 = etat["courbe"][0][0]
             v0 = etat["reglages"]["capital_depart"]
         series = {k: marche.bougies(sym, "1d", 400) for k, sym in REFERENCES.items()}
+        for cle, sym in (("taux_monetaire", TAUX_MONETAIRE), ("eurusd", "EURUSD=X")):
+            try:
+                b = marche.bougies(sym, "1d", 70)
+                with _verrou:
+                    e_ = charger()
+                    x = e_.setdefault(cle, {})
+                    x.update(taux=round(b["c"][-1], 5), t=time.time())
+                    if cle == "eurusd":
+                        x.setdefault("depart", next((c for t_, c in zip(reversed(b["t"]), reversed(b["c"]))
+                                                     if t_ <= e_["courbe"][0][0]), b["c"][-1]))
+            except Exception:
+                pass
 
         def rendement(b, depuis):
             base = next((c for t, c in zip(reversed(b["t"]), reversed(b["c"])) if t <= depuis), b["c"][0])
@@ -2581,6 +2651,33 @@ def _references_texte(etat):
 # ---------------------------------------------------------------- garde-fous techniques
 _gf = {"ordres": [], "panne_depuis": None, "panne_texte": "", "anomalie": None, "battement": None}
 _prix_vu = {}
+
+
+def _interets(etat):
+    """L'argent libre (pas les marges engagées) rapporte le taux des bons du Trésor à 3 mois, au fil du temps."""
+    t = time.time()
+    avant = etat.get("interets_t") or t
+    etat["interets_t"] = t
+    taux = (etat.get("taux_monetaire") or {}).get("taux", 0.0)
+    if not etat["reglages"].get("tresorerie", True) or etat["cash"] <= 0 or not taux:
+        return
+    g = interet_jour(etat["cash"], taux) * min(t - avant, 3600) / 86400
+    etat["cash"] += g
+    etat["cumul"]["tresorerie"]["gain"] = etat["cumul"]["tresorerie"]["gain"] + g
+    an = time.strftime("%Y", time.localtime(t))
+    ia_ = etat.setdefault("interets_annee", {})
+    ia_[an] = ia_.get(an, 0.0) + g
+
+
+def _euros(etat):
+    """Le compte vu depuis l'euro : valeur, gain, et la part du gain (ou de la perte) qui vient seulement du dollar."""
+    fx = etat.get("eurusd") or {}
+    if not fx.get("taux") or not fx.get("depart"):
+        return None
+    v, cap = valeur(etat), etat["reglages"]["capital_depart"]
+    return {"valeur": round(v / fx["taux"], 2), "depart": round(cap / fx["depart"], 2),
+            "gain": round(v / fx["taux"] - cap / fx["depart"], 2),
+            "effet_dollar": round(cap / fx["taux"] - cap / fx["depart"], 2), "eurusd": fx["taux"], "eurusd_depart": fx["depart"]}
 
 
 def _compter_ordre():
@@ -2706,9 +2803,10 @@ def pret_pour_le_reel(etat):
          "detail": f"{sum(c['ecart_mesures'] for c in mes)} ordres, écart {ecart:+.1f} pb" if mes else "comptes de test non branchés"},
         {"nom": "Frein jamais à l'arrêt complet", "ok": not (etat.get("frein") or {}).get("reprise") and (etat.get("frein") or {}).get("niveau", 0) < 2,
          "detail": "jamais déclenché" if not (etat.get("frein") or {}).get("reprise") else "déjà déclenché"},
-        {"nom": "Test sur l'historique solide (Sharpe > 0,5 sur chaque moitié)",
-         "ok": bool(b) and min(b.get("1re_moitie") or 0, b.get("2e_moitie") or 0) > 0.5,
-         "detail": f"{b['1re_moitie']:.2f} / {b['2e_moitie']:.2f}" if b else "banc pas encore lancé"},
+        {"nom": "Test sur l'historique solide (chaque moitié > 0,5, avantage probable à 95 % même corrigé du nombre d'essais)",
+         "ok": bool(b) and min(b.get("1re_moitie") or 0, b.get("2e_moitie") or 0) > 0.5 and (b.get("corrige") or {}).get("proba", 0) >= 0.95,
+         "detail": (f"{b['1re_moitie']:.2f} / {b['2e_moitie']:.2f}, corrigé de {b['corrige']['essais']} essais : "
+                    f"{b['corrige']['proba']:.0%}") if b and b.get("corrige") else "banc pas encore lancé"},
     ]
     return {"pret": all(c["ok"] for c in criteres), "criteres": criteres}
 
@@ -2747,6 +2845,10 @@ def export_fiscal(annee):
                              NOMS_FAMILLES.get(_famille(x), _famille(x)), "achat puis vente" if x["sens"] == "long" else "vente à découvert",
                              f"{q:.8g}", f"{x['entree']:.8g}", f"{x['sortie']:.8g}", f"{q * x['sortie']:.2f}",
                              f"{frais:.2f}", f"{x['gain']:.2f}"]).replace(".", ","))
+    with _verrou:
+        interets = (charger().get("interets_annee") or {}).get(str(annee), 0.0)
+    if interets:
+        totaux["intérêts (revenus de capitaux mobiliers)"] = interets
     out.append("")
     for cat, g in totaux.items():
         out.append(f"TOTAL {cat};;;;;;;;;;{g:.2f}".replace(".", ","))
@@ -2766,9 +2868,7 @@ def _momentum_du(etat):
         return False
     fini = any(a["famille"] == "momentum" and a["fin"] <= time.time() and not a.get("retabli")
                for a in etat.get("allegements") or [])
-    return (fini or time.time() - m.get("t", 0) > MOMENTUM_TOUS_LES or bool(m.get("en_attente"))
-            or m.get("classement_fonds") is None
-            or sum(1 for p in etat["positions"] if p.get("momentum")) < MOMENTUM_GARDER)
+    return fini or m.get("classement_fonds") is None or _tranche_due(etat) is not None
 
 
 def _fermer_momentum(motif="DESK MOMENTUM ARRÊTÉ"):
@@ -2803,7 +2903,7 @@ def maj_fond():
 # opération crypto des IA est notée « dans le sens » ou « contre » la tendance de fond 30 jours à son ouverture.
 
 COURBE_DESKS_PAS = 600
-FAMILLES = ("ia", "tendance", "moi", "momentum")      # courbe_desks : [t, ia, tendance, moi, momentum]                   # un point toutes les 10 min : 3000 points ≈ 3 semaines
+FAMILLES = ("ia", "tendance", "moi", "momentum", "tresorerie")      # courbe_desks : [t, ia, tendance, moi, momentum]                   # un point toutes les 10 min : 3000 points ≈ 3 semaines
 
 
 def _cumul_vide():
@@ -3379,7 +3479,8 @@ def lancer_bilan():
 
 
 RAPPORT_JOUR = 0            # lundi (UTC)
-NOMS_FAMILLES = {"ia": "Desks IA (Fable + Opus)", "tendance": "Desk tendance", "momentum": "Desk momentum", "moi": "Tes positions"}
+NOMS_FAMILLES = {"ia": "Desks IA (Fable + Opus)", "tendance": "Desk tendance", "momentum": "Desk momentum", "moi": "Tes positions",
+                 "tresorerie": "Trésorerie (intérêts)"}
 
 
 def faire_rapport(force=False):
@@ -3563,6 +3664,9 @@ def vue():
                               "sauvegarde": etat.get("sauvegarde_jour")},
                 "certitude": certitudes(etat),
                 "vol_compte": etat.get("vol_compte"),
+                "euros": _euros(etat),
+                "tresorerie": {"gain": round(etat["cumul"]["tresorerie"]["gain"], 2),
+                               "taux": (etat.get("taux_monetaire") or {}).get("taux")},
                 "pret_reel": pret_pour_le_reel(etat),
                 "frein": {**(etat.get("frein") or {"niveau": 0}), "seuils": [FREIN_1, FREIN_2]},
                 "revue": {"derniere": etat.get("derniere_revue"), "jours": REVUE_JOURS, "min": REVUE_MIN,
@@ -3594,7 +3698,7 @@ def modifier_reglages(d):
                 r["actif"] = bool(v)
                 _tracer("coeur", "desk démarré" if v else "desk en pause")
             elif k in ("stop_suiveur", "actions_actives", "veille_web", "conseil_actif", "conseil_modifie", "tendance_active",
-                       "momentum_active", "tri_haiku", "execution_test"):
+                       "momentum_active", "tri_haiku", "execution_test", "tresorerie", "tendance_ventes"):
                 r[k] = bool(v)
                 if k == "tendance_active" and not v:
                     threading.Thread(target=_fermer_tendance, daemon=True).start()
@@ -3789,6 +3893,10 @@ def boucle():
     tendance_fond_lance = False
     while True:
         _gf["battement"] = time.time()
+        try:
+            (config.DOSSIER_DATA / "battement").write_text(str(int(time.time())), encoding="utf-8")   # chien de garde
+        except OSError:
+            pass
         try:
             avec_actions = time.time() - dernier_actions > 60
             if avec_actions:

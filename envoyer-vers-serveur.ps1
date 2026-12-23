@@ -3,13 +3,15 @@
 #       .\envoyer-vers-serveur.ps1 -Serveur root@203.0.113.10 -AvecDonnees
 #   Ensuite, pour une mise à jour du code seulement :
 #       .\envoyer-vers-serveur.ps1 -Serveur root@203.0.113.10
+#   Les tests automatiques (dossier tests) sont lancés d'abord : s'ils échouent, rien n'est envoyé (-SansTests pour passer outre).
 #   Options : -Domaine neo.mondomaine.fr (HTTPS public au lieu de Tailscale), -Trading (Docker + Freqtrade)
 # Il faut une clé SSH déjà acceptée par le serveur (voir DEPLOIEMENT.md).
 param(
     [Parameter(Mandatory = $true)][string]$Serveur,
     [switch]$AvecDonnees,
     [string]$Domaine = "",
-    [switch]$Trading
+    [switch]$Trading,
+    [switch]$SansTests
 )
 $ErrorActionPreference = "Stop"
 $depot = $PSScriptRoot
@@ -19,6 +21,19 @@ $archive = Join-Path $env:TEMP "neo-envoi.tar.gz"
 if ($Domaine -and $Domaine -notmatch '^[a-z0-9.-]+\.[a-z]{2,}$') { throw "Domaine invalide : $Domaine" }
 foreach ($outil in "git", "ssh", "scp", "tar") {
     if (-not (Get-Command $outil -ErrorAction SilentlyContinue)) { throw "Outil introuvable : $outil" }
+}
+
+if (-not $SansTests) {
+    Write-Host "=== Tests automatiques (rien n'est mis en ligne s'ils échouent) ==="
+    Push-Location $depot
+    $sortieTests = cmd /c ".venv\Scripts\python.exe -m unittest discover -s tests 2>&1"
+    $codeTests = $LASTEXITCODE
+    Pop-Location
+    $sortieTests | Select-Object -Last 3 | ForEach-Object { Write-Host $_ }
+    if ($codeTests -ne 0) {
+        $sortieTests | ForEach-Object { Write-Host $_ }
+        throw "Des tests échouent : rien n'est mis en ligne."
+    }
 }
 
 Write-Host "=== Préparation du paquet ==="
