@@ -54,7 +54,10 @@
   // ------------------------------------------------------------------ aide au survol + message ---------------
   const AIDE = {
     simulation: ["Simulation", "Tout se passe avec de l'argent fictif, mais aux vrais prix du marché. Tu apprends et testes sans rien risquer."],
-    desk_cout: ["Coût des IA", "Décisions prises aujourd'hui (les deux desks ensemble) sur le maximum autorisé, et ce qu'elles ont coûté : Fable, Opus, la recherche web de Sonnet et les leçons de Haiku."],
+    desk_cout: ["Budget des IA", "Ce que les IA ont coûté aujourd'hui (Fable, Opus, la recherche web de Sonnet, le tri et les leçons de Haiku) sur le budget du jour. Le budget est étalé : à chaque heure, on ne peut avoir dépensé que la part écoulée de la journée (plus une heure d'avance), et une réserve est gardée pour le bilan du soir — le desk n'est donc plus aveugle l'après-midi. Avant d'appeler Fable (≈ 0,25 $), Haiku (≈ 0,01 $) regarde si un candidat vaut vraiment la peine. Les prévisions à plusieurs mois (une fois par semaine) sont comptées à part."],
+    desk_peur: ["Peur & avidité", "Un indice de 0 à 100 publié chaque jour pour les cryptos (volatilité, volumes, réseaux sociais, part du bitcoin…). Sous 20 : peur extrême, souvent proche d'un creux ; au-dessus de 80 : euphorie, souvent proche d'un sommet. Il est lu à contre-courant, et sa fiabilité réelle est mesurée sur nos propres opérations."],
+    desk_sources: ["Fiabilité des sources", "Chaque source complémentaire (foule = part des comptes qui parient à la hausse, lue à contre-courant ; acheteurs = achats au marché contre ventes sur 4 h ; intérêt = argent frais engagé dans les contrats sur 24 h ; peur = indice peur & avidité) donne un avis hausse / baisse / neutre au moment de chaque ouverture, réelle ou fantôme. À la clôture, on compte si les opérations allaient dans son sens ou contre lui, et lesquelles ont gagné. Après 20 opérations notées : « fiable » si les opérations dans son sens gagnent nettement plus souvent (15 points d'écart ou plus), « à ignorer » si ce n'est pas le cas. Fable et Opus voient ce verdict avant chaque décision."],
+    desk_momentum: ["Desk momentum (sans IA)", "La stratégie actions la mieux notée au test sur l'historique (2020-2026) : chaque mois environ, on détient à parts égales les 3 actions dont la hausse sur 12 mois, sans compter le dernier mois, est la plus forte. Le dernier mois est exclu car les actions qui viennent de bondir ont tendance à reculer un peu. Sans IA donc sans coût ; un ordre attend l'ouverture de sa Bourse. Prudence : la liste d'actions testée a été choisie après coup, d'où une part modeste du compte. Le bilan du soir peut ajuster cette part (±10 points au plus par soir)."],
     desk_desks: ["Deux desks, un compte", "Le desk CRYPTOS (24 h/24, hausse ou baisse, levier possible) et le desk BOURSE (actions et ETF en achat seul ; futures d'indices et de matières premières en achat ou en vente, sans levier) décident en parallèle, chacun avec son duo Fable + Opus, sur le même argent. Les actifs sont vérifiés en continu (gratuit) ; les IA ne sont appelées que pour une vraie occasion."],
     desk_positions: ["Positions ouvertes", "Toutes les positions des trois desks. La jauge va du stop (perte maximale prévue, à gauche) à l'objectif (à droite) ; le point = le prix actuel, le trait blanc = le prix d'entrée. Les positions du desk tendance sont regroupées : clique sur la ligne pour les voir."],
     desk_repartition: ["Où est l'argent", "La valeur du compte découpée : l'argent libre (cash), ce qui est engagé par chaque desk (mise + résultat en cours). Dessous : combien est parié à la hausse et à la baisse."],
@@ -218,6 +221,10 @@
           <label class="case"><input type="checkbox" data-c="actions_actives"> Desk Bourse actif</label>
           <label class="case"><input type="checkbox" data-c="tendance_active"> Desk tendance (sans IA)</label>
           <label>Part du compte pour le desk tendance<input type="number" data-r="tendance_part" min="0" max="0.6" step="0.05"></label>
+          <label class="case"><input type="checkbox" data-c="momentum_active"> Desk momentum actions (sans IA)</label>
+          <label>Part du compte pour le desk momentum<input type="number" data-r="momentum_part" min="0" max="0.5" step="0.05"></label>
+          <label>Budget des IA par jour ($)<input type="number" data-r="budget_jour" min="0" max="50" step="0.5"></label>
+          <label class="case"><input type="checkbox" data-c="tri_haiku"> Haiku trie avant d'appeler Fable (économise)</label>
           <label class="case"><input type="checkbox" data-c="veille_web"> Chercher les actualités sur le web (Sonnet)</label>
           <label class="large">Actions suivies (symboles Yahoo, séparés par des virgules — ex. AAPL, MC.PA)<input type="text" id="d-actions"></label>
           <label class="large">ETF suivis (achat seul — ex. SPY, QQQ, GLD)<input type="text" id="d-etf"></label>
@@ -238,7 +245,7 @@
       if (!D) return;
       const actif = !D.reglages.actif;
       if (actif && !confirm("Démarrer les deux desks ? Fable 5.2 et Opus 5.5 décideront seuls (argent fictif). " +
-        `Au plus ${D.reglages.appels_max_jour} décisions par jour, environ 0,15 à 0,30 $ chacune (recherche web comprise).`)) return;
+        `Budget de ${D.reglages.budget_jour} $ par jour, étalé sur la journée (une décision de Fable ≈ 0,15 à 0,30 $, recherche web comprise ; le tri de Haiku ≈ 0,01 $).`)) return;
       await envoyer("/trading/desk/reglages", { actif });
       charger();
     };
@@ -488,6 +495,9 @@
     if (/maximal de positions/.test(t)) return ["plein", "complet : plus de place"];
     if (/Bourses fermées/.test(t)) return ["pause", "marchés fermés"];
     if (/quota/.test(t)) return ["pause", "quota du jour atteint"];
+    if (/budget IA/.test(t)) return ["pause", "budget IA du moment atteint : reprend bientôt"];
+    if (/annonce économique/.test(t)) return ["pause", "annonce économique majeure : on n'ouvre rien autour"];
+    if (/tri : on attend/.test(t)) return ["veille", "Haiku : rien qui vaille Fable"];
     if (/rien d'assez net/.test(t)) return ["veille", "aucun signal net : il surveille"];
     if (/nouvelle occasion/.test(t)) return ["veille", "occasion repérée · Fable " + (m ? "dans " + m[1] + " min" : "bientôt")];
     if (m) return ["veille", "il surveille · prochain avis de Fable ≤ " + m[1] + " min"];
@@ -496,13 +506,14 @@
 
   function rendreBord() {
     const c = D.compte, r = D.reglages, perf = c.valeur - c.depart, P = D.positions;
-    const ia = P.filter((p) => !p.tendance && !p.manuel), td = P.filter((p) => p.tendance), mes = P.filter((p) => p.manuel);
+    const ia = P.filter((p) => !p.tendance && !p.manuel && !p.momentum), td = P.filter((p) => p.tendance), mes = P.filter((p) => p.manuel);
+    const mo = P.filter((p) => p.momentum), B = D.budget || { jour: 3, permis: 0 };
     const debutJour = minuitLocal(), pj = D.courbe.find((x) => x[0] >= debutJour) || D.courbe[0];
     const jour = pj ? c.valeur - pj[1] : 0;
     const hausse = P.filter((p) => p.sens === "long").reduce((a, p) => a + p.notionnel, 0);
     const baisse = P.filter((p) => p.sens !== "long").reduce((a, p) => a + p.notionnel, 0);
     const risque = ia.reduce((a, p) => a + risqueStop(p), 0);
-    const realise = c.par_classe.crypto.total + c.par_classe.action.total + ((c.par_classe.tendance || {}).total || 0);
+    const realise = Object.values(c.par_classe).reduce((a, x) => a + (x.total || 0), 0);
     el("b-kpi").innerHTML = `
       <div class="k grand"><small>VALEUR DU COMPTE</small><b class="${perf < 0 ? "d-baisse" : "d-hausse"}">${dollars(c.valeur)}</b>
         <span>${val(perf, 2)} (${(perf / c.depart * 100).toFixed(2)} %) depuis le départ (${dollars(c.depart, 0)})</span></div>
@@ -513,7 +524,8 @@
       <div class="k" data-aide="desk_risque"><small>RISQUE AUX STOPS</small><b class="${risque > 0 ? "d-baisse" : ""}">${risque > 0 ? "−" + dollars(risque, 0) : "aucun"}</b>
         <span>${pct(risque / c.valeur, 1)} du compte au pire</span></div>
       <div class="k"><small>OPÉRATIONS FINIES</small><b>${c.operations}</b><span>${c.gagnes} gagnée${c.gagnes > 1 ? "s" : ""} · ${c.perdus} perdue${c.perdus > 1 ? "s" : ""} · ${val(realise)}</span></div>
-      <div class="k" data-aide="desk_cout"><small>IA AUJOURD'HUI</small><b>${dollars(D.appels.cout, 2)}</b><span>${D.appels.n}/${r.appels_max_jour} décisions</span></div>`;
+      <div class="k" data-aide="desk_cout"><small>IA AUJOURD'HUI</small><b class="${D.appels.cout >= B.permis ? "d-baisse" : ""}">${dollars(D.appels.cout, 2)} <span class="d-gris" style="font-size:12px">/ ${dollars(B.jour, 0)}</span></b>
+        <span>${D.appels.n} décision${D.appels.n > 1 ? "s" : ""} de Fable${D.appels.tri ? ` · Haiku en a évité ${D.appels.tri_non || 0}/${D.appels.tri}` : ""} · permis à cette heure ${dollars(B.permis, 2)}</span></div>`;
 
     // ---- les trois desks, même présentation
     const eps = episodes();
@@ -543,10 +555,23 @@
         <div class="b-ligne"><small>Plus fortes tendances</small>${fortes.map(([sym, x]) => `<span class="b-cand" data-sel="${sym}">${esc(court(sym))} <span class="${x.tendance >= 0 ? "d-hausse" : "d-baisse"}">${x.tendance >= 0 ? "▲" : "▼"}${Math.abs(x.tendance * 100).toFixed(0)} %</span></span>`).join("") || '<span class="d-gris">—</span>'}</div>
         <div class="b-ligne"><small>Règle</small><span class="d-gris">chaque crypto dans le sens de sa tendance sur ${D.tendance_jours} j, taille selon son agitation</span></div>
       </div>`;
+    const M = D.momentum || {}, resM = c.par_classe.momentum || { total: 0 };
+    const latM = mo.reduce((a, p) => a + gainPos(p), 0), engM = mo.reduce((a, p) => a + p.notionnel, 0);
+    const prochainM = M.t ? M.t + 28 * 86400 : 0;
+    const tuileMomentum = `<div class="d-bloc b-desk momentum" style="--c:#8dffb4" data-aide="desk_momentum">
+        <div class="b-desk-tete"><i class="b-pt ${r.momentum_active && r.momentum_part > 0 ? "veille" : "pause"}"></i><b>DESK MOMENTUM</b><span class="d-gris">sans IA · actions · ${pct(r.momentum_part || 0)} du compte</span></div>
+        <div class="b-desk-etat">${!(r.momentum_active && r.momentum_part > 0) ? "arrêté" : M.en_cours ? "rééquilibrage en cours…"
+          : (M.en_attente || []).length ? `en attente d'ouverture de Bourse : ${M.en_attente.join(", ")}`
+          : M.t ? `rééquilibré le ${new Date(M.t * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} · prochain ${dans(prochainM * 1000 - Date.now() > 0 ? prochainM : Date.now() / 1000)}` : "premier rééquilibrage à l'ouverture de la Bourse"}</div>
+        <div class="b-chiffres"><div><small>positions</small><b>${mo.length}/${M.garder || 3}</b></div><div><small>en cours</small><b>${val(latM)}</b></div>
+          <div><small>réalisé</small><b>${val(resM.total)}</b></div><div><small>engagé</small><b>${dollars(engM, 0)}</b></div></div>
+        <div class="b-ligne"><small>Classement 12 mois</small>${(M.classement || []).slice(0, 5).map(([sym, x], i) => `<span class="b-cand${i < (M.garder || 3) ? " position" : ""}" data-sel="${sym}">${i + 1}. ${esc(sym)} <span class="${x >= 0 ? "d-hausse" : "d-baisse"}">${x >= 0 ? "▲" : "▼"}${Math.abs(x * 100).toFixed(0)} %</span></span>`).join("") || '<span class="d-gris">—</span>'}</div>
+        <div class="b-ligne"><small>Règle</small><span class="d-gris">les ${M.garder || 3} actions les plus fortes sur 12 mois (hors dernier mois), à parts égales, revues chaque mois</span></div>
+      </div>`;
     el("b-desks").innerHTML = tuile("crypto", "DESK CRYPTOS", "Fable + Opus · 24 h/24 · levier", "#ff9d6c")
-      + tuile("action", "DESK BOURSE", "Fable + Opus · actions, ETF, futures", "#c3b1ff") + tuileTendance;
+      + tuile("action", "DESK BOURSE", "Fable + Opus · actions, ETF, futures", "#c3b1ff") + tuileTendance + tuileMomentum;
 
-    rendrePositions([...mes, ...ia], td);
+    rendrePositions([...mes, ...ia, ...mo], td);
     rendreRepartition(P, c);
     rendreClimat();
     rendreAvenir();
@@ -576,6 +601,7 @@
         ${lignes.map((p) => `<div class="d-tr"><span>${esc(p.nom)}</span>
           <span>${val(p.ia)}${p === fin ? pour100(p.ia, cp.confie.ia) : ""}</span>
           <span>${val(p.tendance)}${p === fin ? pour100(p.tendance, cp.confie.tendance) : ""}</span><span>${tete(p)}</span></div>`).join("")}</div>
+      ${cp.part_momentum || cp.operations.momentum?.n ? `<div class="f-moi" style="color:#8dffb4">📈 Desk momentum actions (sans IA, ${pct(cp.part_momentum)} du compte) : <b>${val(fin.momentum || 0)}</b> depuis le début${cp.confie.momentum ? ` <small class="d-gris">· ${((fin.momentum || 0) / cp.confie.momentum * 100).toFixed(2)} $ pour 100 $</small>` : ""} · ${cp.operations.momentum?.n || 0} terminée(s)</div>` : ""}
       ${cp.operations.moi?.n || D.positions.some((p) => p.manuel) ? `<div class="f-moi">🔒 Tes propres positions : <b>${val(fin.moi || 0)}</b> depuis le début · ${cp.operations.moi?.n || 0} terminée(s)</div>` : ""}
       <div class="f-bas"><div class="f-sens-titre" title="Opérations crypto des IA, selon la tendance des ${cp.jours} jours au moment d'ouvrir">Les IA et la tendance ${cp.jours} j</div>
         ${sens("avec", "dans le sens")}${sens("contre", "contre elle")}
@@ -617,19 +643,19 @@
       const g = gainPos(p), px = p.prix || p.entree;
       const v = (x) => p.sens === "long" ? (x - p.sl) / ((p.tp - p.sl) || 1) : (p.sl - x) / ((p.sl - p.tp) || 1);
       const ici = Math.max(0, Math.min(1, v(px))), entree = Math.max(0, Math.min(1, v(p.entree)));
-      const desk = p.tendance ? "tendance" : p.manuel ? "moi" : p.classe;
+      const desk = p.tendance ? "tendance" : p.manuel ? "moi" : p.momentum ? "momentum" : p.classe;
       return `<div class="b-pos" data-sel="${p.symbole}" title="${esc(p.raison)}">
         <span><i style="color:${couleur(p)}">●</i> <b>${esc(libelle(p))}</b></span>
-        <span class="d-tag ${desk}">${desk === "action" ? "bourse" : desk === "crypto" ? "crypto" : desk === "moi" ? (p.verrou ? "🔒 toi" : "🔓 toi") : "tendance"}</span>
+        <span class="d-tag ${desk}">${desk === "action" ? "bourse" : desk === "crypto" ? "crypto" : desk === "moi" ? (p.verrou ? "🔒 toi" : "🔓 toi") : desk === "momentum" ? "momentum" : "tendance"}</span>
         <span class="${p.sens === "long" ? "d-hausse" : "d-baisse"}">${sensTxt(p)}</span>
         <span>${dollars(p.notionnel, 0)}</span>
         <span class="d-gris">${prixTxt(p.entree)} → <span style="color:#e9fbff">${prixTxt(px)}</span></span>
         <span><b class="${g >= 0 ? "d-hausse" : "d-baisse"}">${signe(g)}</b> <small class="d-gris">${(g / p.marge * 100).toFixed(1)} %</small></span>
-        ${p.tendance ? `<span class="d-gris">${esc((p.raison || "").split(",")[0])}</span>` : p.manuel ? `<span class="d-gris">stop ${p.stop_pct ? prixTxt(p.sl) : "aucun"} · objectif ${p.objectif_pct ? prixTxt(p.tp) : "aucun"}</span>` : `<span class="d-jauge" data-aide="desk_jauge"><span class="d-j-sl">${p.suiveur ? "🛡" : ""}${prixTxt(p.sl)}</span>
+        ${p.tendance || p.momentum ? `<span class="d-gris">${esc((p.raison || "").split(p.momentum ? "→" : ",")[0])}</span>` : p.manuel ? `<span class="d-gris">stop ${p.stop_pct ? prixTxt(p.sl) : "aucun"} · objectif ${p.objectif_pct ? prixTxt(p.tp) : "aucun"}</span>` : `<span class="d-jauge" data-aide="desk_jauge"><span class="d-j-sl">${p.suiveur ? "🛡" : ""}${prixTxt(p.sl)}</span>
           <span class="d-j-barre"><i class="d-j-entree" style="left:${entree * 100}%"></i><i class="d-j-prix ${g >= 0 ? "haut" : "bas"}" style="left:${ici * 100}%"></i></span>
           <span class="d-j-tp">${prixTxt(p.tp)}</span></span>`}
         <span class="d-gris">${duree(Date.now() / 1000 - p.ouvert_le)}</span>
-        <span>${p.tendance ? "" : `<button data-fermer="${p.id}" title="Fermer maintenant">✕</button>`}</span></div>`;
+        <span>${p.tendance || p.momentum ? "" : `<button data-fermer="${p.id}" title="Fermer maintenant">✕</button>`}</span></div>`;
     };
     const latT = td.reduce((a, p) => a + gainPos(p), 0), engT = td.reduce((a, p) => a + p.notionnel, 0);
     el("b-positions-info").textContent = `${ia.length + td.length} ouvertes`;
@@ -645,9 +671,9 @@
 
   function rendreRepartition(P, c) {
     const part = (f) => P.filter(f).reduce((a, p) => a + p.marge + gainPos(p), 0);
-    const morceaux = [["Cash libre", Math.max(0, c.cash), "#3d5a6c"], ["Desk cryptos", part((p) => !p.tendance && !p.manuel && p.classe === "crypto"), "#ff9d6c"],
-      ["Desk bourse", part((p) => !p.tendance && !p.manuel && p.classe === "action"), "#c3b1ff"], ["Desk tendance", part((p) => p.tendance), "#ffd479"],
-      ["Mes positions", part((p) => p.manuel), "#7ee0ff"]];
+    const morceaux = [["Cash libre", Math.max(0, c.cash), "#3d5a6c"], ["Desk cryptos", part((p) => !p.tendance && !p.manuel && !p.momentum && p.classe === "crypto"), "#ff9d6c"],
+      ["Desk bourse", part((p) => !p.tendance && !p.manuel && !p.momentum && p.classe === "action"), "#c3b1ff"], ["Desk tendance", part((p) => p.tendance), "#ffd479"],
+      ["Desk momentum", part((p) => p.momentum), "#8dffb4"], ["Mes positions", part((p) => p.manuel), "#7ee0ff"]];
     const tot = morceaux.reduce((a, m) => a + Math.max(0, m[1]), 0) || 1;
     const hausse = P.filter((p) => p.sens === "long").reduce((a, p) => a + p.notionnel, 0), baisse = P.filter((p) => p.sens !== "long").reduce((a, p) => a + p.notionnel, 0);
     const hb = hausse + baisse || 1;
@@ -667,6 +693,16 @@
     el("b-climat-corps").innerHTML = pick.length ? `${humeur ? `<div class="b-humeur">Marché <b class="${humeur[1]}">${humeur[0]}</b> (VIX ${vix.prix.toFixed(1)})${spx ? ` · S&P 500 ${spx.moy50 >= 0 ? '<span class="d-hausse">au-dessus</span>' : '<span class="d-baisse">en dessous</span>'} de sa moyenne 50 j` : ""}</div>` : ""}
       <div class="b-climat">${pick.map((x) => `<div><span>${esc(x.nom.replace(/ \((future|ETF|peur)\)/, ""))}</span><b>${x.symbole === "^TNX" ? x.prix.toFixed(2) + " %" : prixTxt(x.prix).replace("$", "")}</b>${val0(x.j1)}</div>`).join("")}</div>`
       : `<div class="d-vide">Premier relevé dans quelques minutes…</div>`;
+    const S = D.sources || {}, pa = S.peur;
+    const coulPeur = (v) => v <= 25 ? "d-baisse" : v >= 75 ? "d-hausse" : "";
+    const VERD = { "fiable": "d-hausse", "à ignorer": "d-baisse", "faible": "", "à l'essai": "d-gris" };
+    el("b-climat-corps").innerHTML += `
+      ${pa ? `<div class="b-humeur" data-aide="desk_peur">Cryptos : peur & avidité <b class="${coulPeur(pa.valeur)}">${pa.valeur}/100</b> <span class="d-gris">(${esc(pa.texte)}, hier ${pa.veille})</span></div>` : ""}
+      ${S.bloquant ? `<div class="b-humeur d-baisse">⏸ Annonce majeure : ${esc(S.bloquant.pays + " " + S.bloquant.titre)} à ${heure(S.bloquant.t)} — aucune ouverture autour</div>` : ""}
+      ${(S.calendrier || []).length ? `<div class="d-sous-titre">Annonces économiques majeures</div>${S.calendrier.slice(0, 4).map((e) => `<div class="b-cal"><span class="d-gris">${new Date(e.t * 1000).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })}</span> <b>${esc(e.pays)}</b> ${esc(e.titre)}${e.prevu ? ` <span class="d-gris">prévu ${esc(e.prevu)}</span>` : ""}</div>`).join("")}` : ""}
+      <div class="d-sous-titre" data-aide="desk_sources">Fiabilité des sources</div>
+      ${Object.keys(S.noms || {}).map((k) => { const x = (S.notes || {})[k]; const n = x ? x.accord.n + x.contre.n : 0;
+        return `<div class="b-cal"><b>${esc(k)}</b> <span class="${VERD[x ? x.verdict : "à l'essai"]}">${x ? x.verdict : "à l'essai"}</span>${x && x.ecart != null ? ` (${x.ecart >= 0 ? "+" : ""}${(x.ecart * 100).toFixed(0)} pts)` : ""} <span class="d-gris">· ${n}/${S.preuve} op. notées</span></div>`; }).join("")}`;
   }
   const val0 = (x) => `<span class="${x >= 0 ? "d-hausse" : "d-baisse"}">${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)} %</span>`;
 
@@ -675,6 +711,9 @@
     const bilanFait = cs.dernier && cs.dernier >= minuitLocal();
     items.push(["🧠", "Bilan du soir (Fable × Opus)", cs.en_cours ? "en cours…" : r.conseil_actif === false ? "désactivé" : (bilanFait ? `fait à ${heure(cs.dernier)} · prochain ` : "") + dans(prochainUTC(21, 30)), "conseil"]);
     if (r.tendance_active) items.push(["↻", "Rééquilibrage du desk tendance", dans(prochainUTC(0, 5)), null]);
+    const M = D.momentum || {};
+    if (r.momentum_active && r.momentum_part > 0) items.push(["📈", "Rééquilibrage du desk momentum", (M.en_attente || []).length
+      ? "en attente : " + M.en_attente.join(", ") : M.t ? "le " + new Date((M.t + 28 * 86400) * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) : "à la prochaine ouverture de la Bourse", null]);
     items.push(["🏛", "Bourse de New York", (b.newyork[0] ? "ouverte" : "fermée") + " — " + b.newyork[1], null]);
     items.push(["🏛", "Bourse de Paris", (b.paris[0] ? "ouverte" : "fermée") + " — " + b.paris[1], null]);
     const macro = (D.veille || {})._macro;
@@ -798,9 +837,9 @@
 
   // ---- tout ce qui concerne l'actif choisi : positions de tous les desks, historique, achat à la main
   let A = null, aSym = null, aTemps = 0, formSym = null;
-  const FAM = { ia: "IA", tendance: "tendance", moi: "toi" };
+  const FAM = { ia: "IA", tendance: "tendance", moi: "toi", momentum: "momentum" };
   const famTag = (p) => p.famille === "moi" ? `<span class="d-tag moi">${p.verrou ? "🔒" : "🔓"} toi</span>`
-    : p.famille === "tendance" ? '<span class="d-tag tendance">tendance</span>' : `<span class="d-tag ${p.classe}">IA · ${p.classe === "action" ? "bourse" : "crypto"}</span>`;
+    : p.famille === "tendance" ? '<span class="d-tag tendance">tendance</span>' : p.famille === "momentum" ? '<span class="d-tag momentum">momentum</span>' : `<span class="d-tag ${p.classe}">IA · ${p.classe === "action" ? "bourse" : "crypto"}</span>`;
   const niveau = (v, entree, sens) => { if (!v || v >= entree * 50 || v <= 0) return "aucun";
     return `${prixTxt(v)} <small class="d-gris">(${pcTxt((v / entree - 1) * 100 * 1, 1)})</small>`; };
 
@@ -843,7 +882,7 @@
           <span class="d-gris">depuis ${duree(Date.now() / 1000 - p.ouvert_le)}</span>
           <span class="a-pos-boutons">${p.famille === "moi" ? `<button data-moi-regler="${p.id}" title="Changer stop / objectif">⚙</button>
             <button data-moi-verrou="${p.id}" data-v="${p.verrou ? 0 : 1}" title="${p.verrou ? "Déverrouiller : Fable pourra proposer de la fermer" : "Verrouiller : les IA n'y toucheront plus"}">${p.verrou ? "🔓" : "🔒"}</button>` : ""}
-            ${p.famille !== "tendance" ? `<button data-fermer="${p.id}" title="Fermer maintenant">✕</button>` : ""}</span></div>
+            ${p.famille !== "tendance" && p.famille !== "momentum" ? `<button data-fermer="${p.id}" title="Fermer maintenant">✕</button>` : ""}</span></div>
         <div class="a-pos-detail"><span>stop <b>${niveau(p.sl, p.entree)}</b></span><span>objectif <b>${niveau(p.tp, p.entree)}</b></span>
           ${p.financement ? `<span>financement <b>${signe(-p.financement)}</b></span>` : ""}
           ${p.verif != null ? `<span>note d'Opus <b>${p.verif.toFixed(2)}</b></span>` : ""}${p.proba_gain != null ? `<span>proba de Fable <b>${pct(p.proba_gain)}</b></span>` : ""}
@@ -1219,7 +1258,7 @@
     if (document.activeElement !== el("d-etf")) el("d-etf").value = (r.etf || []).join(", ");
     if (document.activeElement !== el("d-futures")) el("d-futures").value = (r.futures || []).join(", ");
     if (document.activeElement !== el("d-capital")) el("d-capital").value = r.capital_depart;
-    el("d-cout-info").textContent = `Aujourd'hui : ${D.appels.n} décision(s) sur ${r.appels_max_jour}, coût des IA ≈ ${dollars(D.appels.cout, 3)}.`;
+    el("d-cout-info").textContent = `Aujourd'hui : ${D.appels.n} décision(s) de Fable, coût des IA ≈ ${dollars(D.appels.cout, 3)} sur ${dollars(r.budget_jour ?? 3, 2)} (permis à cette heure : ${dollars((D.budget || {}).permis || 0, 2)}).`;
   }
 
   // ------------------------------------------------------------------ le graphique des prix ----------------

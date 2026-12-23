@@ -275,7 +275,7 @@ def prevoir():
             e["series"].append(serie)
             del e["series"][:-SERIES_MAX]
             _sauver()
-        desk._ajouter_cout(cout)
+        # coût hebdomadaire suivi à part (serie["cout"]) : il ne mange pas le budget quotidien des décisions
         desk._tracer("previsions", f"prévisions à 1, 3 et 6 mois faites pour {len(serie['previsions'])} actifs "
                                    f"({cout:.2f} $)")
         return {"ok": True}

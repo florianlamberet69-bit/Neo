@@ -32,7 +32,7 @@ from datetime import date
 import anthropic
 
 from neo import config, consommation
-from neo.trading import extras, marche
+from neo.trading import extras, marche, sources
 
 FICHIER = config.DOSSIER_DATA / "desk.json"
 DECIDEUR = "claude-fable-5-2"           # le plus puissant d'Anthropic
@@ -58,7 +58,7 @@ POIDS_BASE = {"crypto": {"flux": 0.25, "volatilite": 0.2, "carnet": 0.2, "balein
               "action": {"tendance": 0.2, "momentum": 0.2, "volume": 0.2, "force": 0.2, "rsi": 0.2}}
 CALIBRABLES = {"crypto": ["flux", "volatilite"], "action": SIGNAUX["action"]}   # calculables sur l'historique
 NB_TIRAGES = 80
-FRAIS = {"crypto": 0.0005, "action": 0.001, "tendance": 0.0005}   # par sens : contrat perpétuel « taker » / courtier en ligne
+FRAIS = {"crypto": 0.0005, "action": 0.001, "tendance": 0.0005, "momentum": 0.001}   # par sens : contrat perpétuel « taker » / courtier en ligne
 HORIZON_ACTION = 10                           # jours de Bourse simulés pour une action
 REGLAGES = {
     "actif": False,          # le desk tourne-t-il tout seul ?
@@ -85,11 +85,16 @@ REGLAGES = {
     "tendance_part": 0.3,    # part du compte confiée au desk tendance
     "conseil_actif": True,   # bilan du soir : Fable et Opus analysent leur journée
     "conseil_modifie": True, # ... et peuvent modifier les réglages (dans des limites étroites, annulable)
+    "budget_jour": 3.0,      # $ d'appels aux IA par jour (décisions, veille, leçons, bilan), étalés sur la journée
+    "tri_haiku": True,       # Haiku trie les candidats avant d'appeler Fable (≈ 0,01 $ au lieu de ≈ 0,25 $)
+    "momentum_active": True, # desk MOMENTUM : les 3 actions les plus fortes sur 12 mois (hors dernier mois), chaque mois
+    "momentum_part": 0.2,    # part du compte confiée au desk momentum
 }
 BORNES = {"capital_depart": (100, 10_000_000), "levier_max": (1, 20), "kelly_fraction": (0.1, 1),
           "mise_max": (0.02, 0.5), "seuil_verif": (0.5, 0.99), "seuil_mc": (0.3, 0.9), "positions_max": (1, 10),
           "appels_max_jour": (0, 200), "pause_min": (5, 720), "duree_max_h": (1, 168),
-          "duree_max_jours_actions": (1, 90), "risque_par_operation": (0.002, 0.05), "recul_max": (0.05, 0.5), "tendance_part": (0.0, 0.6)}
+          "duree_max_jours_actions": (1, 90), "risque_par_operation": (0.002, 0.05), "recul_max": (0.05, 0.5), "tendance_part": (0.0, 0.6),
+          "budget_jour": (0.0, 50.0), "momentum_part": (0.0, 0.5)}
 
 # Le conseil du soir : ce que Fable et Opus peuvent changer eux-mêmes, et entre quelles limites (plus étroites que
 # celles de l'utilisateur). Un changement ne passe que s'ils sont d'accord tous les deux ; au plus ±30 % de la valeur
@@ -103,6 +108,22 @@ TENDANCE_JOURS = 30
 TENDANCE_VOL_CIBLE = 0.4                 # volatilité annuelle visée pour l'ensemble, répartie sur les 12 cryptos
 TENDANCE_STOP = 0.35                     # stop de catastrophe seulement : la tendance se juge chaque jour
 TENDANCE_ECART = 0.35                    # on ne retouche une position que si la cible s'en écarte de plus de 35 %
+
+# Le desk MOMENTUM (sans IA) : la stratégie actions la mieux notée au test sur l'historique (banc_historique.py,
+# 2020-2026, les 12 actions suivies : Sharpe 1,58, gagnante sur les deux moitiés ; mais la liste d'actions a été
+# choisie après coup, d'où une part modeste). Tous les ~21 jours de Bourse : on détient à parts égales les 3 actions
+# dont la hausse sur 12 mois, hors dernier mois, est la plus forte. Les ordres attendent l'ouverture de leur Bourse.
+MOMENTUM_GARDER = 3
+MOMENTUM_TOUS_LES = 28 * 86400           # ≈ 21 jours de Bourse
+MOMENTUM_STOP = 0.5                      # stop de catastrophe seulement
+
+# Seuil d'écart P(long) − 0,5 pour soumettre un actif à Fable. Au test sur l'historique (un an de cryptos), 0,08
+# perdait 22 % et 0,15 gagnait 79 % (positif sur les deux moitiés) ; pour les actions, 0,08 restait meilleur.
+SEUIL_NET = {"crypto": 0.15, "action": 0.08}
+RESERVE_BILAN = 0.6                      # $ gardés chaque jour pour le conseil du soir
+# Le responsable du risque (sans IA) regarde le compte ENTIER, tous desks confondus, avant chaque ouverture des IA :
+EXPO_REDUITE = 0.4                       # au-delà de 40 % du compte parié dans le même sens sur une famille : mise ×0,5
+EXPO_MAX = 0.6                           # au-delà de 60 % : refus
 
 # Le tableau macro : indices, taux, dollar, matières premières, peur (VIX)… lus sur Yahoo Finance (gratuit, souvent
 # 10 à 15 min de retard pour les futures), toutes les 5 min. Les IA le lisent avant chaque décision : c'est le
@@ -119,14 +140,18 @@ MACRO_TOUTES = 300
 HEURE_BILAN = (21, 30)                  # UTC : Bourse de New York fermée (22 h 30 à Paris)
 PARAMS_IA = {"seuil_verif": (0.5, 0.8), "seuil_mc": (0.35, 0.6), "kelly_fraction": (0.2, 0.7), "mise_max": (0.05, 0.3),
              "risque_par_operation": (0.003, 0.02), "levier_max": (1, 5), "positions_max": (1, 5),
-             "pause_min": (20, 180), "duree_max_h": (6, 72), "duree_max_jours_actions": (5, 30)}
+             "pause_min": (20, 180), "duree_max_h": (6, 72), "duree_max_jours_actions": (5, 30),
+             "tendance_part": (0.15, 0.5), "momentum_part": (0.0, 0.35)}
+PARTS = ("tendance_part", "momentum_part")      # l'allocation du capital entre desks : ±0,1 par bilan, total ≤ 0,7
+PARTS_TOTAL_MAX = 0.7
 PAS_MAX = 0.3
 CHANGEMENTS_MAX = 3
 CONSIGNES_MAX = 5
 
 _verrou = threading.RLock()
 _etat = None
-_analyse = {"crypto": False, "action": False, "pause": False, "calibration": False, "bilan": False, "tendance": False, "macro": False}
+_analyse = {"crypto": False, "action": False, "pause": False, "calibration": False, "bilan": False, "tendance": False,
+            "macro": False, "momentum": False}
 _fil = threading.local()                 # quel desk (crypto / action) parle dans ce fil, pour la trace
 NOMS_DESK = {"crypto": "CRYPTOS", "action": "BOURSE"}
 
@@ -657,6 +682,7 @@ def _fermer(pos, prix, motif):
     _compter(etat["cumul"], fill)
     if _famille(pos) in ("ia", "moi"):        # les IA apprennent aussi de TES opérations
         _apprendre(pos, gain)
+        sources.noter(etat.setdefault("sources_notes", {}), pos, gain)
     if pos.get("proba_gain") is not None:                 # calibration : Fable et le Monte-Carlo avaient-ils raison ?
         y = 1.0 if gain > 0 else 0.0
         etat.setdefault("brier", []).append({"fable": round((pos["proba_gain"] - y) ** 2, 4),
@@ -682,7 +708,9 @@ def _nouvelle_position(analyse, decision, marge):
             "raison": decision["raison"], "p_long": analyse["p_long"], "p_dir": analyse["p_dir"],
             "mc": analyse["mc"]["p"], "kelly": analyse["mc"]["kelly"], "signaux": analyse["signaux"],
             "taux": analyse.get("taux"), "proba_gain": decision.get("proba_gain"),
-            "tendance_fond": _tendance_fond(analyse["symbole"]) if analyse["classe"] == "crypto" else None}
+            "tendance_fond": _tendance_fond(analyse["symbole"]) if analyse["classe"] == "crypto" else None,
+            "sources": sources.votes(analyse["symbole"], analyse["classe"],
+                                     (charger()["pieces"].get(analyse["symbole"]) or {}).get("var24"))}
 
 
 def _facteurs_prudence(etat, analyse, mc):
@@ -714,11 +742,34 @@ def _taille(etat, analyse, decision, mc):
     memes = sum(1 for x in etat["positions"] if x.get("classe") == analyse["classe"] and x["sens"] == decision["sens"])
     f_corr = 0.5 if memes >= 2 else 1.0
     f_prudence, notes = _facteurs_prudence(etat, analyse, mc)
-    mise = min(mise_kelly, mise_risque) * f_recul * f_corr * f_prudence
+    f_risque, notes_risque = _responsable_risque(etat, analyse, decision, v)
+    notes += notes_risque
+    mise = min(mise_kelly, mise_risque) * f_recul * f_corr * f_prudence * f_risque
     detail = (f"Kelly {kelly:+.3f} (p {p:.2f}) → {mise_kelly:,.0f} $ ; règle des {r['risque_par_operation']:.1%} → "
               f"{mise_risque:,.0f} $ ; recul ×{f_recul:.2f} ; corrélation ×{f_corr:.1f}"
               + "".join(" ; " + n for n in notes))
     return mise, _esp(detail)
+
+
+def _responsable_risque(etat, analyse, decision, v):
+    """Le responsable du risque (sans IA) regarde le compte ENTIER, tous desks confondus :
+    - le même actif déjà tenu dans le même sens par un autre desk (tendance, momentum, toi) : c'est un pari en double → ×0,5 ;
+    - l'exposition NETTE de la famille d'actifs dans ce sens : au-delà de 40 % du compte → ×0,5, au-delà de 60 % → refus."""
+    f, notes = 1.0, []
+    if any(p["symbole"] == analyse["symbole"] and p["sens"] == decision["sens"] and _famille(p) != "ia"
+           for p in etat["positions"]):
+        f *= 0.5
+        notes.append("déjà tenu dans ce sens par un autre desk ×0,5")
+    signe = 1 if decision["sens"] == "long" else -1
+    nette = sum(p["notionnel"] * (1 if p["sens"] == "long" else -1) for p in etat["positions"]
+                if classe(p["symbole"]) == analyse["classe"]) * signe / max(v, 1)
+    if nette > EXPO_MAX:
+        f = 0.0
+        notes.append(f"exposition nette {analyse['classe']} {'hausse' if signe > 0 else 'baisse'} {nette:.0%} du compte : refus")
+    elif nette > EXPO_REDUITE:
+        f *= 0.5
+        notes.append(f"exposition nette {nette:.0%} du compte ×0,5")
+    return f, notes
 
 
 def _ouvrir(analyse, decision, verif, mise):
@@ -753,7 +804,7 @@ def _resultat(pos, p):
         return "OBJECTIF"
     if (long_ and p <= pos["sl"]) or (not long_ and p >= pos["sl"]):
         return "STOP"
-    if pos.get("tendance") or pos.get("manuel"):
+    if pos.get("tendance") or pos.get("manuel") or pos.get("momentum"):
         return None                       # desk tendance : revu chaque jour ; tes positions : seulement ton stop / objectif
     r = _etat["reglages"]
     duree = r["duree_max_h"] * 3600 if pos["classe"] == "crypto" else r["duree_max_jours_actions"] * 86400
@@ -817,6 +868,7 @@ def suivre_positions(avec_actions=False):
                                              | {"sortie": p, "gain": gain, "motif": motif, "ferme_le": time.time()})
                 del etat["ombres_closes"][:-200]
                 _apprendre(pos, gain)
+                sources.noter(etat.setdefault("sources_notes", {}), pos, gain)
                 _tracer("coeur", _esp(f"fantôme {court(pos['symbole'])} {pos['sens']} ({pos['pourquoi']}) : {motif}, "
                                       f"{gain:+,.2f} $ — le refus {'a évité une perte' if gain < 0 else 'a coûté un gain'}"))
         v = valeur(etat)
@@ -1045,7 +1097,7 @@ def _exposition(etat):
     """Combien d'argent est engagé à la hausse et à la baisse, par famille (pour voir les paris en double)."""
     morceaux = []
     groupe = lambda p: p["classe"] if _famille(p) == "ia" else _famille(p)
-    for cl in ("crypto", "action", "tendance", "moi"):
+    for cl in ("crypto", "action", "tendance", "momentum", "moi"):
         hausse = sum(p["notionnel"] for p in etat["positions"] if groupe(p) == cl and p["sens"] == "long")
         baisse = sum(p["notionnel"] for p in etat["positions"] if groupe(p) == cl and p["sens"] == "short")
         if hausse or baisse:
@@ -1056,6 +1108,7 @@ def _exposition(etat):
 def _contexte(etat, pieces, candidats=None):
     r = etat["reglages"]
     etiquette = lambda p: {"tendance": "[desk tendance, systématique] ", "ia": "",
+                           "momentum": "[desk momentum actions, systématique] ",
                            "moi": "[position du PROPRIÉTAIRE, verrouillée : hors de ton ressort] " if p.get("verrou") else
                            "[position du PROPRIÉTAIRE, NON verrouillée : tu peux proposer de la fermer (fermer_proprietaire)] "}[_famille(p)]
     pos = "\n".join(f"- {etiquette(p)}{p['symbole']} {p['sens']} {p['levier']}x entrée {p['entree']:.6g}, actuel {p.get('prix', 0):.6g}, "
@@ -1108,6 +1161,9 @@ def _contexte(etat, pieces, candidats=None):
     macro = _macro_texte(etat)
     if macro:
         texte += "\n" + macro + "\n"
+    src = sources.texte(montres, etat.get("sources_notes"))
+    if src:
+        texte += "\n" + src + "\n"
     infos = _veille_texte(etat, montres)
     if infos:
         texte += ("\n\nACTUALITÉS ET CALENDRIER (recherche web ; les PRIX DU MOTEUR ci-dessus sont en direct et font "
@@ -1183,9 +1239,30 @@ def _noter(cl, decision, issue, **extra):
 
 
 def _jour(etat):
-    jour = date.today().isoformat()
+    jour = time.strftime("%Y-%m-%d", time.gmtime())
     if etat["appels"]["jour"] != jour:
-        etat["appels"] = {"jour": jour, "n": 0, "cout": 0.0}
+        etat["appels"] = {"jour": jour, "n": 0, "cout": 0.0, "tri": 0, "tri_non": 0}
+
+
+def _budget_permis(r):
+    """Le budget du jour est étalé : à chaque instant on peut avoir dépensé la part écoulée de la journée (+ 1 h
+    d'avance), hors réserve pour le bilan du soir. Ainsi le quota ne s'épuise plus à 15 h en laissant le desk aveugle."""
+    t = time.gmtime()
+    minutes = t.tm_hour * 60 + t.tm_min
+    utile = max(0.0, r.get("budget_jour", 3.0) - RESERVE_BILAN)
+    return round(utile * min(1.0, (minutes + 60) / 1440), 3)
+
+
+SCHEMA_TRI = {"type": "object", "additionalProperties": False, "required": ["appeler", "symbole", "raison"],
+              "properties": {"appeler": {"type": "boolean"}, "symbole": {"type": "string"}, "raison": {"type": "string"}}}
+CONSIGNE_TRI = (
+    "Tu es l'assistant d'un desk de trading (simulation, mais on décide comme si l'argent était réel). Le gérant "
+    "principal, un modèle coûteux, ne doit être dérangé que si une ouverture a de vraies chances d'être rentable APRÈS "
+    "frais. À partir du dossier ci-dessous (signaux, probabilités, Monte-Carlo, tendance de fond, positions, leçons), "
+    "réponds appeler=true seulement si au moins un candidat présente un avantage net et cohérent : signaux qui vont "
+    "dans le même sens, Monte-Carlo favorable, pas à contre-courant de la tendance de fond sans raison forte, pas de "
+    "pari en double avec une position déjà ouverte. Dans le doute sur un signal moyen, réponds false : attendre ne coûte "
+    "rien. Donne le symbole le plus prometteur et une raison courte (20 mots maximum, en français).")
 
 
 def _score(a):
@@ -1195,7 +1272,7 @@ def _score(a):
 
 
 def _net(a):
-    return _score(a) > 0 and a["mc"]["kelly"] > 0 and abs(a["p_long"] - 0.5) >= 0.08
+    return _score(a) > 0 and a["mc"]["kelly"] > 0 and abs(a["p_long"] - 0.5) >= SEUIL_NET.get(a["classe"], 0.08)
 
 
 def _classer(etat, pieces):
@@ -1297,6 +1374,10 @@ def decider(force=False, cl="crypto"):
         duree = time.time() - debut
         if not pieces:
             return {"ok": False, "message": "Données de marché injoignables."}
+        try:
+            sources.calendrier()                       # en cache 6 h
+        except Exception:
+            pass
         with _verrou:
             etat = charger()
             dans_ce_desk = {a["symbole"] for a in pieces}
@@ -1315,7 +1396,13 @@ def decider(force=False, cl="crypto"):
                 motif = ("nombre maximal de positions atteint pour ce desk" if len(mes_positions) >= r["positions_max"] else
                          "Bourses fermées" if cl == "action" and not any(a.get("ouvert") for a in pieces) else
                          "rien d'assez net : on attend" if not nets else
+                         (f"annonce économique majeure ({ev['pays']} {ev['titre']}, "
+                          f"{time.strftime('%H:%M UTC', time.gmtime(ev['t']))}) : on n'ouvre rien autour")
+                         if (ev := sources.evenement_bloquant(cache_seul=True)) else
                          "quota de décisions du jour atteint (commun aux deux desks)" if etat["appels"]["n"] >= r["appels_max_jour"] else
+                         (f"budget IA du moment atteint ({etat['appels']['cout']:.2f} $ dépensés, {_budget_permis(r):.2f} $ "
+                          f"permis à cette heure sur {r.get('budget_jour', 3.0):.2f} $/jour)")
+                         if etat["appels"]["cout"] >= _budget_permis(r) else
                          None if nouvelles and depuis >= PAUSE_OCCASION else
                          None if depuis >= r["pause_min"] * 60 else
                          (f"nouvelle occasion ({', '.join(court(a['symbole']) for a in nouvelles)}) : Fable dans "
@@ -1336,6 +1423,31 @@ def decider(force=False, cl="crypto"):
             for k in [k for k, t in vus.items() if time.time() - t > 86400]:
                 del vus[k]
             _sauver()
+        try:
+            sources.rafraichir(choix)                  # gratuit, en cache 15 min
+        except Exception as e:
+            _tracer("coeur", f"sources complémentaires indisponibles ({e})")
+        if not force and r.get("tri_haiku", True):
+            try:
+                with _verrou:
+                    dossier = _contexte(charger(), pieces, choix)
+                tri, _ = _appeler(RAPIDE, CONSIGNE_TRI, dossier, SCHEMA_TRI, "low")
+            except Exception as e:
+                tri = {"appeler": True, "symbole": "", "raison": f"tri impossible ({e})"}
+            with _verrou:
+                ap = charger()["appels"]
+                ap["tri"] = ap.get("tri", 0) + 1
+                if not tri["appeler"]:
+                    ap["n"] -= 1                       # Fable n'a pas été appelé
+                    ap["tri_non"] = ap.get("tri_non", 0) + 1
+            if not tri["appeler"]:
+                _tracer("tri", f"Haiku : pas la peine d'appeler Fable — {tri['raison']}")
+                _noter(cl, {"action": "attendre", "raison": "tri Haiku : " + tri["raison"]}, "attendre",
+                       candidats=[court(a["symbole"]) for a in choix])
+                with _verrou:
+                    _sauver()
+                return {"ok": True, "message": "tri : on attend"}
+            _tracer("tri", f"Haiku : à étudier ({court(tri['symbole']) if tri['symbole'] else '?'}) — {tri['raison']}")
         if r.get("veille_web", True):
             try:
                 _veille(etat, choix)
@@ -1373,6 +1485,11 @@ def decider(force=False, cl="crypto"):
         if analyse["classe"] == "action":
             if (decision["sens"] != "long" and not vente_possible(sym)) or not extras.ouvert(sym)[0]:
                 _tracer("coeur", f"refusé : {sym} — vente à découvert d'une action ou d'un ETF, ou marché fermé")
+                return {"ok": False}
+            if (t_res := sources.resultats_proches(sym)):
+                _tracer("coeur", f"refusé : {sym} publie ses résultats le "
+                                 f"{time.strftime('%d/%m', time.gmtime(t_res))} — trop risqué à si court terme")
+                _noter(cl, decision, "refus", motif="résultats trop proches")
                 return {"ok": False}
             decision["levier"] = 1
             decision["tp_pct"] = _borne(float(decision["tp_pct"]), 1, 40)
@@ -1656,6 +1773,122 @@ def _fermer_tendance(motif="DESK TENDANCE ARRÊTÉ"):
         _sauver()
 
 
+# ---------------------------------------------------------------- le desk momentum (sans IA) ---------------
+
+def _classement_momentum(r):
+    """Score 12-1 de chaque action suivie : hausse entre il y a 12 mois et il y a 1 mois (le dernier mois, souvent
+    un retour en arrière, est exclu)."""
+    scores = {}
+    for sym in r.get("actions") or []:
+        try:
+            c = marche.bougies(sym, "1d", 400)["c"]
+        except Exception:
+            continue
+        if len(c) >= 253 and c[-253] > 0:
+            scores[sym] = round(c[-22] / c[-253] - 1, 4)
+    return sorted(scores.items(), key=lambda x: -x[1])
+
+
+def reequilibrer_momentum():
+    """Tous les ~21 jours de Bourse : on vend ce qui est sorti du podium, on achète ce qui y entre (à parts égales).
+    Un ordre dont la Bourse est fermée attend : le desk réessaie toutes les 30 min jusqu'à ce que tout soit fait."""
+    if _analyse["momentum"]:
+        return
+    _analyse["momentum"] = True
+    _fil.desk = None
+    try:
+        with _verrou:
+            r = dict(charger()["reglages"])
+            _etat.setdefault("momentum", {})["essai"] = time.time()
+        classement = _classement_momentum(r)
+        if len(classement) < MOMENTUM_GARDER + 2:
+            _tracer("momentum", "desk momentum : historique des actions incomplet, on réessaiera")
+            return
+        podium = [s for s, _ in classement[:MOMENTUM_GARDER]]
+        tenues = {p["symbole"] for p in charger()["positions"] if p.get("momentum")}
+        prix, ouvert = {}, {}
+        for sym in set(podium) | tenues:
+            ouvert[sym] = extras.ouvert(sym)[0]
+            if ouvert[sym]:
+                try:
+                    prix[sym] = _prix_action(sym)
+                except Exception:
+                    ouvert[sym] = False
+        with _verrou:
+            etat = charger()
+            m = etat.setdefault("momentum", {})
+            budget = r["momentum_part"] * valeur(etat)
+            voulu = budget / MOMENTUM_GARDER
+            lignes, attente = [], []
+            for pos in [p for p in etat["positions"] if p.get("momentum")]:
+                sym = pos["symbole"]
+                garder = sym in podium and abs(pos["notionnel"] - voulu) <= TENDANCE_ECART * pos["notionnel"]
+                if garder:
+                    lignes.append({"symbole": sym, "action": "gardée", "score": dict(classement).get(sym),
+                                   "latent": round(_pnl(pos, pos.get("prix", pos["entree"])), 2)})
+                elif ouvert.get(sym) and sym in prix:
+                    fill = _fermer(pos, prix[sym], "MOMENTUM : SORTIE DU PODIUM" if sym not in podium else "MOMENTUM : RÉÉQUILIBRAGE")
+                    lignes.append({"symbole": sym, "action": "vendue" if sym not in podium else "ajustée",
+                                   "score": dict(classement).get(sym), "gain": fill["gain"]})
+                else:
+                    attente.append(sym)
+            for sym in podium:
+                if any(p.get("momentum") and p["symbole"] == sym for p in etat["positions"]):
+                    continue
+                if not (ouvert.get(sym) and sym in prix):
+                    attente.append(sym)
+                    continue
+                n = round(min(voulu, etat["cash"] / (1 + FRAIS["momentum"])), 2)
+                if n < 20:
+                    continue
+                px = prix[sym]
+                pos = {"id": uuid.uuid4().hex[:8], "symbole": sym, "classe": "action", "nom": extras.nom(sym),
+                       "momentum": True, "sens": "long", "levier": 1, "entree": px, "prix": px, "marge": n, "notionnel": n,
+                       "ouvert_le": time.time(), "tp": px * 100, "sl": px * (1 - MOMENTUM_STOP), "liquidation": 0.0,
+                       "taux": 0.0, "raison": f"momentum 12-1 {dict(classement)[sym]:+.0%}, n° {podium.index(sym) + 1} "
+                                              f"sur {len(classement)} → {n:,.0f} $"}
+                pos["sl_initial"] = pos["sl"]
+                etat["cash"] -= n * (1 + FRAIS["momentum"])
+                etat["positions"].append(pos)
+                lignes.append({"symbole": sym, "action": "achetée", "score": dict(classement)[sym], "montant": n})
+            m.update(classement=classement, budget=round(budget, 2), en_attente=sorted(set(attente)))
+            if not attente:
+                m["t"] = time.time()                   # rééquilibrage complet : le prochain dans ~4 semaines
+            if lignes:
+                etat.setdefault("reequilibrages_momentum", []).append(
+                    {"t": time.time(), "budget": round(budget, 2), "podium": podium, "lignes": lignes,
+                     "en_attente": sorted(set(attente))})
+                del etat["reequilibrages_momentum"][:-60]
+            fait = [f"{x['action']} {x['symbole']}" for x in lignes if x["action"] != "gardée"]
+            _tracer("momentum", _esp(f"desk momentum (budget {budget:,.0f} $), podium {', '.join(podium)} : "
+                                     + (", ".join(fait) if fait else "rien à changer")
+                                     + (f" ; en attente d'ouverture de Bourse : {', '.join(sorted(set(attente)))}" if attente else "")))
+            _sauver()
+    except Exception as e:
+        _tracer("momentum", f"desk momentum : erreur ({e})")
+    finally:
+        _analyse["momentum"] = False
+
+
+def _momentum_du(etat):
+    r, m = etat["reglages"], etat.get("momentum") or {}
+    if not (r.get("momentum_active", True) and r.get("momentum_part", 0) > 0 and r.get("actions")):
+        return False
+    if time.time() - m.get("essai", 0) < 1800:
+        return False
+    return (time.time() - m.get("t", 0) > MOMENTUM_TOUS_LES or bool(m.get("en_attente"))
+            or not any(p.get("momentum") for p in etat["positions"]))
+
+
+def _fermer_momentum(motif="DESK MOMENTUM ARRÊTÉ"):
+    with _verrou:
+        etat = charger()
+        for pos in [p for p in etat["positions"] if p.get("momentum")]:
+            _fermer(pos, pos.get("prix", pos["entree"]), motif)
+        etat.setdefault("momentum", {}).update(t=0, en_attente=[])
+        _sauver()
+
+
 def maj_fond():
     """Desk tendance arrêté : on calcule quand même la tendance de fond chaque jour, pour que les IA la voient."""
     if _analyse["tendance"]:
@@ -1679,7 +1912,7 @@ def maj_fond():
 # opération crypto des IA est notée « dans le sens » ou « contre » la tendance de fond 30 jours à son ouverture.
 
 COURBE_DESKS_PAS = 600
-FAMILLES = ("ia", "tendance", "moi")      # courbe_desks : [t, ia, tendance, moi]                   # un point toutes les 10 min : 3000 points ≈ 3 semaines
+FAMILLES = ("ia", "tendance", "moi", "momentum")      # courbe_desks : [t, ia, tendance, moi, momentum]                   # un point toutes les 10 min : 3000 points ≈ 3 semaines
 
 
 def _cumul_vide():
@@ -1687,7 +1920,8 @@ def _cumul_vide():
 
 
 def _famille(p):
-    return "tendance" if p.get("tendance") else "moi" if p.get("manuel") else "ia"
+    return ("tendance" if p.get("tendance") else "moi" if p.get("manuel") else "momentum" if p.get("momentum")
+            else "ia")
 
 
 def _frais_entree(p):
@@ -1774,9 +2008,11 @@ def comparaison(etat=None):
                 for nom, duree in (("24 h", 86400), ("7 jours", 7 * 86400))]
     periodes.append({"nom": "depuis le début", **maintenant})
     part = r.get("tendance_part", 0) if r.get("tendance_active", True) else 0
+    part_m = r.get("momentum_part", 0) if r.get("momentum_active", True) else 0
     dernier = next((b for b in reversed(etat.get("bilans") or []) if b["synthese"].get("face_a_la_tendance")), None)
-    return {"periodes": periodes, "part": part, "confie": {"ia": round(r["capital_depart"] * (1 - part), 2),
-                                                           "tendance": round(r["capital_depart"] * part, 2)},
+    return {"periodes": periodes, "part": part, "part_momentum": part_m,
+            "confie": {"ia": round(r["capital_depart"] * (1 - part - part_m), 2),
+                       "tendance": round(r["capital_depart"] * part, 2), "momentum": round(r["capital_depart"] * part_m, 2)},
             "operations": {k: dict(etat["cumul"][k]) for k in FAMILLES}, "sens": _avec_contre(etat["fills"]),
             "conclusion": {"t": dernier["t"], "texte": dernier["synthese"]["face_a_la_tendance"]} if dernier else None,
             "jours": TENDANCE_JOURS}
@@ -1801,7 +2037,11 @@ def _face_texte(etat, depuis=None):
         per.insert(0, {"nom": "depuis le dernier bilan", **e})
     lignes = [f"FACE AU DESK TENDANCE (référence SANS IA sur le même compte : chaque crypto tenue dans le sens de sa "
               f"tendance {TENDANCE_JOURS} j ; il gère {cp['part']:.0%} du compte, vous le reste ; frais compris) :",
-              " ; ".join(f"{p['nom']} : vous {p['ia']:+,.2f} $, desk tendance {p['tendance']:+,.2f} $" for p in per),
+              " ; ".join(f"{p['nom']} : vous {p['ia']:+,.2f} $, desk tendance {p['tendance']:+,.2f} $"
+                         + (f", desk momentum actions {p.get('momentum') or 0:+,.2f} $" if cp["part_momentum"]
+                            or cp["operations"]["momentum"]["n"] else "") for p in per),
+              (f"Desk MOMENTUM (sans IA, {cp['part_momentum']:.0%} du compte) : chaque mois, les {MOMENTUM_GARDER} actions "
+               "les plus fortes sur 12 mois (hors dernier mois), à parts égales." if cp["part_momentum"] else ""),
               "Constaté : " + _sens_texte(cp["sens"]) + "."]
     if cp["conclusion"]:
         lignes.append(f"Votre conclusion du bilan du {time.strftime('%d/%m', time.gmtime(cp['conclusion']['t']))} : "
@@ -1889,7 +2129,10 @@ CONSIGNE_BILAN_FABLE = (
     "sont réels et l'argent doit être traité comme le tien). C'est le bilan du soir. Analyse honnêtement TA journée : "
     "points positifs (ce qui a marché et pourquoi, à garder) ; erreurs (ordres imprudents, attentes inutiles, "
     "probabilités mal estimées, risques ignorés) avec leur cause ; puis 0 à 3 propositions de changement de réglage, "
-    "chacune justifiée par des faits du dossier. Opus lira ton analyse et te répondra.\n\n" + _REGLES_BILAN + "\n\n" + METHODE)
+    "chacune justifiée par des faits du dossier. Opus lira ton analyse et te répondra. Tu pilotes aussi l'ALLOCATION "
+    "du capital entre desks (tendance_part, momentum_part ; le reste vous revient) : donne plus aux desks qui font "
+    "mieux SUR PLUSIEURS JOURS, ajusté du risque (gain rapporté au recul), jamais sur une seule journée ni sur moins "
+    "d'une dizaine d'opérations ; dans le doute, ne change pas l'allocation.\n\n" + _REGLES_BILAN + "\n\n" + METHODE)
 CONSIGNE_BILAN_OPUS = (
     "Tu es Opus, le vérificateur d'un desk de trading (cryptos et actions, compte commun, argent à traiter comme réel). "
     "C'est le bilan du soir. Lis l'auto-analyse de Fable, le décideur : dans « reponse », dis-lui ce qu'il a bien vu, "
@@ -1897,7 +2140,8 @@ CONSIGNE_BILAN_OPUS = (
     "protégé le compte ou coûté des gains (les fantômes le montrent) ? tes notes étaient-elles trop sévères, trop "
     "indulgentes ? Donne ton avis sur CHAQUE proposition de Fable (pour / contre / autre valeur) et ajoute les tiennes "
     "(position « pour »). Un changement ne sera appliqué que si vous êtes d'accord tous les deux. Vérifie aussi son "
-    "explication de l'écart avec le desk tendance : est-elle honnête, ou cherche-t-elle une excuse ?\n\n" + _REGLES_BILAN
+    "explication de l'écart avec le desk tendance : est-elle honnête, ou cherche-t-elle une excuse ? Sur l'ALLOCATION "
+    "(tendance_part, momentum_part), refuse tout mouvement qui court après une seule journée.\n\n" + _REGLES_BILAN
     + "\n\n" + METHODE)
 CONSIGNE_BILAN_SYNTHESE = (
     "Tu es Fable. Tu as fait ton auto-analyse et Opus t'a répondu. Arrête le bilan du jour : « resume » en 3 à 5 phrases "
@@ -1978,12 +2222,21 @@ def _dossier_bilan(etat):
     lignes += ["", f"OPÉRATIONS REFUSÉES SUIVIES EN FANTÔME, CLOSES SUR LA PÉRIODE ({len(ombres)}) :"] + [
         _esp(f"- {court(o['symbole'])} {o['sens']} ({o['pourquoi']}) : {o['motif']}, aurait fait {o['gain']:+,.2f} $")
         for o in ombres] + ([] if ombres else ["- aucune"])
+    lignes += ["", "SOURCES COMPLÉMENTAIRES (foule, acheteurs, intérêt ouvert, peur & avidité) : "
+               + sources.notes_texte(etat.get("sources_notes") or {})]
     lignes += ["", f"FIABILITÉ GLOBALE : {_fiabilite(etat)}",
                f"POIDS DES SIGNAUX : cryptos — {_poids_texte('crypto', etat)} ; actions — {_poids_texte('action', etat)}",
                "", "RÉGLAGES MODIFIABLES (valeur actuelle → bornes) :"]
     lignes += [f"- {k} = {r[k]} → entre {a} et {b}" for k, (a, b) in PARAMS_IA.items()]
+    lignes += [f"ALLOCATION DU CAPITAL : tendance_part {r.get('tendance_part', 0)} (desk tendance cryptos, sans IA), "
+               f"momentum_part {r.get('momentum_part', 0)} (desk momentum actions, sans IA), le reste à vos deux desks. "
+               f"Chaque part bouge d'au plus 0,1 par bilan, total des deux ≤ {PARTS_TOTAL_MAX}."]
+    ap = etat["appels"]
+    lignes += [f"BUDGET IA : {ap['cout']:.2f} $ dépensés aujourd'hui sur {r.get('budget_jour', 3.0):.2f} $/jour "
+               f"({ap['n']} décisions de Fable ; Haiku a trié {ap.get('tri', 0)} fois et écarté {ap.get('tri_non', 0)} "
+               "candidats sans déranger Fable)."]
     lignes += [f"Autres réglages (non modifiables par vous) : appels_max_jour {r['appels_max_jour']}, recul_max {r['recul_max']}, "
-               f"stop_suiveur {r['stop_suiveur']}."]
+               f"budget_jour {r.get('budget_jour', 3.0)}, stop_suiveur {r['stop_suiveur']}."]
     if etat.get("consignes"):
         lignes += ["", "CONSIGNES EN VIGUEUR :"] + [f"- {c}" for c in etat["consignes"]]
     if bilans:
@@ -2019,6 +2272,9 @@ def _appliquer(r, changements, avis):
         entier = isinstance(REGLAGES[k], int)
         if k in ("levier_max", "positions_max"):
             bas, haut = avant - 1, avant + 1
+        elif k in PARTS:
+            autres = sum(r.get(p, 0) for p in PARTS if p != k)
+            bas, haut = avant - 0.1, min(avant + 0.1, PARTS_TOTAL_MAX - autres)
         else:
             bas, haut = avant * (1 - PAS_MAX), avant * (1 + PAS_MAX)
         bas, haut = max(min(a, avant), bas), min(max(b, avant), haut)   # hors bornes : on peut y revenir pas à pas
@@ -2182,7 +2438,7 @@ def vue():
                       for k, (s, w) in poids_effectifs(cl, etat).items()} for cl in SIGNAUX}
         par_classe = {}
         groupe = lambda x: x.get("classe", "crypto") if _famille(x) == "ia" else _famille(x)
-        for cl in ("crypto", "action", "tendance", "moi"):
+        for cl in ("crypto", "action", "tendance", "momentum", "moi"):
             f = [x for x in fills if groupe(x) == cl]
             par_classe[cl] = {"n": len(f), "gagnes": sum(x["gain"] > 0 for x in f), "total": round(sum(x["gain"] for x in f), 2)}
         return {"reglages": r, "modeles": {"decideur": {"id": DECIDEUR, "nom": config.MODELES[DECIDEUR]["nom"],
@@ -2201,7 +2457,12 @@ def vue():
                                "positions": sum(p.get("classe") == cl and _famille(p) == "ia" for p in etat["positions"]),
                                "derniere_decision": (etat["derniere_decision"] or {}).get(cl, 0)} for cl in ("crypto", "action")},
                 "derniere_analyse": etat["derniere_analyse"], "derniere_decision": max((etat["derniere_decision"] or {}).values(), default=0),
-                "appels": etat["appels"], "signaux": SIGNAUX, "poids": poids, "tirages": NB_TIRAGES,
+                "appels": etat["appels"], "budget": {"jour": r.get("budget_jour", 3.0), "permis": _budget_permis(r),
+                                                     "reserve": RESERVE_BILAN},
+                "momentum": {**(etat.get("momentum") or {}), "garder": MOMENTUM_GARDER, "en_cours": _analyse["momentum"],
+                             "journal": (etat.get("reequilibrages_momentum") or [])[-6:][::-1]},
+                "sources": sources.vue(etat.get("sources_notes") or {}),
+                "signaux": SIGNAUX, "poids": poids, "tirages": NB_TIRAGES,
                 "calibration_t": etat["calibration"].get("t", 0), "lecons": etat["lecons"][-12:][::-1],
                 "ombres": {"en_cours": len(etat["ombres"]), "n": len(o), "gagnes": sum(x["gain"] > 0 for x in o),
                            "total": round(sum(x["gain"] for x in o), 2), "dernieres": o[-8:][::-1]},
@@ -2222,10 +2483,13 @@ def modifier_reglages(d):
             if k == "actif":
                 r["actif"] = bool(v)
                 _tracer("coeur", "desk démarré" if v else "desk en pause")
-            elif k in ("stop_suiveur", "actions_actives", "veille_web", "conseil_actif", "conseil_modifie", "tendance_active"):
+            elif k in ("stop_suiveur", "actions_actives", "veille_web", "conseil_actif", "conseil_modifie", "tendance_active",
+                       "momentum_active", "tri_haiku"):
                 r[k] = bool(v)
                 if k == "tendance_active" and not v:
                     threading.Thread(target=_fermer_tendance, daemon=True).start()
+                if k == "momentum_active" and not v:
+                    threading.Thread(target=_fermer_momentum, daemon=True).start()
             elif k in ("actions", "etf", "futures"):
                 liste = [s.strip().upper() for s in (v.split(",") if isinstance(v, str) else v or [])]
                 liste = [s for s in dict.fromkeys(liste) if s and len(s) <= 12 and all(c.isalnum() or c in ".-^=" for c in s)
@@ -2425,6 +2689,8 @@ def boucle():
             elif (not (r.get("tendance_active", True) and r.get("tendance_part", 0) > 0) and not _analyse["tendance"]
                   and time.time() - (etat.get("tendance") or {}).get("t", 0) > 86400):
                 threading.Thread(target=maj_fond, daemon=True).start()     # desk arrêté : la tendance de fond reste lue
+            if not _analyse["momentum"] and _momentum_du(etat):
+                threading.Thread(target=reequilibrer_momentum, daemon=True).start()   # chaque mois, Bourse ouverte
             try:
                 from neo.trading import previsions
                 previsions.tic()                       # prévisions à plusieurs mois : notation chaque jour, série chaque semaine
