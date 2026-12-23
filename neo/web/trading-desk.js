@@ -74,6 +74,7 @@
     desk_apprentissage: ["Ce que le desk a appris", "Chaque jour, le moteur mesure sur l'historique si chaque signal a vraiment annoncé la suite (corrélation de rang). S'il a annoncé l'inverse de façon nette, il est presque ignoré (le test sur l'historique a montré que le lire à l'envers fait perdre). Après chaque opération, les signaux qui avaient raison gagnent un peu de poids (« ajustement »)."],
     desk_conseil: ["Le conseil du soir", "Chaque soir à 22 h 30 (heure de Paris), Fable relit sa journée (opérations, attentes, refus, fantômes) et fait son auto-analyse ; Opus la critique et fait la sienne ; Fable conclut. Ils peuvent changer certains réglages — seulement s'ils sont d'accord tous les deux, dans des limites étroites (au plus ±30 % par soir) — et écrire des consignes que les deux desks liront avant chaque décision. Tu peux annuler n'importe quel changement."],
     desk_tendance: ["Desk tendance (sans IA)", "La seule stratégie crypto qui a gagné au test sur l'historique : chaque crypto est tenue dans le sens de sa tendance des 30 derniers jours (hausse → achat, baisse → vente à découvert), avec une taille inversement proportionnelle à son agitation, pour que chacune pèse le même risque. Rééquilibré une fois par jour (vers 1 h du matin), sans IA donc sans coût. Les positions durent souvent des semaines."],
+    desk_face: ["Les IA face au desk tendance", "Le desk tendance (sans IA, sans coût) sert d'étalon : si Fable et Opus ne font pas mieux que lui, leurs décisions ne valent pas leur prix. Gains en dollars, frais et financement compris (les deux ensemble = le gain du compte). « Pour 100 $ confiés » corrige la différence de taille : le desk tendance ne gère qu'une part du compte. Dessous : les opérations crypto des IA dans le sens de la tendance des 30 jours, ou contre elle. Fable et Opus voient tout cela avant chaque décision et en tirent une conclusion chaque soir."],
     desk_macro: ["Ce que les IA voient", "Indices, taux, dollar, matières premières et indice de la peur (VIX), relus toutes les 5 minutes sur Yahoo Finance (jusqu'à 15 min de retard pour les futures). Ce tableau est ajouté à chaque décision de Fable et d'Opus : il leur donne le « climat » du marché. Ces marchés ne sont pas tradés : sur 10 ans, les suivre par tendance ne battait pas le S&P 500."],
     desk_tv: ["TradingView", "Les widgets officiels et gratuits de TradingView, en direct, pour toi. Les IA ne peuvent pas les lire (TradingView n'autorise pas la récupération automatique de ses données) : elles utilisent le tableau de gauche."],
     desk_consignes: ["Consignes en vigueur", "Des règles courtes tirées par Fable et Opus de leurs propres erreurs. Elles sont ajoutées à chaque décision des deux desks, jusqu'au prochain bilan qui les garde, les corrige ou les retire. ✕ = la retirer toi-même."],
@@ -129,6 +130,7 @@
         <div id="b-gauche">
           ${bloc("b-positions", "Positions ouvertes", "desk_positions", '<div id="b-positions-corps"></div>')}
           ${bloc("d-courbe", "Courbe du capital", "", "<canvas></canvas>")}
+          ${bloc("b-face", "Les IA face au desk tendance", "desk_face", '<div id="b-face-corps"></div><canvas></canvas><div id="b-face-legende"></div>')}
           ${bloc("b-fil", "Fil des décisions", "desk_fil", '<div id="b-fil-liste"></div>')}
         </div>
         <div id="b-droite">
@@ -483,6 +485,61 @@
     el("d-courbe-info").innerHTML = `sommet ${dollars(c.sommet, 0)}` + (c.pire_recul < 0 ? ` · pire recul <span class="d-baisse">${signe(c.pire_recul, 0)}</span>` : "");
     rendreFil(eps);
     dessinerCourbe();
+    rendreFace();
+  }
+
+  // ---- les IA face au desk tendance : chiffres, sens de la tendance, courbes
+  const COUL_IA = "#5fd8ff";
+  function rendreFace() {
+    const cp = D.comparaison;
+    if (!cp) return;
+    const fin = cp.periodes[cp.periodes.length - 1];
+    const lignes = cp.periodes.filter((p, i) => i === cp.periodes.length - 1 || (p.ia != null && (p.ia !== fin.ia || p.tendance !== fin.tendance)));
+    const tete = (x) => x.ia == null ? "" : Math.abs(x.ia - x.tendance) < 0.5 ? '<span class="d-gris">à égalité</span>'
+      : x.ia > x.tendance ? `<span style="color:${COUL_IA}">IA devant de ${dollars(x.ia - x.tendance, 0)}</span>`
+      : `<span style="color:${COUL.veille}">tendance devant de ${dollars(x.tendance - x.ia, 0)}</span>`;
+    const pour100 = (g, c) => c > 0 ? `<small class="d-gris"> · ${(g / c * 100 >= 0 ? "+" : "")}${(g / c * 100).toFixed(2)} $ pour 100 $</small>` : "";
+    const sens = (k, nom) => { const x = cp.sens[k];
+      return `<div class="f-sens"><small>${nom}</small>${x.n ? `<b>${val(x.gain)}</b><span>${x.n} op. · ${x.gagnes} gagnée${x.gagnes > 1 ? "s" : ""} (${pct(x.gagnes / x.n)})</span>` : '<span class="d-gris">aucune opération</span>'}</div>`; };
+    const nSens = cp.sens.avec.n + cp.sens.contre.n;
+    el("b-face-info").innerHTML = cp.part ? `tendance : ${pct(cp.part)} du compte` : '<span class="d-gris">desk tendance arrêté</span>';
+    el("b-face-corps").innerHTML = `
+      <div class="d-table f-table"><div class="d-th"><span>Période</span><span>Desks IA</span><span>Desk tendance</span><span>Qui mène</span></div>
+        ${lignes.map((p) => `<div class="d-tr"><span>${esc(p.nom)}</span>
+          <span>${val(p.ia)}${p === fin ? pour100(p.ia, cp.confie.ia) : ""}</span>
+          <span>${val(p.tendance)}${p === fin ? pour100(p.tendance, cp.confie.tendance) : ""}</span><span>${tete(p)}</span></div>`).join("")}</div>
+      <div class="f-bas"><div class="f-sens-titre" title="Opérations crypto des IA, selon la tendance des ${cp.jours} jours au moment d'ouvrir">Les IA et la tendance ${cp.jours} j</div>
+        ${sens("avec", "dans le sens")}${sens("contre", "contre elle")}
+        ${nSens && nSens < 10 ? `<span class="d-gris f-peu">${nSens} opération${nSens > 1 ? "s" : ""} : trop peu pour conclure</span>` : ""}</div>
+      ${cp.conclusion ? `<div class="f-conclusion"><small>◆ Conclusion du bilan du ${new Date(cp.conclusion.t * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}</small><p>${esc(cp.conclusion.texte)}</p></div>` : ""}`;
+    dessinerFace();
+  }
+
+  function dessinerFace() {
+    const { ctx, l, h } = toile(el("b-face").querySelector("canvas"));
+    const cp = D.comparaison, fin = cp.periodes[cp.periodes.length - 1];
+    const pts = [...(D.courbe_desks || []), [Date.now() / 1000, fin.ia, fin.tendance]];
+    el("b-face-legende").innerHTML = `<span><i style="background:${COUL_IA}"></i>desks IA (Fable + Opus)</span><span><i style="background:${COUL.veille}"></i>desk tendance (sans IA)</span>`
+      + (pts.length < 4 ? '<span class="d-gris">la courbe s\'enrichit d\'un point toutes les 10 min</span>' : "");
+    const tmin = pts[0][0], tmax = pts[pts.length - 1][0];
+    const vs = pts.flatMap((p) => [p[1], p[2]]), mn = Math.min(0, ...vs), mx = Math.max(0, ...vs), marge = (mx - mn) * 0.12 || 1;
+    const X = (t) => 12 + (tmax > tmin ? (t - tmin) / (tmax - tmin) : 1) * (l - 82), Y = (v) => 8 + (1 - (v - mn + marge) / (mx - mn + 2 * marge)) * (h - 26);
+    ctx.font = "10px Consolas"; ctx.fillStyle = COUL.gris; ctx.textAlign = "right";
+    for (let k = 0; k <= 2; k++) {
+      const v = mn - marge + (mx - mn + 2 * marge) * k / 2;
+      ctx.strokeStyle = COUL.grille; ctx.beginPath(); ctx.moveTo(12, Y(v)); ctx.lineTo(l - 70, Y(v)); ctx.stroke();
+      ctx.fillText((v >= 0 ? "+" : "−") + "$" + Math.abs(Math.round(v)).toLocaleString("en-US"), l - 4, Y(v) + 3);
+    }
+    ctx.setLineDash([2, 5]); ctx.strokeStyle = "rgba(233, 251, 255, 0.35)";
+    ctx.beginPath(); ctx.moveTo(12, Y(0)); ctx.lineTo(l - 70, Y(0)); ctx.stroke(); ctx.setLineDash([]);
+    for (const [i, coul] of [[2, COUL.veille], [1, COUL_IA]]) {
+      ctx.strokeStyle = coul; ctx.lineWidth = 1.6; ctx.shadowColor = coul; ctx.shadowBlur = 6;
+      ctx.beginPath(); pts.forEach((p, j) => (j ? ctx.lineTo(X(p[0]), Y(p[i])) : ctx.moveTo(X(p[0]), Y(p[i])))); ctx.stroke();
+      ctx.shadowBlur = 0; ctx.lineWidth = 1;
+      ctx.fillStyle = coul; ctx.beginPath(); ctx.arc(X(tmax), Y(pts[pts.length - 1][i]), 3, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = COUL.gris; ctx.textAlign = "left"; ctx.fillText(jourHeure(tmin), 12, h - 4);
+    ctx.textAlign = "right"; ctx.fillText("maintenant", l - 70, h - 4);
   }
 
   let tendanceOuverte = false;
@@ -770,6 +827,7 @@
         <span class="c-puce">${st.operations} op. · <span class="${st.gain >= 0 ? "d-hausse" : "d-baisse"}">${signe(st.gain, 0)}</span></span>
         <span class="c-puce">${st.decisions} décisions : ${st.ordres} ordres · ${st.attentes} attentes · ${st.refus} refus</span>
         ${st.fantomes ? `<span class="c-puce">fantômes ${signe(st.fantomes_gain, 0)}</span>` : ""}
+        ${st.face ? `<span class="c-puce" title="Sur la période du bilan, frais compris">IA ${signe(st.face.ia, 0)} · tendance ${signe(st.face.tendance, 0)}</span>` : ""}
         <span class="c-puce ${appliques ? "chg" : ""}">${appliques ? appliques + " réglage(s) changé(s)" : "réglages inchangés"}</span>
         <span class="d-droite d-gris">${dollars(b.cout, 2)} · ${ouvert ? "▴" : "▾"}</span></div>`;
     if (!ouvert) return `<div class="d-bloc c-bilan">${tete}<div class="c-resume-court">${esc(sy.resume)}</div></div>`;
@@ -792,6 +850,7 @@
             <div><small>✗ ses propres erreurs</small>${liste(o.erreurs, "non") || '<p class="d-gris">—</p>'}</div></div>
           ${avis ? `<small>Son avis sur les réglages</small><ul class="c-liste">${avis}</ul>` : ""}</div>
         <div class="c-bulle fable conclusion"><div class="c-qui">◆ FABLE · conclusion</div><p>${esc(sy.resume)}</p>
+          ${sy.face_a_la_tendance ? `<small>Face au desk tendance</small><p>${esc(sy.face_a_la_tendance)}</p>` : ""}
           ${sy.consignes.length ? `<small>Consignes pour demain</small>${liste(sy.consignes, "")}` : ""}
           <small>À vérifier au prochain bilan</small><p class="d-gris">${esc(sy.a_surveiller)}</p>
           ${sy.pour_l_utilisateur ? `<div class="c-demande"><small>✉ Ils te demandent</small><p>${esc(sy.pour_l_utilisateur)}</p></div>` : ""}</div>
@@ -1317,6 +1376,6 @@
   setInterval(horloge, 1000);
   charger();
   setInterval(() => { if (!document.hidden) charger(); }, 5000);
-  window.addEventListener("resize", () => { if (!D) return; if (onglet === "bord") dessinerCourbe(); if (onglet === "analyse") dessinerPrix(el("a-prix")); });
+  window.addEventListener("resize", () => { if (!D) return; if (onglet === "bord") { dessinerCourbe(); if (D.comparaison) dessinerFace(); } if (onglet === "analyse") dessinerPrix(el("a-prix")); });
   requestAnimationFrame(animer);
 })();

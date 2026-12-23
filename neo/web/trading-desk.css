@@ -377,6 +377,23 @@ body.desk-ouvert #desk { display: flex; flex-direction: column; gap: 8px; }
 .d-tag.tendance { color: #ffd479; border-color: rgba(255, 212, 121, 0.45); }
 #d-courbe canvas { height: 230px; }
 #b-fil-liste { max-height: 330px; }
+/* les IA face au desk tendance */
+#b-face-corps { padding: 0 12px; }
+#b-face canvas { display: block; width: 100%; height: 150px; margin-top: 6px; }
+.f-table .d-th, .f-table .d-tr { grid-template-columns: 1.1fr 1.5fr 1.5fr 1.3fr !important; }
+.f-table .d-tr > * { display: block !important; }
+.f-table .d-tr > :last-child { text-align: right; }
+.f-bas { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin-top: 9px; }
+.f-sens-titre { width: 100%; font-size: 8.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--d-doux); }
+.f-sens { flex: 1; min-width: 140px; background: rgba(95, 216, 255, 0.04); border-radius: 7px; padding: 6px 9px; display: flex; flex-direction: column; gap: 1px; font-size: 11px; }
+.f-sens small { font-size: 8.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--d-doux); }
+.f-sens b { font-size: 14px; }
+.f-peu { align-self: center; font-size: 10.5px; }
+.f-conclusion { margin-top: 9px; border-left: 2px solid var(--d-fable); padding: 4px 10px; background: rgba(255, 157, 108, 0.05); border-radius: 0 6px 6px 0; }
+.f-conclusion small { color: var(--d-fable); font-size: 9.5px; letter-spacing: 0.08em; }
+.f-conclusion p { margin: 3px 0 0; font-size: 11.5px; line-height: 1.5; color: #d9f3ff; }
+#b-face-legende { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 2px 12px 10px; font-size: 10.5px; color: #9fc0d2; }
+#b-face-legende i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
 #b-repartition-corps, #b-climat-corps, #b-avenir-corps { padding: 2px 12px 12px; }
 .b-barre { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: rgba(95, 216, 255, 0.06); margin: 4px 0 8px; }
 .b-barre i { display: block; height: 100%; }

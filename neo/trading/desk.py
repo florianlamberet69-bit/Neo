@@ -154,6 +154,7 @@ def _neuf(capital=None):
             "calibration": {"t": 0, "crypto": {}, "action": {}},
             "apprentissage": {"crypto": {}, "action": {}}, "ombres": [], "ombres_closes": [], "lecons": [], "veille": {}, "vus": {},
             "journal": [], "bilans": [], "consignes": [], "bilan_jour": "", "tendance": {"jour": "", "t": 0, "cibles": {}}, "macro": {"t": 0, "liste": []},
+            "cumul": _cumul_vide(), "courbe_desks": [[int(time.time()), 0.0, 0.0]], "tendance_fond_rempli": True,
             "version": 5}
 
 
@@ -164,6 +165,12 @@ def charger():
             try:
                 _etat = json.loads(FICHIER.read_text(encoding="utf-8"))
                 version = _etat.get("version", 1)              # lue avant que _neuf() n'ajoute « version »
+                if "cumul" not in _etat:                         # comparaison IA / tendance : reconstruite d'après l'historique
+                    _etat["cumul"] = _cumul_depuis_fills(_etat)
+                    _etat["courbe_desks"] = _courbe_desks_depuis_fills(_etat)
+                    res = _resultats_desks(_etat)
+                    _etat["courbe_desks"].append([_etat["courbe_desks_debut"], res["ia"], res["tendance"]])
+                    _etat["tendance_fond_rempli"] = False
                 for k, v in _neuf().items():
                     _etat.setdefault(k, v)
                 for k, v in REGLAGES.items():
@@ -645,6 +652,7 @@ def _fermer(pos, prix, motif):
     fill.pop("prix", None)
     etat["fills"].append(fill)
     del etat["fills"][:-300]
+    _compter(etat["cumul"], fill)
     _apprendre(pos, gain)
     if pos.get("proba_gain") is not None:                 # calibration : Fable et le Monte-Carlo avaient-ils raison ?
         y = 1.0 if gain > 0 else 0.0
@@ -670,7 +678,8 @@ def _nouvelle_position(analyse, decision, marge):
             "liquidation": prix * (1 - sens * 0.9 / levier) if levier > 1 else 0.0 if sens > 0 else prix * 10,
             "raison": decision["raison"], "p_long": analyse["p_long"], "p_dir": analyse["p_dir"],
             "mc": analyse["mc"]["p"], "kelly": analyse["mc"]["kelly"], "signaux": analyse["signaux"],
-            "taux": analyse.get("taux"), "proba_gain": decision.get("proba_gain")}
+            "taux": analyse.get("taux"), "proba_gain": decision.get("proba_gain"),
+            "tendance_fond": _tendance_fond(analyse["symbole"]) if analyse["classe"] == "crypto" else None}
 
 
 def _facteurs_prudence(etat, analyse, mc):
@@ -813,6 +822,10 @@ def suivre_positions(avec_actions=False):
         if time.time() - etat["courbe"][-1][0] >= 60:
             etat["courbe"].append([int(time.time()), round(v, 2)])
             del etat["courbe"][:-3000]
+        if time.time() - etat["courbe_desks"][-1][0] >= COURBE_DESKS_PAS:
+            res = _resultats_desks(etat)
+            etat["courbe_desks"].append([int(time.time()), res["ia"], res["tendance"]])
+            del etat["courbe_desks"][:-3000]
         _sauver()
 
 
@@ -949,6 +962,11 @@ def _tirer_lecon(fill):
                    f"{fill['entree']:.6g}, sortie {fill['sortie']:.6g}, motif {fill['motif']}, résultat {fill['gain']:+.2f} $, "
                    f"durée {(fill['ferme_le'] - fill['ouvert_le']) / 3600:.1f} h. Signaux à l'entrée : {sig}. "
                    f"P(direction) {fill.get('p_dir', 0):.2f}, Monte-Carlo {fill.get('mc', 0):.0%}. Raison donnée : {fill.get('raison', '')}")
+        tf = fill.get("tendance_fond")
+        if tf is not None:
+            message += (f" Tendance de fond sur {TENDANCE_JOURS} jours à l'entrée : {tf:+.1%} → opération "
+                        f"{'DANS LE SENS de' if (tf > 0) == (fill['sens'] == 'long') else 'CONTRE'} cette tendance "
+                        "(le desk tendance, sans IA, suit toujours ce sens).")
         client = anthropic.Anthropic()
         reponse = client.messages.create(
             model=RAPIDE, max_tokens=2000, output_config={"effort": "low"},
@@ -1064,6 +1082,12 @@ def _contexte(etat, pieces, candidats=None):
         texte += "\nCRYPTOS (horizon 12 h) :\n" + "\n".join(_ligne(a) for a in cryptos)
     if actions:
         texte += "\n\nBOURSE — actions, ETF, futures (horizon 10 jours de Bourse) :\n" + "\n".join(_ligne(a) for a in actions)
+    fond = _fond_texte(etat)
+    if fond and cryptos:
+        texte += "\n\n" + fond
+    face = _face_texte(etat)
+    if face:
+        texte += "\n\n" + face + "\n"
     macro = _macro_texte(etat)
     if macro:
         texte += "\n" + macro + "\n"
@@ -1083,6 +1107,9 @@ METHODE = """MÉTHODE DE RAISONNEMENT (formules du trading quantitatif actuel) :
 3. Horizon et régime : sur les cryptos, à quelques heures, les mouvements récents ont plutôt eu tendance à se
    retourner (retour à la moyenne, mesuré par la calibration) ; la tendance compte davantage sur plusieurs semaines.
    Les autres cryptos suivent souvent le bitcoin : ne prends pas une alt contre le régime du BTC sans raison forte.
+   La tendance de fond sur 30 jours de chaque crypto est fournie (c'est elle que suit le desk tendance, sans IA) :
+   aller contre est permis, mais dis-le dans « raison » et justifie-le, au vu de ton bilan constaté dans le sens /
+   contre cette tendance.
    Sur les actions : momentum 12 mois hors dernier mois (Jegadeesh-Titman), retournement à 1 mois (RSI), force
    relative face au S&P 500.
 4. Positionnement (crypto) : un taux de financement extrême et un intérêt ouvert en forte hausse signalent une foule
@@ -1115,7 +1142,8 @@ CONSIGNE_VERIF = (
     "Tu es le vérificateur d'un desk de trading (cryptos et actions). Juge comme si l'argent était réel et le tien. Un premier modèle propose une "
     "opération ; contre-vérifie-la avec les mêmes données et la même méthode :\n\n" + METHODE + "\n\nVérifie en "
     "particulier : l'espérance après coûts (financement compris) est-elle vraiment positive ? sa probabilité est-elle "
-    "réaliste face au Monte-Carlo et à la fiabilité constatée ? le pari va-t-il contre le régime du bitcoin, ou double-t-il "
+    "réaliste face au Monte-Carlo et à la fiabilité constatée ? le pari va-t-il contre le régime du bitcoin ou contre la "
+    "tendance de fond 30 jours de la crypto sans justification, ou double-t-il "
     "une position déjà ouverte ? le stop est-il hors du bruit, le levier raisonnable ? Note sur 1 : 0,5 = défendable "
     "mais sans avantage clair, 0,6-0,7 = espérance positive et risque maîtrisé, 0,8 et plus = avantage net et cohérent. "
     "accord = true si l'espérance est positive et le risque maîtrisé (tu laisserais passer l'ordre). Critique en "
@@ -1530,6 +1558,192 @@ def _fermer_tendance(motif="DESK TENDANCE ARRÊTÉ"):
         _sauver()
 
 
+def maj_fond():
+    """Desk tendance arrêté : on calcule quand même la tendance de fond chaque jour, pour que les IA la voient."""
+    if _analyse["tendance"]:
+        return
+    _analyse["tendance"] = True
+    try:
+        cibles = _cibles_tendance()
+        if len(cibles) >= len(CRYPTOS) // 2:
+            with _verrou:
+                charger()["tendance"].update(cibles=cibles, t=time.time())
+                _sauver()
+    except Exception as e:
+        _tracer("tendance", f"tendance de fond : erreur ({e})")
+    finally:
+        _analyse["tendance"] = False
+
+
+# ---------------------------------------------------------------- les IA face au desk tendance ---------------
+# Le desk tendance sert de RÉFÉRENCE sans IA (même marché, même compte). Chaque famille a son résultat cumulé — frais
+# d'entrée et de sortie et financement compris, si bien que IA + tendance = gain du compte — et une courbe ; chaque
+# opération crypto des IA est notée « dans le sens » ou « contre » la tendance de fond 30 jours à son ouverture.
+
+COURBE_DESKS_PAS = 600                   # un point toutes les 10 min : 3000 points ≈ 3 semaines
+
+
+def _cumul_vide():
+    return {k: {"gain": 0.0, "n": 0, "gagnes": 0} for k in ("ia", "tendance")}
+
+
+def _famille(p):
+    return "tendance" if p.get("tendance") else "ia"
+
+
+def _frais_entree(p):
+    return p["notionnel"] * FRAIS[p.get("classe", "crypto")]
+
+
+def _compter(cumul, fill):
+    c = cumul[_famille(fill)]
+    c["gain"] = round(c["gain"] + fill["gain"] - _frais_entree(fill), 2)
+    c["n"] += 1
+    c["gagnes"] += fill["gain"] > 0
+
+
+def _cumul_depuis_fills(etat):
+    cumul = _cumul_vide()
+    for f in etat.get("fills") or []:
+        _compter(cumul, f)
+    return cumul
+
+
+def _courbe_desks_depuis_fills(etat):
+    """Compte plus ancien que ce suivi : seul le point de départ (0, 0) est sûr — les gains en cours d'alors sont
+    inconnus. Entre ce départ et le début du suivi (courbe_desks_debut), une période n'a pas de point de comparaison."""
+    etat["courbe_desks_debut"] = int(time.time())
+    return [[(etat.get("courbe") or [[int(time.time())]])[0][0], 0.0, 0.0]]
+
+
+def _resultats_desks(etat):
+    """Gain total de chaque famille depuis le départ : réalisé + en cours (moins frais d'entrée et financement)."""
+    res = {k: etat["cumul"][k]["gain"] for k in ("ia", "tendance")}
+    for p in etat["positions"]:
+        res[_famille(p)] += _pnl(p, p.get("prix", p["entree"])) - _cout_financement(p) - _frais_entree(p)
+    return {k: round(v, 2) for k, v in res.items()}
+
+
+def _valeur_desks_a(etat, t):
+    """Résultat de chaque famille à l'instant t (None : avant le début du suivi, inconnu)."""
+    pts = etat["courbe_desks"]
+    if t <= pts[0][0]:
+        return {"ia": 0.0, "tendance": 0.0}
+    if t < etat.get("courbe_desks_debut", 0):
+        return None
+    avant = pts[0]
+    for p in pts:
+        if p[0] > t:
+            break
+        avant = p
+    return {"ia": avant[1], "tendance": avant[2]}
+
+
+def _ecart(etat, maintenant, t):
+    a = _valeur_desks_a(etat, t)
+    return {k: round(maintenant[k] - a[k], 2) for k in ("ia", "tendance")} if a else None
+
+
+def _tendance_fond(sym):
+    """Tendance de la crypto sur TENDANCE_JOURS jours (log du rapport des prix), si elle a moins de 2 jours."""
+    t = charger().get("tendance") or {}
+    c = (t.get("cibles") or {}).get(sym)
+    return c["tendance"] if c and time.time() - t.get("t", 0) < 2 * 86400 else None
+
+
+def _dans_le_sens(f):
+    return (f["tendance_fond"] > 0) == (f["sens"] == "long")
+
+
+def _avec_contre(fills):
+    s = {k: {"n": 0, "gagnes": 0, "gain": 0.0} for k in ("avec", "contre")}
+    for f in fills:
+        if f.get("tendance") or f.get("classe") != "crypto" or f.get("tendance_fond") is None:
+            continue
+        x = s["avec" if _dans_le_sens(f) else "contre"]
+        x["n"] += 1
+        x["gagnes"] += f["gain"] > 0
+        x["gain"] = round(x["gain"] + f["gain"] - _frais_entree(f), 2)
+    return s
+
+
+def comparaison(etat=None):
+    etat = etat or charger()
+    r = etat["reglages"]
+    maintenant, t = _resultats_desks(etat), time.time()
+    periodes = [{"nom": nom, **(_ecart(etat, maintenant, t - duree) or {"ia": None, "tendance": None})}
+                for nom, duree in (("24 h", 86400), ("7 jours", 7 * 86400))]
+    periodes.append({"nom": "depuis le début", **maintenant})
+    part = r.get("tendance_part", 0) if r.get("tendance_active", True) else 0
+    dernier = next((b for b in reversed(etat.get("bilans") or []) if b["synthese"].get("face_a_la_tendance")), None)
+    return {"periodes": periodes, "part": part, "confie": {"ia": round(r["capital_depart"] * (1 - part), 2),
+                                                           "tendance": round(r["capital_depart"] * part, 2)},
+            "operations": {k: dict(etat["cumul"][k]) for k in ("ia", "tendance")}, "sens": _avec_contre(etat["fills"]),
+            "conclusion": {"t": dernier["t"], "texte": dernier["synthese"]["face_a_la_tendance"]} if dernier else None,
+            "jours": TENDANCE_JOURS}
+
+
+def _sens_texte(s):
+    morceau = lambda x: (f"{x['n']} ({x['gagnes']} gagnante{'s' if x['gagnes'] > 1 else ''}, {x['gain']:+,.2f} $)"
+                         if x["n"] else "aucune")
+    return (f"tes opérations crypto DANS le sens de la tendance {TENDANCE_JOURS} j : {morceau(s['avec'])} ; "
+            f"CONTRE elle : {morceau(s['contre'])}")
+
+
+def _face_texte(etat, depuis=None):
+    """La comparaison, telle que les IA la lisent (avant chaque décision, et au bilan avec la période du bilan)."""
+    cp = comparaison(etat)
+    if not cp["part"] and not cp["operations"]["tendance"]["n"]:
+        return ""
+    fin = cp["periodes"][-1]                 # une période plus longue que la vie du compte = « depuis le début »
+    per = [p for p in cp["periodes"][:-1] if p["ia"] is not None
+           and (p["ia"], p["tendance"]) != (fin["ia"], fin["tendance"])] + [fin]
+    if depuis and (e := _ecart(etat, cp["periodes"][-1], depuis)):
+        per.insert(0, {"nom": "depuis le dernier bilan", **e})
+    lignes = [f"FACE AU DESK TENDANCE (référence SANS IA sur le même compte : chaque crypto tenue dans le sens de sa "
+              f"tendance {TENDANCE_JOURS} j ; il gère {cp['part']:.0%} du compte, vous le reste ; frais compris) :",
+              " ; ".join(f"{p['nom']} : vous {p['ia']:+,.2f} $, desk tendance {p['tendance']:+,.2f} $" for p in per),
+              "Constaté : " + _sens_texte(cp["sens"]) + "."]
+    if cp["conclusion"]:
+        lignes.append(f"Votre conclusion du bilan du {time.strftime('%d/%m', time.gmtime(cp['conclusion']['t']))} : "
+                      f"{cp['conclusion']['texte'][:400]}")
+    return _esp("\n".join(lignes))
+
+
+def _fond_texte(etat):
+    t = etat.get("tendance") or {}
+    cibles = t.get("cibles") or {}
+    if not cibles or time.time() - t.get("t", 0) > 2 * 86400:
+        return ""
+    tri = sorted(cibles.items(), key=lambda x: -abs(x[1]["tendance"]))
+    return ("TENDANCE DE FOND DES CRYPTOS (" + str(TENDANCE_JOURS) + " jours, bougies journalières closes) : "
+            + ", ".join(f"{court(s)} {'▲' if c['tendance'] > 0 else '▼'}{math.expm1(c['tendance']):+.0%}" for s, c in tri))
+
+
+def completer_tendance_fond():
+    """Une fois : retrouve la tendance de fond qu'avaient les cryptos à l'ouverture des opérations déjà closes."""
+    with _verrou:
+        etat = charger()
+        if etat.get("tendance_fond_rempli"):
+            return
+        manque = [f for f in etat["fills"] if f.get("classe") == "crypto" and not f.get("tendance")
+                  and "tendance_fond" not in f]
+    bougies = {}
+    for sym in {f["symbole"] for f in manque}:
+        try:
+            bougies[sym] = [(int(x[6]) / 1000, float(x[4])) for x in
+                            _spot("/api/v3/klines", symbol=sym, interval="1d", limit=1000)]
+        except Exception:
+            return                                       # on réessaiera au prochain démarrage
+    with _verrou:
+        for f in manque:
+            closes = [c for fin, c in bougies.get(f["symbole"], []) if fin < f["ouvert_le"]]
+            f["tendance_fond"] = (round(math.log(closes[-1] / closes[-1 - TENDANCE_JOURS]), 4)
+                                  if len(closes) > TENDANCE_JOURS else None)
+        _etat["tendance_fond_rempli"] = True
+        _sauver()
+
+
 # ---------------------------------------------------------------- le conseil du soir ---------------------
 # Fable fait son auto-analyse, Opus la critique et fait la sienne, Fable conclut : changements de réglages (seulement
 # ceux qu'ils approuvent tous les deux, dans des limites étroites) et consignes lues avant chaque décision dès le
@@ -1553,8 +1767,9 @@ SCHEMA_CRITIQUE = {"type": "object", "additionalProperties": False,
                                                      "position": {"type": "string", "enum": ["pour", "contre", "autre valeur"]},
                                                      "valeur": {"type": "number"}, "raison": {"type": "string"}}}}}}
 SCHEMA_SYNTHESE = {"type": "object", "additionalProperties": False,
-                   "required": ["resume", "changements", "consignes", "a_surveiller", "pour_l_utilisateur"],
-                   "properties": {"resume": {"type": "string"}, "changements": {"type": "array", "items": _PROPOSITION},
+                   "required": ["resume", "face_a_la_tendance", "changements", "consignes", "a_surveiller", "pour_l_utilisateur"],
+                   "properties": {"resume": {"type": "string"}, "face_a_la_tendance": {"type": "string"},
+                                  "changements": {"type": "array", "items": _PROPOSITION},
                                   "pour_l_utilisateur": {"type": "string"},
                                   "consignes": _LISTE, "a_surveiller": {"type": "string"}}}
 
@@ -1565,7 +1780,11 @@ _REGLES_BILAN = (
     "occasions laissées passer le montrent) ; relis les bilans précédents : un changement qui n'a pas amélioré les "
     "choses peut être défait. Écris en français simple, phrases courtes, chiffres du dossier seulement. "
     "Limites des réglages modifiables (valeur actuelle → bornes ; au plus ±30 % par bilan, ±1 pour le levier et le "
-    "nombre de positions) : voir le dossier.")
+    "nombre de positions) : voir le dossier. "
+    "Le desk TENDANCE (sans IA, même compte) est votre étalon : comparez-vous à lui sur la période et depuis le début, "
+    "expliquez l'écart (marché en tendance nette ? trop d'opérations contre la tendance de fond ? frais ?) et regardez "
+    "le constat « dans le sens / contre la tendance » : s'il montre une règle nette sur assez d'opérations, faites-en "
+    "une consigne ; sur trop peu d'opérations, dites-le.")
 CONSIGNE_BILAN_FABLE = (
     "Tu es Fable, le décideur d'un desk de trading (deux desks, cryptos et actions, sur un compte commun ; les prix "
     "sont réels et l'argent doit être traité comme le tien). C'est le bilan du soir. Analyse honnêtement TA journée : "
@@ -1578,11 +1797,14 @@ CONSIGNE_BILAN_OPUS = (
     "ce qu'il a oublié ou enjolivé (2 à 5 phrases). Puis fais TON auto-critique de vérificateur : tes vetos ont-ils "
     "protégé le compte ou coûté des gains (les fantômes le montrent) ? tes notes étaient-elles trop sévères, trop "
     "indulgentes ? Donne ton avis sur CHAQUE proposition de Fable (pour / contre / autre valeur) et ajoute les tiennes "
-    "(position « pour »). Un changement ne sera appliqué que si vous êtes d'accord tous les deux.\n\n" + _REGLES_BILAN
+    "(position « pour »). Un changement ne sera appliqué que si vous êtes d'accord tous les deux. Vérifie aussi son "
+    "explication de l'écart avec le desk tendance : est-elle honnête, ou cherche-t-elle une excuse ?\n\n" + _REGLES_BILAN
     + "\n\n" + METHODE)
 CONSIGNE_BILAN_SYNTHESE = (
     "Tu es Fable. Tu as fait ton auto-analyse et Opus t'a répondu. Arrête le bilan du jour : « resume » en 3 à 5 phrases "
-    "(ce que vous retenez tous les deux) ; « changements » : les réglages finalement retenus, avec la valeur convenue — "
+    "(ce que vous retenez tous les deux) ; « face_a_la_tendance » : 2 ou 3 phrases simples — avez-vous fait mieux ou "
+    "moins bien que le desk tendance, pourquoi, et la leçon que vous en tirez (« pas encore assez d'opérations pour "
+    "conclure » si c'est le cas) ; elle sera relue avant chaque décision ; « changements » : les réglages finalement retenus, avec la valeur convenue — "
     "seuls ceux qu'Opus a approuvés (pour, ou autre valeur) seront appliqués, ne garde donc que les vrais accords ; "
     "« consignes » : 0 à 5 règles courtes, concrètes et vérifiables que les deux desks liront avant CHAQUE décision dès "
     "demain (elles remplacent les précédentes : garde celles qui restent utiles, retire celles que les faits ont "
@@ -1632,7 +1854,10 @@ def _dossier_bilan(etat):
         lignes.append("- aucune")
     if tendance:
         lignes.append(_esp(f"(Desk tendance, systématique et sans IA : {len(tendance)} ajustements, "
-                           f"{sum(f['gain'] for f in tendance):+,.2f} $ — pas de votre ressort, pour information.)"))
+                           f"{sum(f['gain'] for f in tendance):+,.2f} $ — vous ne le pilotez pas : c'est votre référence.)"))
+    face = _face_texte(etat, depuis)
+    if face:
+        lignes += ["", face]
     lignes += ["", "POSITIONS ENCORE OUVERTES :"] + [
         _esp(f"- {court(x['symbole'])} {x['sens']} {x['levier']}x depuis {(time.time() - x['ouvert_le']) / 3600:.0f} h, "
              f"résultat latent {_pnl(x, x.get('prix', x['entree'])):+,.2f} $") for x in etat["positions"]] + (
@@ -1673,6 +1898,7 @@ def _dossier_bilan(etat):
              "ordres": sum(j["issue"] == "ordre" for j in journal), "attentes": sum(j["issue"] == "attendre" for j in journal),
              "refus": sum(j["issue"] in ("refus", "mise trop petite") for j in journal), "fantomes": len(ombres),
              "fantomes_gain": round(sum(o["gain"] for o in ombres), 2)}
+    stats["face"] = _ecart(etat, _resultats_desks(etat), depuis)
     return "\n".join(lignes), stats
 
 
@@ -1877,6 +2103,7 @@ def vue():
                 "bourses": {"newyork": extras.ouvert("AAPL"), "paris": extras.ouvert("MC.PA")},
                 "veille": etat.get("veille", {}), "classement": etat.get("classement"),
                 "tendance": etat.get("tendance") or {}, "tendance_jours": TENDANCE_JOURS, "macro": etat.get("macro") or {},
+                "comparaison": comparaison(etat), "courbe_desks": etat["courbe_desks"][-1500:],
                 "conseil": {"en_cours": _analyse["bilan"], "consignes": etat.get("consignes") or [],
                             "dernier": (etat.get("bilans") or [{}])[-1].get("t", 0), "n": len(etat.get("bilans") or [])},
                 "brier": ({"n": len(b), "fable": round(sum(x["fable"] for x in b) / len(b), 3),
@@ -1969,6 +2196,7 @@ def boucle():
     ou toutes les « pause_min » minutes si des candidats restent nets ; calibration une fois par jour."""
     dernier_scan = {"crypto": 0, "action": 0}
     dernier_actions = 0
+    tendance_fond_lance = False
     while True:
         try:
             avec_actions = time.time() - dernier_actions > 60
@@ -1985,6 +2213,12 @@ def boucle():
                     and etat.get("tendance", {}).get("jour") != time.strftime("%Y-%m-%d", time.gmtime())
                     and time.gmtime().tm_hour * 60 + time.gmtime().tm_min >= 5 and etat["pieces"].get("BTCUSDT", {}).get("prix")):
                 threading.Thread(target=reequilibrer_tendance, daemon=True).start()   # une fois par jour, après 00 h 05 UTC
+            elif (not (r.get("tendance_active", True) and r.get("tendance_part", 0) > 0) and not _analyse["tendance"]
+                  and time.time() - (etat.get("tendance") or {}).get("t", 0) > 86400):
+                threading.Thread(target=maj_fond, daemon=True).start()     # desk arrêté : la tendance de fond reste lue
+            if not etat.get("tendance_fond_rempli") and not tendance_fond_lance:
+                tendance_fond_lance = True
+                threading.Thread(target=completer_tendance_fond, daemon=True).start()
             if (r.get("conseil_actif", True) and _heure_du_bilan() and not _analyse["bilan"]
                     and etat.get("bilan_jour") != time.strftime("%Y-%m-%d", time.gmtime())):
                 threading.Thread(target=faire_bilan, daemon=True).start()          # le conseil du soir
