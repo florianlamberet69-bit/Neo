@@ -164,6 +164,8 @@ def resultats(sym):
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return {"t": None}            # ETF : pas de résultats
+            if e.code in (401, 403):
+                _yahoo["crumb"] = None        # jeton expiré : nouvelle session au prochain essai
             raise
         dates = d["quoteSummary"]["result"][0]["calendarEvents"]["earnings"].get("earningsDate") or []
         futures = [x["raw"] for x in dates if x.get("raw") and x["raw"] > time.time() - 86400]

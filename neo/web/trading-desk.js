@@ -497,6 +497,8 @@
     if (/Bourses fermées/.test(t)) return ["pause", "marchés fermés"];
     if (/quota/.test(t)) return ["pause", "quota du jour atteint"];
     if (/budget IA/.test(t)) return ["pause", "budget IA du moment atteint : reprend bientôt"];
+    if (/crédit de l'API/.test(t)) return ["pause", "⚠ crédit de l'API Anthropic épuisé"];
+    if (/capital libre/.test(t)) return ["plein", "part du compte des IA entièrement engagée"];
     if (/annonce économique/.test(t)) return ["pause", "annonce économique majeure : on n'ouvre rien autour"];
     if (/tri : on attend/.test(t)) return ["veille", "Haiku : rien qui vaille Fable"];
     if (/rien d'assez net/.test(t)) return ["veille", "aucun signal net : il surveille"];
@@ -526,6 +528,7 @@
         <span>${pct(risque / c.valeur, 1)} du compte au pire</span></div>
       <div class="k"><small>OPÉRATIONS FINIES</small><b>${c.operations}</b><span>${c.gagnes} gagnée${c.gagnes > 1 ? "s" : ""} · ${c.perdus} perdue${c.perdus > 1 ? "s" : ""} · ${val(realise)}</span></div>
       <div class="k" data-aide="desk_cout"><small>IA AUJOURD'HUI</small><b class="${D.appels.cout >= B.permis ? "d-baisse" : ""}">${dollars(D.appels.cout, 2)} <span class="d-gris" style="font-size:12px">/ ${dollars(B.jour, 0)}</span></b>
+        ${D.alerte_api ? `<span class="d-baisse">⚠ ${esc(D.alerte_api.texte)}</span>` : ""}
         <span>${D.appels.n} décision${D.appels.n > 1 ? "s" : ""} de Fable${D.appels.tri ? ` · Haiku en a évité ${D.appels.tri_non || 0}/${D.appels.tri}` : ""} · permis à cette heure ${dollars(B.permis, 2)}</span></div>`;
 
     // ---- les trois desks, même présentation

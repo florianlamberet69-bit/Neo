@@ -278,7 +278,7 @@ def _tracer(qui, texte, remplacer=False):
             trace[-1] = ligne
             return
         trace.append(ligne)
-        del _etat["trace"][:-100]
+        del _etat["trace"][:-600]                  # ≈ 2 à 3 jours : de quoi diagnostiquer après coup
 
 
 def _esp(texte):
@@ -781,10 +781,31 @@ def _taille(etat, analyse, decision, mc):
     f_risque, notes_risque = _responsable_risque(etat, analyse, decision, v)
     notes += notes_risque
     mise = min(mise_kelly, mise_risque) * f_recul * f_corr * f_prudence * f_risque
+    libre = _capital_ia_libre(etat)
+    if mise > libre:
+        notes.append(f"plafonnée à la part libre des IA ({libre:,.0f} $)")
+        mise = libre
     detail = (f"Kelly {kelly:+.3f} (p {p:.2f}) → {mise_kelly:,.0f} $ ; règle des {r['risque_par_operation']:.1%} → "
               f"{mise_risque:,.0f} $ ; recul ×{f_recul:.2f} ; corrélation ×{f_corr:.1f}"
               + "".join(" ; " + n for n in notes))
     return mise, _esp(detail)
+
+
+def _capital_ia_libre(etat):
+    """Les IA n'engagent que LEUR part du compte (le reste revient aux desks tendance et momentum, et l'argent
+    libre n'est pas à elles s'il sert à tes propres achats) : part IA × valeur − marges déjà engagées par les IA,
+    sans dépasser l'argent réellement libre."""
+    v = valeur(etat)
+    engage = sum(p["marge"] for p in etat["positions"] if _famille(p) == "ia")
+    return max(0.0, min(_parts(etat["reglages"])["ia"] * v - engage, etat["cash"]))
+
+
+def _refus_risque(etat, cl):
+    """Les sens que le responsable du risque refusera d'office (exposition nette > EXPO_MAX), pour le dire AVANT."""
+    v = valeur(etat)
+    nette = sum(p["notionnel"] * (1 if p["sens"] == "long" else -1) for p in etat["positions"]
+                if classe(p["symbole"]) == cl) / max(v, 1)
+    return [sens for sens, signe in (("long", 1), ("short", -1)) if nette * signe > EXPO_MAX], nette
 
 
 def _responsable_risque(etat, analyse, decision, v):
@@ -950,6 +971,21 @@ def _ajouter_cout(cout):
         etat = charger()
         _jour(etat)
         etat["appels"]["cout"] = round(etat["appels"]["cout"] + cout, 4)
+
+
+def _erreur_credit(e):
+    t = str(e).lower()
+    return "credit balance" in t or "billing" in t or "insufficient_quota" in t
+
+
+def _signaler_credit(e):
+    with _verrou:
+        etat = charger()
+        etat["alerte_api"] = {"t": time.time(), "jusqua": time.time() + 3600,
+                              "texte": "crédit de l'API Anthropic épuisé : recharger le compte (console.anthropic.com)"}
+        _sauver()
+    _tracer("coeur", "⚠ crédit de l'API Anthropic épuisé : les IA se mettent en pause 1 h (les desks sans IA continuent)",
+            remplacer=True)
 
 
 def _appeler(modele, consigne, message, schema, effort):
@@ -1200,6 +1236,13 @@ def _contexte(etat, pieces, candidats=None):
     src = sources.texte(montres, etat.get("sources_notes"), etat.get("sources_pretest"))
     if src:
         texte += "\n" + src + "\n"
+    for cl_ in ("crypto", "action"):
+        interdits, nette = _refus_risque(etat, cl_)
+        if interdits:
+            texte += (f"\nRESPONSABLE DU RISQUE : exposition nette {'cryptos' if cl_ == 'crypto' else 'Bourse'} "
+                      f"{nette:+.0%} du compte → tout nouveau pari {' / '.join(interdits)} sur cette famille sera REFUSÉ.\n")
+    texte += (f"\nCapital encore disponible pour vos deux desks (leur part du compte moins les mises engagées) : "
+              f"{_capital_ia_libre(etat):,.0f} $.\n")
     infos = _veille_texte(etat, montres)
     if infos:
         texte += ("\n\nACTUALITÉS ET CALENDRIER (recherche web ; les PRIX DU MOTEUR ci-dessus sont en direct et font "
@@ -1432,6 +1475,10 @@ def decider(force=False, cl="crypto"):
                 motif = ("nombre maximal de positions atteint pour ce desk" if len(mes_positions) >= r["positions_max"] else
                          "Bourses fermées" if cl == "action" and not any(a.get("ouvert") for a in pieces) else
                          "rien d'assez net : on attend" if not nets else
+                         "plus de capital libre pour les IA (leur part du compte est engagée)" if _capital_ia_libre(etat) < 10 else
+                         (f"crédit de l'API Anthropic épuisé : les IA sont en pause jusqu'à "
+                          f"{time.strftime('%H:%M UTC', time.gmtime(etat['alerte_api']['jusqua']))}")
+                         if (etat.get("alerte_api") or {}).get("jusqua", 0) > time.time() else
                          (f"annonce économique majeure ({ev['pays']} {ev['titre']}, "
                           f"{time.strftime('%H:%M UTC', time.gmtime(ev['t']))}) : on n'ouvre rien autour")
                          if (ev := sources.evenement_bloquant(cache_seul=True)) else
@@ -1469,6 +1516,8 @@ def decider(force=False, cl="crypto"):
                     dossier = _contexte(charger(), pieces, choix)
                 tri, _ = _appeler(RAPIDE, CONSIGNE_TRI, dossier, SCHEMA_TRI, "low")
             except Exception as e:
+                if _erreur_credit(e):
+                    raise
                 tri = {"appeler": True, "symbole": "", "raison": f"tri impossible ({e})"}
             with _verrou:
                 ap = charger()["appels"]
@@ -1570,8 +1619,10 @@ def decider(force=False, cl="crypto"):
                 _sauver()
                 return {"ok": True, "decision": decision, "verif": verif, "ordre": None}
             if mise < 10:
-                _tracer("coeur", f"mise trop petite ({mise:.0f} $) : aucun ordre — {detail_mise}")
-                _noter(cl, decision, "mise trop petite", opus=verif["score"], critique=verif["critique"], mc=mc["p"])
+                pourquoi = ("refus du responsable du risque" if "refus" in detail_mise else
+                            "plus de capital libre pour les IA" if "part libre" in detail_mise else "mise trop petite")
+                _tracer("coeur", f"{pourquoi} ({mise:.0f} $) : aucun ordre — {detail_mise}")
+                _noter(cl, decision, "mise trop petite", motif=pourquoi, opus=verif["score"], critique=verif["critique"], mc=mc["p"])
                 _sauver()
                 return {"ok": True, "decision": decision, "verif": verif, "ordre": None}
             _tracer("coeur", _esp(f"état effondré → {decision['sens']} {court(sym)} {decision['levier']}x, mise "
@@ -1581,6 +1632,11 @@ def decider(force=False, cl="crypto"):
             _sauver()
             return {"ok": True, "decision": decision, "verif": verif, "ordre": pos}
     except Exception as e:
+        if _erreur_credit(e):
+            _signaler_credit(e)
+            with _verrou:
+                charger()["appels"]["n"] = max(0, charger()["appels"]["n"] - 1)   # aucune décision n'a eu lieu
+            return {"ok": False, "message": "crédit de l'API épuisé"}
         _tracer("coeur", f"erreur : {e}")
         with _verrou:
             _sauver()
@@ -1869,9 +1925,20 @@ def reequilibrer_momentum():
                     lignes.append({"symbole": sym, "action": "gardée", "score": dict(classement).get(sym),
                                    "latent": round(_pnl(pos, pos.get("prix", pos["entree"])), 2)})
                 elif ouvert.get(sym) and sym in prix:
-                    fill = _fermer(pos, prix[sym], "MOMENTUM : SORTIE DU PODIUM" if sym not in podium else "MOMENTUM : RÉÉQUILIBRAGE")
-                    lignes.append({"symbole": sym, "action": "vendue" if sym not in podium else "ajustée",
-                                   "score": dict(classement).get(sym), "gain": fill["gain"]})
+                    if sym not in podium:
+                        fill = _fermer(pos, prix[sym], "MOMENTUM : SORTIE DU PODIUM")
+                        lignes.append({"symbole": sym, "action": "vendue", "score": dict(classement).get(sym),
+                                       "gain": fill["gain"]})
+                    elif pos["notionnel"] > voulu:            # on ne vend que le surplus (pas tout pour racheter)
+                        fill = _reduire(pos, 1 - voulu / pos["notionnel"], prix[sym], "MOMENTUM : RÉÉQUILIBRAGE")
+                        lignes.append({"symbole": sym, "action": "réduite", "score": dict(classement).get(sym),
+                                       "gain": fill["gain"], "montant": pos["notionnel"]})
+                    else:                                     # on complète la position existante
+                        ajout = round(min(voulu - pos["notionnel"], etat["cash"] / (1 + _ft(pos))), 2)
+                        if ajout >= 20:
+                            _renforcer(etat, pos, ajout, prix[sym])
+                            lignes.append({"symbole": sym, "action": "renforcée", "score": dict(classement).get(sym),
+                                           "montant": pos["notionnel"]})
                 else:
                     attente.append(sym)
             for sym in podium:
@@ -1934,6 +2001,17 @@ def pretester_sources():
         _tracer("sources", f"test des sources impossible ({e}) : nouvel essai dans 1 h")
     finally:
         _analyse["pretest"] = False
+
+
+def _renforcer(etat, pos, ajout, px):
+    """Ajoute `ajout` $ à une position longue au prix px : le prix d'entrée devient la moyenne pondérée par les
+    quantités (le résultat latent est inchangé au moment de l'ajout ; seuls les frais de l'ajout sont payés)."""
+    unites = pos["notionnel"] / pos["entree"] + ajout / px
+    pos["notionnel"] = round(pos["notionnel"] + ajout, 2)
+    pos["marge"] = round(pos["marge"] + ajout, 2)
+    pos["entree"] = pos["notionnel"] / unites
+    pos["prix"] = px
+    etat["cash"] -= ajout * (1 + _ft(pos))
 
 
 def _momentum_du(etat):
@@ -2474,6 +2552,10 @@ def faire_bilan(force=False):
             _sauver()
         return {"ok": True, "bilan": bilan}
     except Exception as e:
+        if _erreur_credit(e):
+            _signaler_credit(e)
+            with _verrou:
+                charger()["bilan_jour"] = ""           # le bilan sera refait quand le crédit sera rechargé
         _tracer("conseil", f"bilan impossible : {e}", remplacer=True)
         with _verrou:
             _sauver()
@@ -2585,6 +2667,7 @@ def vue():
                                                      "reserve": RESERVE_BILAN},
                 "momentum": {**(etat.get("momentum") or {}), "garder": MOMENTUM_GARDER, "en_cours": _analyse["momentum"],
                              "journal": (etat.get("reequilibrages_momentum") or [])[-6:][::-1]},
+                "alerte_api": etat.get("alerte_api") if (etat.get("alerte_api") or {}).get("t", 0) > time.time() - 6 * 3600 else None,
                 "sources": sources.vue(etat.get("sources_notes") or {}, etat.get("sources_pretest")),
                 "signaux": SIGNAUX, "poids": poids, "tirages": NB_TIRAGES,
                 "calibration_t": etat["calibration"].get("t", 0), "lecons": etat["lecons"][-12:][::-1],
@@ -2828,6 +2911,7 @@ def boucle():
                 tendance_fond_lance = True
                 threading.Thread(target=completer_tendance_fond, daemon=True).start()
             if (r.get("conseil_actif", True) and _heure_du_bilan() and not _analyse["bilan"]
+                    and (etat.get("alerte_api") or {}).get("jusqua", 0) < time.time()
                     and etat.get("bilan_jour") != time.strftime("%Y-%m-%d", time.gmtime())):
                 threading.Thread(target=faire_bilan, daemon=True).start()          # le conseil du soir
             for cl in ("crypto", "action"):            # deux desks en parallèle
