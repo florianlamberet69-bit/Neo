@@ -42,7 +42,7 @@
   const esperance = (mc) => mc ? mc.p * mc.b - (1 - mc.p) : null;
 
   let D = null;                                   // la dernière vue du desk
-  let onglet = ["bord", "analyse", "histo", "conseil", "marches"].includes(location.hash.slice(1)) ? location.hash.slice(1) : localStorage.getItem("desk-onglet") || "bord";
+  let onglet = ["bord", "analyse", "histo", "conseil", "marches", "longterme"].includes(location.hash.slice(1)) ? location.hash.slice(1) : localStorage.getItem("desk-onglet") || "bord";
   let sel = localStorage.getItem("desk-sel") || null;   // l'actif étudié dans l'onglet Analyse
   const ouverts = new Set();                      // épisodes du fil dépliés
   const bougiesCache = {};
@@ -75,6 +75,11 @@
     desk_conseil: ["Le conseil du soir", "Chaque soir à 22 h 30 (heure de Paris), Fable relit sa journée (opérations, attentes, refus, fantômes) et fait son auto-analyse ; Opus la critique et fait la sienne ; Fable conclut. Ils peuvent changer certains réglages — seulement s'ils sont d'accord tous les deux, dans des limites étroites (au plus ±30 % par soir) — et écrire des consignes que les deux desks liront avant chaque décision. Tu peux annuler n'importe quel changement."],
     desk_tendance: ["Desk tendance (sans IA)", "La seule stratégie crypto qui a gagné au test sur l'historique : chaque crypto est tenue dans le sens de sa tendance des 30 derniers jours (hausse → achat, baisse → vente à découvert), avec une taille inversement proportionnelle à son agitation, pour que chacune pèse le même risque. Rééquilibré une fois par jour (vers 1 h du matin), sans IA donc sans coût. Les positions durent souvent des semaines."],
     desk_face: ["Les IA face au desk tendance", "Le desk tendance (sans IA, sans coût) sert d'étalon : si Fable et Opus ne font pas mieux que lui, leurs décisions ne valent pas leur prix. Gains en dollars, frais et financement compris (les deux ensemble = le gain du compte). « Pour 100 $ confiés » corrige la différence de taille : le desk tendance ne gère qu'une part du compte. Dessous : les opérations crypto des IA dans le sens de la tendance des 30 jours, ou contre elle. Fable et Opus voient tout cela avant chaque décision et en tirent une conclusion chaque soir."],
+    desk_actif: ["Positions et opérations sur cet actif", "Tout ce qui s'est passé sur cet actif, quel que soit le desk : positions en cours (résultat, financement, stop et objectif, raison de l'entrée, note d'Opus), opérations terminées, décisions des IA et ajustements du desk tendance. « Acheter moi-même » ouvre TA position, sans durée maximale ni stop automatique (seulement ceux que tu choisis). Les IA apprennent de tes opérations. 🔒 verrouillée = elles n'y touchent jamais ; 🔓 non verrouillée = Fable peut proposer de la fermer ou de la réduire, et seulement si Opus est d'accord. Tu peux changer le verrou à tout moment."],
+    desk_prev: ["Prévisions à plusieurs mois", "Chaque semaine, Sonnet cherche sur le web ce qui peut compter dans les mois à venir (banques centrales, résultats, régulation…), puis Fable prévoit pour chaque actif la probabilité d'être plus haut dans 1, 3 et 6 mois (▲ vert = hausse probable, ▼ rouge = baisse ; plus la case est colorée, plus il est sûr de lui) et la variation médiane. ⚡ = la prévision à 1 mois va contre la tendance des 30 derniers jours (celle que suit le desk tendance). ↑↓ = changement depuis la semaine dernière. Clique sur une ligne pour voir le cône."],
+    desk_cone: ["Le cône des possibles", "À gauche, le prix des derniers mois. À droite, ce que Fable prévoit : la ligne pointillée est la médiane (une chance sur deux de finir au-dessus), la zone colorée la fourchette 10 % – 90 % (8 chances sur 10 de finir dedans, si Fable est bien calibré). Plus le cône s'ouvre, plus l'avenir est incertain."],
+    desk_palmares: ["Palmarès", "Chaque prévision est notée quand son échéance arrive. Score de Brier : 0 = parfait, 0,25 = pile ou face — plus bas = meilleur. On le compare à la règle sans IA « la tendance des 30 derniers jours continue ». Bon sens = la direction était juste. Fourchette tenue = le prix a fini dans la fourchette 10-90 % (visé : 80 %). Un horizon est « prouvé » après assez de prévisions échues ET s'il bat les deux références : alors seulement (en mode auto) les desks en tiennent compte."],
+    desk_reeq: ["Fiches de rééquilibrage", "Chaque jour vers 1 h, le desk tendance remet chaque crypto dans le sens de sa tendance des 30 derniers jours, à une taille qui dépend de son agitation (plus elle s'agite, plus la position est petite : chacune pèse le même risque). Une position n'est retouchée que si la taille visée s'écarte de plus de 35 % : sinon on la garde, pour ne pas payer de frais pour rien. Clique sur une fiche pour le détail."],
     desk_macro: ["Ce que les IA voient", "Indices, taux, dollar, matières premières et indice de la peur (VIX), relus toutes les 5 minutes sur Yahoo Finance (jusqu'à 15 min de retard pour les futures). Ce tableau est ajouté à chaque décision de Fable et d'Opus : il leur donne le « climat » du marché. Ces marchés ne sont pas tradés : sur 10 ans, les suivre par tendance ne battait pas le S&P 500."],
     desk_tv: ["TradingView", "Les widgets officiels et gratuits de TradingView, en direct, pour toi. Les IA ne peuvent pas les lire (TradingView n'autorise pas la récupération automatique de ses données) : elles utilisent le tableau de gauche."],
     desk_consignes: ["Consignes en vigueur", "Des règles courtes tirées par Fable et Opus de leurs propres erreurs. Elles sont ajoutées à chaque décision des deux desks, jusqu'au prochain bilan qui les garde, les corrige ou les retire. ✕ = la retirer toi-même."],
@@ -115,6 +120,7 @@
           <button data-onglet="histo">③ Historique & apprentissage</button>
           <button data-onglet="conseil">④ Conseil des IA</button>
           <button data-onglet="marches">⑤ Marchés</button>
+          <button data-onglet="longterme">⑥ Long terme</button>
         </nav>
         <div class="d-boutons">
           <button class="d-bouton" id="d-marche" type="button">▶ Démarrer</button>
@@ -144,6 +150,7 @@
         ${bloc("a-liste", "Tous les actifs", "desk_liste", '<div id="a-liste-corps"></div>')}
         <div id="a-droite">
           <div id="a-entete" class="d-bloc"></div>
+          ${bloc("a-moi", "Positions et opérations sur cet actif", "desk_actif", '<div id="a-moi-corps"></div>')}
           <div id="d-coeur" class="d-bloc">
             <div class="d-entete-coeur" style="left:14px">◆ FABLE 5.2 · ANNEAU D'ONDES<br><small id="d-prix-fable"></small></div>
             <div class="d-entete-coeur" style="left:50%;transform:translateX(-50%);text-align:center" data-aide="desk_coeur">CŒUR « QUANTIQUE »<br><span id="d-psi" style="font-size:13px;color:#e9fbff"></span></div>
@@ -173,6 +180,14 @@
         <div id="c-tete" class="d-bloc"></div>
         ${bloc("c-consignes", "Consignes en vigueur · lues avant chaque décision", "desk_consignes", '<div id="c-consignes-liste"></div>')}
         <div id="c-bilans"></div>
+      </section>
+
+      <section class="d-onglet" id="o-longterme">
+        <div id="l-tete" class="d-bloc"></div>
+        ${bloc("l-grille", "Prévisions à 1, 3 et 6 mois · Fable", "desk_prev", '<div id="l-grille-corps"></div>')}
+        ${bloc("l-detail", "Le cône des possibles", "desk_cone", '<canvas></canvas><div id="l-detail-corps"></div>')}
+        ${bloc("l-palmares", "Palmarès · les prévisions notées à l'échéance", "desk_palmares", '<div id="l-palmares-corps"></div>')}
+        ${bloc("l-reeq", "Desk tendance · fiches de rééquilibrage", "desk_reeq", '<div id="l-reeq-corps"></div>')}
       </section>
 
       <section class="d-onglet" id="o-marches">
@@ -255,12 +270,54 @@
       await envoyer("/trading/desk/zero", { capital });
       charger();
     };
+    zone.addEventListener("change", async (e) => {
+      const t = e.target.closest("[data-lt-r]");
+      if (!t) return;
+      await envoyer("/trading/desk/longterme/reglages", { [t.dataset.ltR]: t.type === "checkbox" ? t.checked : t.value });
+      chargerLT(true);
+    });
     zone.addEventListener("click", async (e) => {
       const f = e.target.closest("[data-fermer]");
       if (f) {
         e.stopPropagation();
         if (!confirm("Fermer cette position maintenant, au prix du marché ?")) return;
         await envoyer("/trading/desk/fermer/" + f.dataset.fermer, {});
+        aTemps = 0;
+        return charger();
+      }
+      if (e.target.closest("#a-acheter")) {
+        const n = (id) => el(id).value === "" ? null : Number(el(id).value);
+        const corps = { symbole: sel, montant: n("a-montant"), sens: el("a-sens").value, stop_pct: n("a-stop"),
+                        objectif_pct: n("a-objectif"), note: el("a-note").value, verrou: el("a-verrou").checked };
+        if (!corps.montant) return toast("Indique un montant.");
+        if (!confirm(`${corps.sens === "short" ? "Vendre à découvert" : "Acheter"} ${dollars(corps.montant, 0)} de ${libelle(piece(sel))} au prix du marché ?\n`
+          + `Stop : ${corps.stop_pct ? corps.stop_pct + " %" : "aucun"} · objectif : ${corps.objectif_pct ? corps.objectif_pct + " %" : "aucun"} · `
+          + (corps.verrou ? "🔒 verrouillée (les IA n'y touchent pas)" : "🔓 non verrouillée (Fable pourra proposer de la fermer)"))) return;
+        const r = await envoyer("/trading/desk/acheter", corps);
+        if (!r || !r.ok) return toast(r ? r.message : "Échec de l'achat.");
+        toast("C'est fait : position ouverte.");
+        ["a-montant", "a-stop", "a-objectif", "a-note"].forEach((id) => (el(id).value = ""));
+        aTemps = 0;
+        return charger();
+      }
+      const mr = e.target.closest("[data-moi-regler]");
+      if (mr) {
+        const stop = prompt("Stop en % sous le prix ACTUEL (vide = aucun stop) :", "");
+        if (stop === null) return;
+        const obj = prompt("Objectif en % au-dessus du prix ACTUEL (vide = aucun objectif) :", "");
+        if (obj === null) return;
+        const r = await envoyer("/trading/desk/moi/" + mr.dataset.moiRegler, { stop_pct: stop.trim() === "" ? null : Number(stop.replace(",", ".")),
+                                                                            objectif_pct: obj.trim() === "" ? null : Number(obj.replace(",", ".")) });
+        toast(r && r.ok ? "Stop et objectif enregistrés." : (r && r.message) || "Échec.");
+        aTemps = 0;
+        return charger();
+      }
+      const mv = e.target.closest("[data-moi-verrou]");
+      if (mv) {
+        const v = mv.dataset.v === "1";
+        if (!v && !confirm("Déverrouiller ? Fable pourra proposer de fermer ou réduire cette position (seulement avec l'accord d'Opus).")) return;
+        await envoyer("/trading/desk/moi/" + mv.dataset.moiVerrou, { verrou: v });
+        aTemps = 0;
         return charger();
       }
       const ep = e.target.closest("[data-episode]");
@@ -297,6 +354,16 @@
       if (tv) { tvSymbole = tv.dataset.tv; localStorage.setItem("desk-tv", tvSymbole); return grapheTV(); }
       const bt = e.target.closest("[data-bilan]");
       if (bt) { const k = bt.dataset.bilan; bilansOuverts.has(k) ? bilansOuverts.delete(k) : bilansOuverts.add(k); return rendreConseil(); }
+      const lt = e.target.closest("[data-lt]");
+      if (lt) { ltSel = lt.dataset.lt; localStorage.setItem("desk-lt", ltSel); rendreGrille(); return rendreDetailLT(); }
+      const rq = e.target.closest("[data-reeq]");
+      if (rq) { const k = rq.dataset.reeq; reeqOuverts.has(k) ? reeqOuverts.delete(k) : reeqOuverts.add(k); return rendreReeq(); }
+      if (e.target.closest("#l-prevoir")) {
+        if (!confirm("Lancer une série de prévisions maintenant ? Sonnet cherche le contexte sur le web, puis Fable prévoit tous les actifs (≈ 1 à 2 $, 3 à 6 min).")) return;
+        const r = await envoyer("/trading/desk/longterme/prevoir", {});
+        toast(r && r.lance ? "Prévisions lancées (3 à 6 min)…" : "Des prévisions sont déjà en cours.");
+        return setTimeout(() => chargerLT(true), 1500);
+      }
       const s = e.target.closest("[data-sel]");
       if (s) { sel = s.dataset.sel; localStorage.setItem("desk-sel", sel); G.recul = 0; G.n = 120; choisirOnglet("analyse"); }
     });
@@ -401,6 +468,7 @@
     else if (onglet === "analyse") rendreAnalyse();
     else if (onglet === "conseil") chargerConseil();
     else if (onglet === "marches") rendreMarches();
+    else if (onglet === "longterme") chargerLT();
     else rendreHisto();
     reglages();
   }
@@ -428,7 +496,7 @@
 
   function rendreBord() {
     const c = D.compte, r = D.reglages, perf = c.valeur - c.depart, P = D.positions;
-    const ia = P.filter((p) => !p.tendance), td = P.filter((p) => p.tendance);
+    const ia = P.filter((p) => !p.tendance && !p.manuel), td = P.filter((p) => p.tendance), mes = P.filter((p) => p.manuel);
     const debutJour = minuitLocal(), pj = D.courbe.find((x) => x[0] >= debutJour) || D.courbe[0];
     const jour = pj ? c.valeur - pj[1] : 0;
     const hausse = P.filter((p) => p.sens === "long").reduce((a, p) => a + p.notionnel, 0);
@@ -478,7 +546,7 @@
     el("b-desks").innerHTML = tuile("crypto", "DESK CRYPTOS", "Fable + Opus · 24 h/24 · levier", "#ff9d6c")
       + tuile("action", "DESK BOURSE", "Fable + Opus · actions, ETF, futures", "#c3b1ff") + tuileTendance;
 
-    rendrePositions(ia, td);
+    rendrePositions([...mes, ...ia], td);
     rendreRepartition(P, c);
     rendreClimat();
     rendreAvenir();
@@ -508,6 +576,7 @@
         ${lignes.map((p) => `<div class="d-tr"><span>${esc(p.nom)}</span>
           <span>${val(p.ia)}${p === fin ? pour100(p.ia, cp.confie.ia) : ""}</span>
           <span>${val(p.tendance)}${p === fin ? pour100(p.tendance, cp.confie.tendance) : ""}</span><span>${tete(p)}</span></div>`).join("")}</div>
+      ${cp.operations.moi?.n || D.positions.some((p) => p.manuel) ? `<div class="f-moi">🔒 Tes propres positions : <b>${val(fin.moi || 0)}</b> depuis le début · ${cp.operations.moi?.n || 0} terminée(s)</div>` : ""}
       <div class="f-bas"><div class="f-sens-titre" title="Opérations crypto des IA, selon la tendance des ${cp.jours} jours au moment d'ouvrir">Les IA et la tendance ${cp.jours} j</div>
         ${sens("avec", "dans le sens")}${sens("contre", "contre elle")}
         ${nSens && nSens < 10 ? `<span class="d-gris f-peu">${nSens} opération${nSens > 1 ? "s" : ""} : trop peu pour conclure</span>` : ""}</div>
@@ -548,15 +617,15 @@
       const g = gainPos(p), px = p.prix || p.entree;
       const v = (x) => p.sens === "long" ? (x - p.sl) / ((p.tp - p.sl) || 1) : (p.sl - x) / ((p.sl - p.tp) || 1);
       const ici = Math.max(0, Math.min(1, v(px))), entree = Math.max(0, Math.min(1, v(p.entree)));
-      const desk = p.tendance ? "tendance" : p.classe;
+      const desk = p.tendance ? "tendance" : p.manuel ? "moi" : p.classe;
       return `<div class="b-pos" data-sel="${p.symbole}" title="${esc(p.raison)}">
         <span><i style="color:${couleur(p)}">●</i> <b>${esc(libelle(p))}</b></span>
-        <span class="d-tag ${desk}">${desk === "action" ? "bourse" : desk === "crypto" ? "crypto" : "tendance"}</span>
+        <span class="d-tag ${desk}">${desk === "action" ? "bourse" : desk === "crypto" ? "crypto" : desk === "moi" ? (p.verrou ? "🔒 toi" : "🔓 toi") : "tendance"}</span>
         <span class="${p.sens === "long" ? "d-hausse" : "d-baisse"}">${sensTxt(p)}</span>
         <span>${dollars(p.notionnel, 0)}</span>
         <span class="d-gris">${prixTxt(p.entree)} → <span style="color:#e9fbff">${prixTxt(px)}</span></span>
         <span><b class="${g >= 0 ? "d-hausse" : "d-baisse"}">${signe(g)}</b> <small class="d-gris">${(g / p.marge * 100).toFixed(1)} %</small></span>
-        ${p.tendance ? `<span class="d-gris">${esc((p.raison || "").split(",")[0])}</span>` : `<span class="d-jauge" data-aide="desk_jauge"><span class="d-j-sl">${p.suiveur ? "🛡" : ""}${prixTxt(p.sl)}</span>
+        ${p.tendance ? `<span class="d-gris">${esc((p.raison || "").split(",")[0])}</span>` : p.manuel ? `<span class="d-gris">stop ${p.stop_pct ? prixTxt(p.sl) : "aucun"} · objectif ${p.objectif_pct ? prixTxt(p.tp) : "aucun"}</span>` : `<span class="d-jauge" data-aide="desk_jauge"><span class="d-j-sl">${p.suiveur ? "🛡" : ""}${prixTxt(p.sl)}</span>
           <span class="d-j-barre"><i class="d-j-entree" style="left:${entree * 100}%"></i><i class="d-j-prix ${g >= 0 ? "haut" : "bas"}" style="left:${ici * 100}%"></i></span>
           <span class="d-j-tp">${prixTxt(p.tp)}</span></span>`}
         <span class="d-gris">${duree(Date.now() / 1000 - p.ouvert_le)}</span>
@@ -576,8 +645,9 @@
 
   function rendreRepartition(P, c) {
     const part = (f) => P.filter(f).reduce((a, p) => a + p.marge + gainPos(p), 0);
-    const morceaux = [["Cash libre", Math.max(0, c.cash), "#3d5a6c"], ["Desk cryptos", part((p) => !p.tendance && p.classe === "crypto"), "#ff9d6c"],
-      ["Desk bourse", part((p) => !p.tendance && p.classe === "action"), "#c3b1ff"], ["Desk tendance", part((p) => p.tendance), "#ffd479"]];
+    const morceaux = [["Cash libre", Math.max(0, c.cash), "#3d5a6c"], ["Desk cryptos", part((p) => !p.tendance && !p.manuel && p.classe === "crypto"), "#ff9d6c"],
+      ["Desk bourse", part((p) => !p.tendance && !p.manuel && p.classe === "action"), "#c3b1ff"], ["Desk tendance", part((p) => p.tendance), "#ffd479"],
+      ["Mes positions", part((p) => p.manuel), "#7ee0ff"]];
     const tot = morceaux.reduce((a, m) => a + Math.max(0, m[1]), 0) || 1;
     const hausse = P.filter((p) => p.sens === "long").reduce((a, p) => a + p.notionnel, 0), baisse = P.filter((p) => p.sens !== "long").reduce((a, p) => a + p.notionnel, 0);
     const hb = hausse + baisse || 1;
@@ -723,6 +793,78 @@
         ...lec.map((y) => `<div class="d-mini-ligne lecon"><span class="d-gris">${jourHeure(y.t)}</span><span>💡 ${esc(y.texte)}</span></div>`)].join("")
         || `<div class="d-vide">Aucune opération sur cet actif pour l'instant.</div>`);
     dessinerPrix(el("a-prix"));
+    rendreActif();
+  }
+
+  // ---- tout ce qui concerne l'actif choisi : positions de tous les desks, historique, achat à la main
+  let A = null, aSym = null, aTemps = 0, formSym = null;
+  const FAM = { ia: "IA", tendance: "tendance", moi: "toi" };
+  const famTag = (p) => p.famille === "moi" ? `<span class="d-tag moi">${p.verrou ? "🔒" : "🔓"} toi</span>`
+    : p.famille === "tendance" ? '<span class="d-tag tendance">tendance</span>' : `<span class="d-tag ${p.classe}">IA · ${p.classe === "action" ? "bourse" : "crypto"}</span>`;
+  const niveau = (v, entree, sens) => { if (!v || v >= entree * 50 || v <= 0) return "aucun";
+    return `${prixTxt(v)} <small class="d-gris">(${pcTxt((v / entree - 1) * 100 * 1, 1)})</small>`; };
+
+  async function rendreActif(force = false) {
+    if (!sel) return;
+    if (force || aSym !== sel || Date.now() - aTemps > 10000) {
+      const sym = sel;
+      aTemps = Date.now();
+      try {
+        const r = await fetch("/trading/desk/actif/" + encodeURIComponent(sym));
+        if (r.ok && sel === sym) { A = await r.json(); aSym = sym; }
+      } catch (e) { return; }
+    }
+    if (!A || A.symbole !== sel) return;
+    const f = piece(sel), nom = libelle(f);
+    if (formSym !== sel) {                         // le formulaire n'est refait qu'au changement d'actif (sinon la saisie serait effacée)
+      formSym = sel;
+      el("a-moi-corps").innerHTML = `<div id="a-achat"></div><div id="a-moi-liste"></div>`;
+      el("a-achat").innerHTML = `
+        <details class="a-achat"><summary>🛒 Acheter moi-même · ${esc(nom)}</summary>
+          <div class="a-achat-grille">
+            <label>Montant ($)<input type="number" id="a-montant" min="10" step="10" placeholder="ex. 500"></label>
+            <label>Sens<select id="a-sens"><option value="long">achat (je parie sur la hausse)</option>${A.vente_possible ? '<option value="short">vente à découvert (sur la baisse)</option>' : ""}</select></label>
+            <label>Stop (%) <small>facultatif</small><input type="number" id="a-stop" min="0.5" max="90" step="0.5" placeholder="aucun"></label>
+            <label>Objectif (%) <small>facultatif</small><input type="number" id="a-objectif" min="0.5" max="1000" step="1" placeholder="aucun"></label>
+            <label class="large">Pourquoi ? <small>(les IA le liront et en tireront des leçons)</small><input type="text" id="a-note" maxlength="300" placeholder="ex. bear market, placement long terme"></label>
+            <label class="case large"><input type="checkbox" id="a-verrou" checked> 🔒 Verrouiller : les IA n'y touchent jamais (sinon Fable peut proposer de la fermer, avec l'accord d'Opus)</label>
+          </div>
+          <div class="a-achat-bas"><span class="d-gris" id="a-achat-info"></span><button class="d-bouton" id="a-acheter" type="button">Valider l'achat</button></div>
+        </details>`;
+    }
+    el("a-achat-info").textContent = `argent libre ${dollars(A.cash, 0)} · frais ${(A.frais * 100).toFixed(2)} % · levier 1` + (A.ouvert ? "" : " · Bourse fermée : achat à l'ouverture");
+    el("a-moi-info").textContent = A.positions.length ? `${A.positions.length} en cours` : "";
+
+    const pf = A.par_famille, resume = Object.entries(pf).map(([k, x]) => `<span class="c-puce">${FAM[k]} : ${x.n} op. · ${x.gagnes} gagnée${x.gagnes > 1 ? "s" : ""} · <span class="${x.gain >= 0 ? "d-hausse" : "d-baisse"}">${signe(x.gain, 0)}</span></span>`).join("");
+    const pos = A.positions.map((p) => { const px = p.prix || p.entree, rp = p.resultat;
+      return `<div class="a-pos ${p.famille}">
+        <div class="a-pos-tete">${famTag(p)}<b>${sensTxt(p)}</b><span>${dollars(p.notionnel, 0)}</span>
+          <span>${prixTxt(p.entree)} → ${prixTxt(px)}</span><b class="${rp >= 0 ? "d-hausse" : "d-baisse"}">${signe(rp)} <small>(${pcTxt(rp / p.notionnel * 100, 1)})</small></b>
+          <span class="d-gris">depuis ${duree(Date.now() / 1000 - p.ouvert_le)}</span>
+          <span class="a-pos-boutons">${p.famille === "moi" ? `<button data-moi-regler="${p.id}" title="Changer stop / objectif">⚙</button>
+            <button data-moi-verrou="${p.id}" data-v="${p.verrou ? 0 : 1}" title="${p.verrou ? "Déverrouiller : Fable pourra proposer de la fermer" : "Verrouiller : les IA n'y toucheront plus"}">${p.verrou ? "🔓" : "🔒"}</button>` : ""}
+            ${p.famille !== "tendance" ? `<button data-fermer="${p.id}" title="Fermer maintenant">✕</button>` : ""}</span></div>
+        <div class="a-pos-detail"><span>stop <b>${niveau(p.sl, p.entree)}</b></span><span>objectif <b>${niveau(p.tp, p.entree)}</b></span>
+          ${p.financement ? `<span>financement <b>${signe(-p.financement)}</b></span>` : ""}
+          ${p.verif != null ? `<span>note d'Opus <b>${p.verif.toFixed(2)}</b></span>` : ""}${p.proba_gain != null ? `<span>proba de Fable <b>${pct(p.proba_gain)}</b></span>` : ""}
+          ${p.tendance_fond != null ? `<span>tendance 30 j à l'entrée <b class="${p.tendance_fond >= 0 ? "d-hausse" : "d-baisse"}">${pcTxt(Math.expm1(p.tendance_fond) * 100)}</b></span>` : ""}</div>
+        ${p.raison ? `<p class="a-raison">${esc(p.raison)}</p>` : ""}</div>`; }).join("");
+    const fills = A.fills.map((y) => `<div class="a-fill"><div class="a-fill-l">${famTag(y)}<span>${sensTxt(y)} · ${dollars(y.notionnel, 0)}</span>
+        <span class="d-gris">${jourHeure(y.ouvert_le)} → ${jourHeure(y.ferme_le)} (${duree(y.ferme_le - y.ouvert_le)})</span>
+        <span>${prixTxt(y.entree)} → ${prixTxt(y.sortie)}</span><span>${esc(motifTxt(y))}</span>
+        <b class="${y.gain >= 0 ? "d-hausse" : "d-baisse"}">${signe(y.gain)}</b></div>
+      ${y.raison ? `<p class="a-raison">${esc(y.raison)}${y.financement ? ` · financement ${signe(-y.financement)}` : ""}</p>` : ""}</div>`).join("");
+    const ISSUE = { ordre: "ordre passé", attendre: "attente", refus: "refusé", "mise trop petite": "mise trop petite", fermeture: "a fermé ta position" };
+    const journal = A.journal.map((j) => `<div class="d-mini-ligne"><span class="d-gris">${jourHeure(j.t)}</span>
+      <span>${esc(ISSUE[j.issue] || j.issue)}${j.sens ? " · " + esc(j.sens) : ""}${j.opus != null ? ` · Opus ${Number(j.opus).toFixed(2)}` : ""} — ${esc((j.raison || "").slice(0, 200))}</span></div>`).join("");
+    const reeq = A.reequilibrages.slice(0, 8).map((x) => `<div class="d-mini-ligne"><span class="d-gris">${jourHeure(x.t)}</span>
+      <span>tendance ${pcTxt(Math.expm1(x.tendance) * 100)} · ${esc(x.action)} · ${dollars(Math.abs(x.avant), 0)} → ${dollars(Math.abs(x.apres), 0)} ${x.apres > 0 ? "▲" : x.apres < 0 ? "▼" : ""}</span>
+      <b>${x.gain != null ? signe(x.gain) : ""}</b></div>`).join("");
+    el("a-moi-liste").innerHTML = (resume ? `<div class="a-resume">${resume}</div>` : "")
+      + `<div class="d-sous-titre">En cours</div>` + (pos || `<div class="d-vide">Aucune position sur ${esc(nom)}.</div>`)
+      + `<div class="d-sous-titre">Opérations terminées (${A.fills.length})</div>` + (fills || `<div class="d-vide">Aucune pour l'instant.</div>`)
+      + (journal ? `<div class="d-sous-titre">Décisions des IA sur ${esc(nom)}</div><div class="d-liste">${journal}</div>` : "")
+      + (reeq ? `<div class="d-sous-titre">Desk tendance sur ${esc(nom)}</div><div class="d-liste">${reeq}</div>` : "");
   }
 
   const mediane = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
@@ -857,6 +999,167 @@
       </div>
       ${chg ? `<div class="d-sous-titre" style="margin:12px 12px 5px">Réglages</div><div class="d-table c-chg"><div class="d-th"><span>Réglage</span><span>Avant → après</span><span>Statut</span><span>Pourquoi</span><span></span></div>${chg}</div>` : ""}
     </div>`;
+  }
+
+  // ------------------------------------------------------------------ ⑥ long terme -------------------------
+  let L = null, lTemps = 0, ltSel = localStorage.getItem("desk-lt") || null;
+  const reeqOuverts = new Set(), ltBougies = {};
+  const H_NOMS = { "1m": "1 mois", "3m": "3 mois", "6m": "6 mois" };
+  const pcTxt = (x, dec = 0) => (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(dec) + " %";
+
+  async function chargerLT(force = false) {
+    if (!force && L && Date.now() - lTemps < (L.en_cours ? 5000 : 60000)) return rendreLT();
+    lTemps = Date.now();
+    try {
+      const r = await fetch("/trading/desk/longterme");
+      if (r.ok) L = await r.json();
+    } catch (e) { /* on garde l'ancien */ }
+    rendreLT();
+    if (L && L.en_cours) setTimeout(() => onglet === "longterme" && chargerLT(true), 5000);
+  }
+
+  function rendreLT() {
+    if (!L || onglet !== "longterme") return;
+    const S = L.derniere, rg = L.reglages;
+    const regime = (fam, nom) => { const x = S && S.regimes[fam]; if (!x) return "";
+      return `<div class="l-regime ${x.etat === "haussier" ? "h" : x.etat === "baissier" ? "b" : ""}"><small>${nom}</small><b>${esc(x.etat)}</b><p>${esc(x.texte)}</p></div>`; };
+    el("l-tete").innerHTML = `
+      <div class="l-intro"><div><b>LONG TERME</b><span>Ce que Fable prévoit pour les prochains mois, noté à l'échéance — et le détail du desk tendance.
+        ${L.en_cours ? `<b class="c-encours">● ${esc(L.etape || "prévisions en cours…")}</b>` : S ? `Série du <b>${new Date(S.t * 1000).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</b> (${dollars(S.cout, 2)})` +
+          (rg.actif && L.prochaine ? ` · prochaine ${dans(L.prochaine)}` : "") : "Pas encore de prévisions."}</span></div>
+        <div class="c-options">
+          <label class="case"><input type="checkbox" data-lt-r="actif" ${rg.actif ? "checked" : ""}> Chaque semaine</label>
+          <label title="auto : seulement les horizons prouvés par leur palmarès">Les desks en tiennent compte
+            <select data-lt-r="dans_decisions">${[["auto", "quand c'est prouvé"], ["toujours", "toujours"], ["jamais", "jamais"]].map(([v, t]) => `<option value="${v}" ${rg.dans_decisions === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+          <button class="d-bouton" id="l-prevoir" type="button" ${L.en_cours ? "disabled" : ""}>🔮 Prévoir maintenant</button></div></div>
+      ${S ? `<div class="l-regimes">${regime("crypto", "Cryptos")}${regime("bourse", "Bourse")}</div>` : ""}`;
+    rendreGrille();
+    rendreDetailLT();
+    rendrePalmares();
+    rendreReeq();
+  }
+
+  function rendreGrille() {
+    const S = L.derniere;
+    if (!S) { el("l-grille-corps").innerHTML = `<div class="d-vide" style="padding:14px">La première série arrive bientôt (≈ 1,5 $, 3 à 6 minutes) — ou lance-la avec « Prévoir maintenant ».</div>`; return; }
+    const prec = L.precedente?.previsions || {};
+    const syms = Object.keys(S.previsions);
+    if (!ltSel || !S.previsions[ltSel]) ltSel = syms[0];
+    const cellule = (sym, h) => {
+      const x = S.previsions[sym].h[h], a = prec[sym]?.h?.[h], f = Math.min(1, Math.abs(x.p - 0.5) * 2.6);
+      const fond = x.p >= 0.5 ? `rgba(47, 227, 160, ${0.06 + f * 0.5})` : `rgba(255, 92, 122, ${0.06 + f * 0.5})`;
+      const evol = a && Math.abs(x.p - a.p) >= 0.05 ? `<i class="l-evol">${x.p > a.p ? "↑" : "↓"}</i>` : "";
+      return `<span class="l-case" style="background:${fond}" title="P(hausse) ${pct(x.p)} · fourchette ${pcTxt(x.bas)} / ${pcTxt(x.haut)}${a ? " · semaine dernière " + pct(a.p) : ""}">
+        <b>${x.p >= 0.5 ? "▲" : "▼"}${pct(x.p)}</b><small>${pcTxt(x.med, 1)}</small>${evol}</span>`;
+    };
+    const ligne = (sym) => { const p = S.previsions[sym], t30 = p.tendance30, p1 = p.h["1m"].p;
+      const contre = t30 != null && (p1 - 0.5) * t30 < 0 && Math.abs(p1 - 0.5) >= 0.05;
+      return `<div class="l-tr ${sym === ltSel ? "sel" : ""}" data-lt="${sym}"><span><b>${esc(L.noms[sym] || court(sym))}</b>${contre ? ' <span title="La prévision à 1 mois va contre la tendance des 30 derniers jours">⚡</span>' : ""}</span>
+        <span>${prixTxt(p.prix)}</span><span class="${t30 >= 0 ? "d-hausse" : "d-baisse"}">${t30 == null ? "—" : (t30 >= 0 ? "▲" : "▼") + (Math.abs(Math.expm1(t30)) * 100).toFixed(0) + " %"}</span>
+        ${Object.keys(H_NOMS).map((h) => cellule(sym, h)).join("")}</div>`; };
+    const groupe = (nom, liste) => liste.length ? `<div class="l-groupe">${nom}</div>` + liste.map(ligne).join("") : "";
+    el("l-grille-info").textContent = `${syms.length} actifs`;
+    el("l-grille-corps").innerHTML = `<div class="l-th"><span>Actif</span><span>Prix</span><span>Tendance 30 j</span><span>1 mois</span><span>3 mois</span><span>6 mois</span></div>`
+      + groupe("Cryptos", syms.filter((s) => s.endsWith("USDT"))) + groupe("Bourse", syms.filter((s) => !s.endsWith("USDT")));
+  }
+
+  function rendreDetailLT() {
+    const S = L.derniere, p = S && S.previsions[ltSel];
+    if (!p) { el("l-detail-corps").innerHTML = ""; el("l-detail-info").textContent = ""; toile(el("l-detail").querySelector("canvas")); return; }
+    el("l-detail-info").innerHTML = `<b>${esc(L.noms[ltSel] || court(ltSel))}</b> · <span class="b-lien" data-sel="${ltSel}">analyse →</span>`;
+    const ch = p.chiffres || {};
+    el("l-detail-corps").innerHTML = `
+      <div class="l-hs">${Object.entries(H_NOMS).map(([h, n]) => { const x = p.h[h];
+        return `<div><small>${n}</small><b class="${x.p >= 0.5 ? "d-hausse" : "d-baisse"}">${pct(x.p)} de hausse</b><span>médiane ${pcTxt(x.med, 1)} · ${pcTxt(x.bas)} à ${pcTxt(x.haut)}</span></div>`; }).join("")}</div>
+      <p class="l-texte"><b>Scénario</b> ${esc(p.scenario)}</p>
+      <p class="l-texte"><b>Catalyseurs</b> ${esc(p.catalyseurs)}</p>
+      <p class="l-texte"><b>Ce qui le ferait échouer</b> ${esc(p.risque)}</p>
+      <p class="d-gris l-chiffres">1 mois ${ch.m1 != null ? pcTxt(ch.m1 * 100) : "—"} · 3 mois ${ch.m3 != null ? pcTxt(ch.m3 * 100) : "—"} · 1 an ${ch.a1 != null ? pcTxt(ch.a1 * 100) : "—"} ·
+        agitation ${ch.vol != null ? (ch.vol * 100).toFixed(0) + " %/an" : "—"} · moyenne 200 j ${ch.m200 != null ? pcTxt(ch.m200 * 100) : "—"} · depuis le plus haut ${ch.recul != null ? pcTxt(ch.recul * 100) : "—"}</p>`;
+    const sym = ltSel;
+    if (ltBougies[sym]) return dessinerCone(sym);
+    fetch("/trading/desk/bougies/" + encodeURIComponent(sym) + "?i=1d").then((r) => r.json()).then((d) => {
+      if (Array.isArray(d)) { ltBougies[sym] = d; if (ltSel === sym) dessinerCone(sym); }
+    }).catch(() => {});
+  }
+
+  function dessinerCone(sym) {
+    const { ctx, l, h } = toile(el("l-detail").querySelector("canvas"));
+    const p = L.derniere.previsions[sym], t0 = L.derniere.t, J = 86400;
+    const passe = (ltBougies[sym] || []).filter((b) => b.t >= t0 - 200 * J);
+    const futur = [[t0, p.prix, p.prix, p.prix], ...Object.entries(L.horizons).map(([k, j]) => {
+      const x = p.h[k]; return [t0 + j * J, p.prix * (1 + x.bas / 100), p.prix * (1 + x.med / 100), p.prix * (1 + x.haut / 100)]; })];
+    const tmin = passe.length ? passe[0].t : t0 - 200 * J, tmax = futur[futur.length - 1][0];
+    const vs = [...passe.map((b) => b.c), ...futur.flatMap((f) => [f[1], f[3]])];
+    const mn = Math.min(...vs), mx = Math.max(...vs);
+    const lg = (v) => Math.log(v), a = lg(mn) - 0.04, b = lg(mx) + 0.04;
+    const X = (t) => 10 + (t - tmin) / (tmax - tmin) * (l - 80), Y = (v) => 10 + (1 - (lg(v) - a) / (b - a)) * (h - 30);
+    ctx.font = "10px Consolas"; ctx.textAlign = "right";
+    for (let k = 0; k <= 4; k++) {
+      const v = Math.exp(a + (b - a) * k / 4);
+      ctx.strokeStyle = COUL.grille; ctx.beginPath(); ctx.moveTo(10, Y(v)); ctx.lineTo(l - 70, Y(v)); ctx.stroke();
+      ctx.fillStyle = COUL.gris; ctx.fillText(prixTxt(v), l - 4, Y(v) + 3);
+    }
+    const coul = p.h["6m"].p >= 0.5 ? "47, 227, 160" : "255, 92, 122";
+    ctx.fillStyle = `rgba(${coul}, 0.13)`; ctx.beginPath();
+    futur.forEach((f, i) => (i ? ctx.lineTo(X(f[0]), Y(f[3])) : ctx.moveTo(X(f[0]), Y(f[3]))));
+    [...futur].reverse().forEach((f) => ctx.lineTo(X(f[0]), Y(f[1]))); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = `rgba(${coul}, 0.45)`; ctx.lineWidth = 1;
+    for (const i of [1, 3]) { ctx.beginPath(); futur.forEach((f, j) => (j ? ctx.lineTo(X(f[0]), Y(f[i])) : ctx.moveTo(X(f[0]), Y(f[i])))); ctx.stroke(); }
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = `rgb(${coul})`; ctx.lineWidth = 1.5;
+    ctx.beginPath(); futur.forEach((f, j) => (j ? ctx.lineTo(X(f[0]), Y(f[2])) : ctx.moveTo(X(f[0]), Y(f[2])))); ctx.stroke(); ctx.setLineDash([]);
+    if (passe.length > 1) {
+      ctx.strokeStyle = COUL.texte; ctx.lineWidth = 1.4; ctx.beginPath();
+      passe.forEach((x, i) => (i ? ctx.lineTo(X(x.t), Y(x.c)) : ctx.moveTo(X(x.t), Y(x.c)))); ctx.stroke();
+    }
+    ctx.lineWidth = 1; ctx.textAlign = "center"; ctx.fillStyle = COUL.gris;
+    ctx.strokeStyle = "rgba(95, 216, 255, 0.3)"; ctx.beginPath(); ctx.moveTo(X(t0), 8); ctx.lineTo(X(t0), h - 20); ctx.stroke();
+    ctx.fillText("prévision", X(t0), h - 6);
+    futur.slice(1).forEach((f, i) => { ctx.fillText(Object.values(H_NOMS)[i], X(f[0]), h - 6);
+      ctx.fillStyle = `rgb(${coul})`; ctx.beginPath(); ctx.arc(X(f[0]), Y(f[2]), 2.5, 0, 7); ctx.fill(); ctx.fillStyle = COUL.gris; });
+    ctx.textAlign = "left"; ctx.fillText(new Date(tmin * 1000).toLocaleDateString("fr-FR", { month: "short", year: "2-digit" }), 10, h - 6);
+  }
+
+  function rendrePalmares() {
+    const P = L.palmares, total = Object.values(P).reduce((a, x) => a + x.n, 0);
+    const brier = (v) => v == null ? "—" : v.toFixed(3);
+    const barre = (v, coul) => v == null ? "" : `<i style="width:${Math.min(100, v / 0.35 * 100)}%;background:${coul}"></i>`;
+    el("l-palmares-info").textContent = L.reglages.dans_decisions === "jamais" ? "non lues par les desks" : "";
+    const cartes = Object.entries(H_NOMS).map(([h, nom]) => { const x = P[h];
+      return `<div class="l-carte"><div class="l-carte-tete"><b>${nom}</b><span class="l-statut ${x.prouve ? "ok" : x.n >= L.preuve_min ? "non" : ""}">${esc(x.statut)}</span></div>
+        <div class="l-progres"><i style="width:${Math.min(100, x.n / L.preuve_min * 100)}%"></i></div>
+        <div class="l-brier"><span>Fable</span><span class="l-b">${barre(x.brier, COUL.fable)}</span><b>${brier(x.brier)}</b>
+          <span>tendance</span><span class="l-b">${barre(x.brier_tendance, COUL.veille)}</span><b>${brier(x.brier_tendance)}</b>
+          <span>pile ou face</span><span class="l-b">${barre(0.25, "#4a6474")}</span><b>0.250</b></div>
+        <div class="l-mini"><span>bon sens <b>${x.bon_sens == null ? "—" : pct(x.bon_sens)}</b></span><span>fourchette tenue <b>${x.fourchette == null ? "—" : pct(x.fourchette)}</b> <small>(visé 80 %)</small></span></div>
+        ${x.calibration.length ? `<div class="l-calib">${x.calibration.map((c) => `<span title="${c.n} prévisions entre ${pct(c.de)} et ${pct(c.a)}">annoncé ${pct(c.p)} → réel ${pct(c.reel)} <small>(${c.n})</small></span>`).join("")}</div>` : ""}</div>`; }).join("");
+    const notes = L.notes.slice(0, 12).map((n) => `<div class="d-tr l-note"><span>${esc(L.noms[n.sym] || court(n.sym))}</span><span>${H_NOMS[n.h]}</span>
+      <span>${n.p >= 0.5 ? "▲" : "▼"}${pct(n.p)} · ${pcTxt(n.bas)}/${pcTxt(n.haut)}</span><span class="${n.ret >= 0 ? "d-hausse" : "d-baisse"}">${pcTxt(n.ret, 1)}</span>
+      <span>${(n.p > 0.5) === n.hausse ? "✔ bon sens" : "✗ mauvais sens"}${n.dans_fourchette ? "" : " · hors fourchette"}</span></div>`).join("");
+    el("l-palmares-corps").innerHTML = (total ? "" : `<div class="d-vide" style="padding:10px 0">Aucune prévision arrivée à échéance${L.prochaine_echeance ? ` : la première sera notée ${dans(L.prochaine_echeance)}` : ""}. D'ici là, les desks ne les lisent pas (mode « quand c'est prouvé »).</div>`)
+      + `<div class="l-cartes">${cartes}</div>` + (notes ? `<div class="d-sous-titre" style="margin:10px 0 4px">Dernières prévisions notées</div><div class="d-table">${notes}</div>` : "");
+  }
+
+  function rendreReeq() {
+    const R = L.reequilibrages || [];
+    el("l-reeq-info").textContent = R.length ? `${R.length} fiche${R.length > 1 ? "s" : ""}` : "";
+    if (!R.length) { el("l-reeq-corps").innerHTML = `<div class="d-vide" style="padding:10px 0">Les fiches commencent au prochain rééquilibrage (vers 1 h du matin).</div>`; return; }
+    const ACT = { "ouverte": "ouverte", "gardée": "gardée", "ajustée": "taille ajustée", "retournée": "sens retourné", "fermée": "fermée", "trop petite": "trop petite" };
+    const montant = (v) => !v ? '<span class="d-gris">—</span>' : `<span class="${v > 0 ? "d-hausse" : "d-baisse"}">${v > 0 ? "▲" : "▼"} ${dollars(Math.abs(v), 0)}</span>`;
+    el("l-reeq-corps").innerHTML = R.map((f) => {
+      const k = String(f.t), ouvert = reeqOuverts.has(k), n = (a) => f.lignes.filter((x) => x.action === a).length;
+      const tete = `<div class="l-reeq-tete" data-reeq="${k}"><b>${new Date(f.t * 1000).toLocaleString("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</b>
+        <span class="c-puce">budget ${dollars(f.budget, 0)} (${pct(f.part)})</span>
+        <span class="c-puce">${n("ouverte")} ouverte(s) · ${n("retournée")} retournée(s) · ${n("ajustée")} ajustée(s) · ${n("gardée")} gardée(s)</span>
+        <span class="c-puce">réalisé ${signe(f.realise, 0)} · frais ${dollars(f.frais, 2)}</span><span class="d-droite d-gris">${ouvert ? "▴" : "▾"}</span></div>`;
+      if (!ouvert) return `<div class="l-reeq">${tete}</div>`;
+      const lignes = [...f.lignes].sort((a, b) => Math.abs(b.tendance) - Math.abs(a.tendance)).map((x) => `<div class="d-tr">
+        <span><b>${esc(court(x.symbole))}</b></span><span class="${x.tendance >= 0 ? "d-hausse" : "d-baisse"}">${x.tendance >= 0 ? "▲" : "▼"}${(Math.abs(Math.expm1(x.tendance)) * 100).toFixed(0) + " %"}</span>
+        <span>${(x.vol * 100).toFixed(0)} %/an</span><span>${pct(Math.abs(x.poids), 1)}</span><span>${montant(x.avant)} → ${montant(x.apres)}</span>
+        <span class="l-act ${x.action.replace(/\s/g, "-")}">${ACT[x.action] || esc(x.action)}${x.action === "gardée" && x.ecart != null ? ` <small>(écart ${pct(x.ecart)})</small>` : ""}</span>
+        <span>${x.gain != null ? val(x.gain) : x.latent != null ? `<span class="d-gris">en cours ${signe(x.latent, 0)}</span>` : "—"}</span><span>${x.frais ? dollars(x.frais, 2) : "—"}</span></div>`).join("");
+      return `<div class="l-reeq ouvert">${tete}<div class="d-table l-reeq-table"><div class="d-th"><span>Crypto</span><span>Tendance 30 j</span><span>Agitation</span><span>Part du budget</span><span>Avant → après</span><span>Action</span><span>Résultat</span><span>Frais</span></div>${lignes}</div></div>`;
+    }).join("");
   }
 
   // ------------------------------------------------------------------ ⑤ marchés -----------------------------

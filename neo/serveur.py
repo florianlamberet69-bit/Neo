@@ -19,6 +19,7 @@ from neo import acces, agent_relais, telephone, apprentissage_voix, conteur, eco
 from neo import (agenda, agents, assistant, cerveau, chrono, config, orchestrateur, consommation, deepgram, discussions, elevenlabs, evenements, fiches,
                  fichiers_pc, journal_vocal, memoire, profil_voix, vocabulaire, meteo, oreille, parole_directe, recherche,
                  reponses_rapides, voix)
+from neo.trading import previsions as trading_previsions
 from neo.trading import desk as trading_desk, marche as trading_marche, moteurs as trading_moteurs_mod, service as trading
 from neo.mode_vocal import (PAUSE, QUITTER, appel_pendant_parole, comprendre, est_fin_conversation, est_stop,
                             demande_apres_stop, est_salutation, extraire_demande, nettoyer_commande,
@@ -2092,6 +2093,39 @@ def trading_desk_retirer():
 @app.post("/trading/desk/fermer/<ident>")
 def trading_desk_fermer(ident):
     return jsonify(fill=trading_desk.fermer_position(ident))
+
+
+@app.get("/trading/desk/actif/<symbole>")
+def trading_desk_actif(symbole):
+    s = _symbole(symbole)
+    if s not in trading_desk.CRYPTOS + trading_desk.liste_actions():
+        abort(404)
+    return jsonify(trading_desk.historique_actif(s))
+
+
+@app.post("/trading/desk/acheter")
+def trading_desk_acheter():
+    return jsonify(trading_desk.acheter_moi(request.get_json(silent=True) or {}))
+
+
+@app.post("/trading/desk/moi/<ident>")
+def trading_desk_regler_moi(ident):
+    return jsonify(trading_desk.regler_moi(ident, request.get_json(silent=True) or {}))
+
+
+@app.get("/trading/desk/longterme")
+def trading_desk_longterme():
+    return jsonify(trading_previsions.vue())
+
+
+@app.post("/trading/desk/longterme/prevoir")
+def trading_desk_prevoir():
+    return jsonify(lance=trading_previsions.lancer())
+
+
+@app.post("/trading/desk/longterme/reglages")
+def trading_desk_longterme_reglages():
+    return jsonify(trading_previsions.modifier(request.get_json(silent=True) or {}))
 
 
 @app.get("/trading/desk/bougies/<symbole>")

@@ -169,10 +169,12 @@ def charger():
                     _etat["cumul"] = _cumul_depuis_fills(_etat)
                     _etat["courbe_desks"] = _courbe_desks_depuis_fills(_etat)
                     res = _resultats_desks(_etat)
-                    _etat["courbe_desks"].append([_etat["courbe_desks_debut"], res["ia"], res["tendance"]])
+                    _etat["courbe_desks"].append([_etat["courbe_desks_debut"]] + [res[k] for k in FAMILLES])
                     _etat["tendance_fond_rempli"] = False
                 for k, v in _neuf().items():
                     _etat.setdefault(k, v)
+                for k, v in _cumul_vide().items():
+                    _etat["cumul"].setdefault(k, v)
                 for k, v in REGLAGES.items():
                     _etat["reglages"].setdefault(k, v)
                 for p in _etat["positions"] + _etat["fills"]:
@@ -653,7 +655,8 @@ def _fermer(pos, prix, motif):
     etat["fills"].append(fill)
     del etat["fills"][:-300]
     _compter(etat["cumul"], fill)
-    _apprendre(pos, gain)
+    if _famille(pos) in ("ia", "moi"):        # les IA apprennent aussi de TES opérations
+        _apprendre(pos, gain)
     if pos.get("proba_gain") is not None:                 # calibration : Fable et le Monte-Carlo avaient-ils raison ?
         y = 1.0 if gain > 0 else 0.0
         etat.setdefault("brier", []).append({"fable": round((pos["proba_gain"] - y) ** 2, 4),
@@ -661,7 +664,7 @@ def _fermer(pos, prix, motif):
         del etat["brier"][:-200]
     _tracer("exec", _esp(f"{motif} {court(pos['symbole'])} {pos['sens']} {pos['levier']}x : "
                          f"{pos['entree']:.6g} → {prix:.6g}, {gain:+,.2f} $"))
-    if not pos.get("tendance"):
+    if _famille(pos) in ("ia", "moi"):
         threading.Thread(target=_tirer_lecon, args=(dict(fill),), daemon=True).start()
     return fill
 
@@ -750,8 +753,8 @@ def _resultat(pos, p):
         return "OBJECTIF"
     if (long_ and p <= pos["sl"]) or (not long_ and p >= pos["sl"]):
         return "STOP"
-    if pos.get("tendance"):
-        return None                       # le desk tendance se réévalue une fois par jour, pas de durée maximale
+    if pos.get("tendance") or pos.get("manuel"):
+        return None                       # desk tendance : revu chaque jour ; tes positions : seulement ton stop / objectif
     r = _etat["reglages"]
     duree = r["duree_max_h"] * 3600 if pos["classe"] == "crypto" else r["duree_max_jours_actions"] * 86400
     if time.time() - pos["ouvert_le"] > duree:
@@ -824,7 +827,7 @@ def suivre_positions(avec_actions=False):
             del etat["courbe"][:-3000]
         if time.time() - etat["courbe_desks"][-1][0] >= COURBE_DESKS_PAS:
             res = _resultats_desks(etat)
-            etat["courbe_desks"].append([int(time.time()), res["ia"], res["tendance"]])
+            etat["courbe_desks"].append([int(time.time())] + [res[k] for k in FAMILLES])
             del etat["courbe_desks"][:-3000]
         _sauver()
 
@@ -833,8 +836,9 @@ def suivre_positions(avec_actions=False):
 
 SCHEMA_DECISION = {"type": "object", "additionalProperties": False,
                    "required": ["action", "symbole", "sens", "levier", "tp_pct", "sl_pct", "confiance", "proba_gain",
-                                "raison"],
-                   "properties": {"action": {"type": "string", "enum": ["ouvrir", "attendre"]},
+                                "part", "raison"],
+                   "properties": {"action": {"type": "string", "enum": ["ouvrir", "attendre", "fermer_proprietaire"]},
+                                  "part": {"type": "number"},
                                   "symbole": {"type": "string"}, "sens": {"type": "string", "enum": ["long", "short"]},
                                   "levier": {"type": "integer"}, "tp_pct": {"type": "number"},
                                   "sl_pct": {"type": "number"}, "confiance": {"type": "number"},
@@ -961,7 +965,9 @@ def _tirer_lecon(fill):
         message = (f"Opération simulée close : {fill['sens']} {fill['symbole']} levier {fill['levier']}, entrée "
                    f"{fill['entree']:.6g}, sortie {fill['sortie']:.6g}, motif {fill['motif']}, résultat {fill['gain']:+.2f} $, "
                    f"durée {(fill['ferme_le'] - fill['ouvert_le']) / 3600:.1f} h. Signaux à l'entrée : {sig}. "
-                   f"P(direction) {fill.get('p_dir', 0):.2f}, Monte-Carlo {fill.get('mc', 0):.0%}. Raison donnée : {fill.get('raison', '')}")
+                   f"P(direction) {fill.get('p_dir') or 0:.2f}, Monte-Carlo {fill.get('mc') or 0:.0%}. Raison donnée : {fill.get('raison', '')}")
+        if fill.get('manuel'):
+            message = "Position prise À LA MAIN par le propriétaire du compte (pas par les IA). " + message
         tf = fill.get("tendance_fond")
         if tf is not None:
             message += (f" Tendance de fond sur {TENDANCE_JOURS} jours à l'entrée : {tf:+.1%} → opération "
@@ -1038,9 +1044,10 @@ def _poids_texte(cl, etat):
 def _exposition(etat):
     """Combien d'argent est engagé à la hausse et à la baisse, par famille (pour voir les paris en double)."""
     morceaux = []
-    for cl in ("crypto", "action", "tendance"):
-        hausse = sum(p["notionnel"] for p in etat["positions"] if p.get("classe") == cl and p["sens"] == "long")
-        baisse = sum(p["notionnel"] for p in etat["positions"] if p.get("classe") == cl and p["sens"] == "short")
+    groupe = lambda p: p["classe"] if _famille(p) == "ia" else _famille(p)
+    for cl in ("crypto", "action", "tendance", "moi"):
+        hausse = sum(p["notionnel"] for p in etat["positions"] if groupe(p) == cl and p["sens"] == "long")
+        baisse = sum(p["notionnel"] for p in etat["positions"] if groupe(p) == cl and p["sens"] == "short")
         if hausse or baisse:
             morceaux.append(f"{cl} : {hausse:,.0f} $ à la hausse, {baisse:,.0f} $ à la baisse")
     return "; ".join(morceaux) or "rien d'engagé"
@@ -1048,7 +1055,10 @@ def _exposition(etat):
 
 def _contexte(etat, pieces, candidats=None):
     r = etat["reglages"]
-    pos = "\n".join(f"- {'[desk tendance, systématique] ' if p.get('tendance') else ''}{p['symbole']} {p['sens']} {p['levier']}x entrée {p['entree']:.6g}, actuel {p.get('prix', 0):.6g}, "
+    etiquette = lambda p: {"tendance": "[desk tendance, systématique] ", "ia": "",
+                           "moi": "[position du PROPRIÉTAIRE, verrouillée : hors de ton ressort] " if p.get("verrou") else
+                           "[position du PROPRIÉTAIRE, NON verrouillée : tu peux proposer de la fermer (fermer_proprietaire)] "}[_famille(p)]
+    pos = "\n".join(f"- {etiquette(p)}{p['symbole']} {p['sens']} {p['levier']}x entrée {p['entree']:.6g}, actuel {p.get('prix', 0):.6g}, "
                     f"résultat {_pnl(p, p.get('prix', p['entree'])):+.2f} $" for p in etat["positions"]) or "aucune"
     histo = "\n".join(f"- {f['symbole']} {f['sens']} {f['levier']}x : {f['motif']}, {f['gain']:+.2f} $"
                       for f in etat["fills"][-10:]) or "aucune"
@@ -1088,6 +1098,13 @@ def _contexte(etat, pieces, candidats=None):
     face = _face_texte(etat)
     if face:
         texte += "\n\n" + face + "\n"
+    try:
+        from neo.trading import previsions          # (import ici : previsions importe desk)
+        long_terme = previsions.pour_desk([a["symbole"] for a in montres])
+    except Exception:
+        long_terme = ""
+    if long_terme:
+        texte += "\n" + long_terme + "\n"
     macro = _macro_texte(etat)
     if macro:
         texte += "\n" + macro + "\n"
@@ -1137,7 +1154,12 @@ CONSIGNE_DECIDEUR = (
     "ceux du moteur ; levier modeste sauf conviction forte ; confiance entre 0 et 1 ; proba_gain = TA probabilité que "
     "l'opération finisse gagnante (entre 0 et 1, honnête). Le symbole doit être exactement celui de la liste. Écris "
     "« raison » en français, en 2 ou 3 phrases simples qu'un débutant comprend, en citant l'espérance estimée. Un second "
-    "modèle vérifiera ta décision avant tout ordre.")
+    "modèle vérifiera ta décision avant tout ordre. « part » ne sert qu'à l'action fermer_proprietaire (mets 1 sinon).\n\n"
+    "POSITIONS DU PROPRIÉTAIRE : il achète aussi lui-même. Une position marquée « verrouillée » est hors de ton ressort. "
+    "Une position NON verrouillée, il te la confie : au lieu d'ouvrir, tu peux proposer action = « fermer_proprietaire » "
+    "(symbole = cet actif, part = la fraction à fermer, de 0.25 à 1) — seulement si c'est nettement mieux pour le compte "
+    "(retournement probable, risque devenu excessif, objectif manifestement atteint). Elle peut être un placement de long "
+    "terme : ne la ferme pas pour une simple secousse. Le vérificateur devra être d'accord.")
 CONSIGNE_VERIF = (
     "Tu es le vérificateur d'un desk de trading (cryptos et actions). Juge comme si l'argent était réel et le tien. Un premier modèle propose une "
     "opération ; contre-vérifie-la avec les mêmes données et la même méthode :\n\n" + METHODE + "\n\nVérifie en "
@@ -1178,7 +1200,7 @@ def _net(a):
 
 def _classer(etat, pieces):
     """Trie tous les actifs, note pourquoi chacun est (ou n'est pas) soumis à Fable ; gardé pour l'écran."""
-    ouvertes = {p["symbole"] for p in etat["positions"] if not p.get("tendance")}
+    ouvertes = {p["symbole"] for p in etat["positions"] if _famille(p) == "ia"}
     vus = etat.get("vus", {})
     candidats = sorted((a for a in pieces if a["symbole"] not in ouvertes), key=_score, reverse=True)
     classement = []
@@ -1288,7 +1310,7 @@ def decider(force=False, cl="crypto"):
             vus = etat.setdefault("vus", {})
             nouvelles = [a for a in nets[:NB_CANDIDATS] if time.time() - vus.get(a["symbole"], 0) > REVOIR_APRES]
             depuis = time.time() - etat["derniere_decision"].get(cl, 0)
-            mes_positions = [p for p in etat["positions"] if p.get("classe") == cl]
+            mes_positions = [p for p in etat["positions"] if p.get("classe") == cl and _famille(p) == "ia"]
             if not force:
                 motif = ("nombre maximal de positions atteint pour ce desk" if len(mes_positions) >= r["positions_max"] else
                          "Bourses fermées" if cl == "action" and not any(a.get("ouvert") for a in pieces) else
@@ -1328,6 +1350,8 @@ def decider(force=False, cl="crypto"):
         _tracer("fable", f"étudie les {len(choix)} meilleurs actifs sur {len(pieces)}…")
         decision, modele_d = _appeler(DECIDEUR, CONSIGNE_DECIDEUR, contexte, SCHEMA_DECISION, "medium")
         nom_d = config.MODELES.get(modele_d, {}).get("nom", modele_d)
+        if decision["action"] == "fermer_proprietaire":
+            return _fermer_proprietaire(cl, decision, contexte)
         if decision["action"] != "ouvrir":
             _tracer("fable", f"attendre — {decision['raison']}")
             _noter(cl, decision, "attendre", candidats=[court(a["symbole"]) for a in choix])
@@ -1342,8 +1366,8 @@ def decider(force=False, cl="crypto"):
         sym = analyse["symbole"]
         with _verrou:
             r = charger()["reglages"]
-            if (any(p["symbole"] == sym and not p.get("tendance") for p in _etat["positions"]) or analyse["classe"] != cl
-                    or sum(p.get("classe") == cl for p in _etat["positions"]) >= r["positions_max"]):
+            if (any(p["symbole"] == sym and _famille(p) == "ia" for p in _etat["positions"]) or analyse["classe"] != cl
+                    or sum(p.get("classe") == cl and _famille(p) == "ia" for p in _etat["positions"]) >= r["positions_max"]):
                 _tracer("coeur", f"refusé : {court(sym)} déjà en position, hors de ce desk ou trop de positions")
                 return {"ok": False}
         if analyse["classe"] == "action":
@@ -1411,6 +1435,55 @@ def decider(force=False, cl="crypto"):
     finally:
         _analyse[cl] = False
         _fil.desk = None
+
+
+def _fermer_proprietaire(cl, decision, contexte):
+    """Fable propose de fermer (ou réduire) une position NON verrouillée du propriétaire ; Opus doit être d'accord."""
+    sym = decision["symbole"].upper().replace("/", "").strip()
+    with _verrou:
+        pos = next((p for p in charger()["positions"] if _famille(p) == "moi" and not p.get("verrou")
+                    and p["classe"] == cl and p["symbole"] in (sym, sym + "USDT")), None)
+    if not pos:
+        _tracer("coeur", f"refusé : pas de position non verrouillée du propriétaire sur {court(sym)}")
+        return {"ok": False}
+    part = _borne(float(decision.get("part") or 1), 0.25, 1)
+    prix = pos.get("prix", pos["entree"])
+    _tracer("fable", f"propose de fermer {part:.0%} de TA position {court(pos['symbole'])} — {decision['raison']}")
+    message = (contexte + f"\n\nPROPOSITION DU DÉCIDEUR : FERMER {part:.0%} de la position NON verrouillée du propriétaire "
+               f"{pos['symbole']} ({pos['sens']}, entrée {pos['entree']:.6g}, prix {prix:.6g}, résultat "
+               f"{_pnl(pos, prix):+.2f} $, ouverte depuis {(time.time() - pos['ouvert_le']) / 86400:.1f} j ; sa raison : "
+               f"{pos.get('raison', '')}). Raison du décideur : {decision['raison']}\nIci tu ne juges pas une ouverture mais "
+               "une FERMETURE : accord seulement si fermer protège ou améliore nettement le compte ; une simple secousse "
+               "sur un placement de long terme ne suffit pas.")
+    _tracer("opus", "contre-vérifie la fermeture…")
+    verif, _ = _appeler(VERIFICATEUR, CONSIGNE_VERIF, message, SCHEMA_VERIF, "medium")
+    verif["score"] = round(_borne(float(verif["score"]), 0, 1), 2)
+    _tracer("opus", f"score {verif['score']:.2f} — {verif['critique']}")
+    with _verrou:
+        etat = charger()
+        pos = next((p for p in etat["positions"] if p["id"] == pos["id"] and not p.get("verrou")), None)
+        if not pos or not verif["accord"] or verif["score"] < etat["reglages"]["seuil_verif"]:
+            _tracer("coeur", f"ta position {court(sym)} est gardée (veto d'Opus, ou verrouillée entre-temps)")
+            _noter(cl, decision, "refus", motif="fermeture refusée", opus=verif["score"], critique=verif["critique"])
+            _sauver()
+            return {"ok": True, "decision": decision, "verif": verif, "ordre": None}
+        fill = _reduire(pos, part, pos.get("prix", pos["entree"]), "FERMÉE PAR LES IA")
+        _tracer("exec", _esp(f"les IA ont fermé {part:.0%} de ta position {court(pos['symbole'])} : {fill['gain']:+,.2f} $"))
+        _noter(cl, decision, "fermeture", opus=verif["score"], critique=verif["critique"])
+        _sauver()
+        return {"ok": True, "decision": decision, "verif": verif, "fermeture": fill}
+
+
+def _reduire(pos, part, prix, motif):
+    """Ferme une fraction d'une position (tout si part ≥ 0,95)."""
+    if part >= 0.95:
+        return _fermer(pos, prix, motif)
+    morceau = dict(pos, id=uuid.uuid4().hex[:8], notionnel=round(pos["notionnel"] * part, 2),
+                   marge=round(pos["marge"] * part, 2))
+    pos["notionnel"] = round(pos["notionnel"] - morceau["notionnel"], 2)
+    pos["marge"] = round(pos["marge"] - morceau["marge"], 2)
+    charger()["positions"].append(morceau)
+    return _fermer(morceau, prix, motif)
 
 
 # ---------------------------------------------------------------- le tableau macro -------------------------
@@ -1520,22 +1593,47 @@ def reequilibrer_tendance():
             budget = r["tendance_part"] * valeur(etat)
             prix = {s: etat["pieces"].get(s, {}).get("prix") for s in cibles}
             ouverts, fermes, gardes = [], [], 0
+            fiche = []                                         # le détail, crypto par crypto, pour l'onglet Long terme
             for sym, c in cibles.items():
                 px = prix.get(sym)
                 if not px:
                     continue
                 voulu = c["poids"] * budget
+                ligne = {"symbole": sym, "tendance": c["tendance"], "vol": c["vol"], "poids": c["poids"],
+                         "voulu": round(voulu, 2), "prix": px, "avant": 0.0, "apres": 0.0, "gain": None, "frais": 0.0,
+                         "latent": None}
                 pos = next((p for p in etat["positions"] if p.get("tendance") and p["symbole"] == sym), None)
                 if pos:
                     actuel = pos["notionnel"] * (1 if pos["sens"] == "long" else -1)
+                    ligne["avant"] = round(actuel, 2)
                     if actuel * voulu > 0 and abs(voulu - actuel) <= TENDANCE_ECART * abs(actuel):
                         gardes += 1
+                        ligne.update(action="gardée", apres=round(actuel, 2), latent=round(_pnl(pos, px), 2),
+                                     ecart=round(abs(voulu - actuel) / abs(actuel), 3))
+                        fiche.append(ligne)
                         continue
-                    fill = _fermer(pos, px, "TENDANCE RETOURNÉE" if actuel * voulu <= 0 else "RÉÉQUILIBRAGE")
+                    retournee = actuel * voulu <= 0
+                    fill = _fermer(pos, px, "TENDANCE RETOURNÉE" if retournee else "RÉÉQUILIBRAGE")
                     fill["tendance"] = True
                     fermes.append(f"{court(sym)} {fill['gain']:+.0f} $")
-                if _ouvrir_tendance(etat, sym, voulu, px, c):
+                    ligne.update(gain=fill["gain"], frais=round(fill["notionnel"] * FRAIS["tendance"], 2),
+                                 action="retournée" if retournee else "ajustée", duree=round(time.time() - pos["ouvert_le"]))
+                nouvelle = _ouvrir_tendance(etat, sym, voulu, px, c)
+                if nouvelle:
                     ouverts.append(f"{court(sym)} {'▲' if voulu > 0 else '▼'}")
+                    ligne["apres"] = round(nouvelle["notionnel"] * (1 if nouvelle["sens"] == "long" else -1), 2)
+                    ligne["frais"] = round(ligne["frais"] + nouvelle["notionnel"] * FRAIS["tendance"], 2)
+                    ligne.setdefault("action", "ouverte")
+                else:
+                    ligne.setdefault("action", "trop petite")
+                    if pos:
+                        ligne["action"] = "fermée"
+                fiche.append(ligne)
+            etat.setdefault("reequilibrages", []).append({
+                "t": time.time(), "budget": round(budget, 2), "valeur": round(valeur(etat), 2), "part": r["tendance_part"],
+                "frais": round(sum(x["frais"] for x in fiche), 2), "realise": round(sum(x["gain"] or 0 for x in fiche), 2),
+                "lignes": fiche})
+            del etat["reequilibrages"][:-90]
             etat["tendance"] = {"jour": time.strftime("%Y-%m-%d", time.gmtime()), "t": time.time(), "cibles": cibles,
                                 "budget": round(budget, 2)}
             _tracer("tendance", _esp(f"desk tendance rééquilibré (budget {budget:,.0f} $) : "
@@ -1580,15 +1678,16 @@ def maj_fond():
 # d'entrée et de sortie et financement compris, si bien que IA + tendance = gain du compte — et une courbe ; chaque
 # opération crypto des IA est notée « dans le sens » ou « contre » la tendance de fond 30 jours à son ouverture.
 
-COURBE_DESKS_PAS = 600                   # un point toutes les 10 min : 3000 points ≈ 3 semaines
+COURBE_DESKS_PAS = 600
+FAMILLES = ("ia", "tendance", "moi")      # courbe_desks : [t, ia, tendance, moi]                   # un point toutes les 10 min : 3000 points ≈ 3 semaines
 
 
 def _cumul_vide():
-    return {k: {"gain": 0.0, "n": 0, "gagnes": 0} for k in ("ia", "tendance")}
+    return {k: {"gain": 0.0, "n": 0, "gagnes": 0} for k in FAMILLES}
 
 
 def _famille(p):
-    return "tendance" if p.get("tendance") else "ia"
+    return "tendance" if p.get("tendance") else "moi" if p.get("manuel") else "ia"
 
 
 def _frais_entree(p):
@@ -1618,7 +1717,7 @@ def _courbe_desks_depuis_fills(etat):
 
 def _resultats_desks(etat):
     """Gain total de chaque famille depuis le départ : réalisé + en cours (moins frais d'entrée et financement)."""
-    res = {k: etat["cumul"][k]["gain"] for k in ("ia", "tendance")}
+    res = {k: etat["cumul"][k]["gain"] for k in FAMILLES}
     for p in etat["positions"]:
         res[_famille(p)] += _pnl(p, p.get("prix", p["entree"])) - _cout_financement(p) - _frais_entree(p)
     return {k: round(v, 2) for k, v in res.items()}
@@ -1628,7 +1727,7 @@ def _valeur_desks_a(etat, t):
     """Résultat de chaque famille à l'instant t (None : avant le début du suivi, inconnu)."""
     pts = etat["courbe_desks"]
     if t <= pts[0][0]:
-        return {"ia": 0.0, "tendance": 0.0}
+        return dict.fromkeys(FAMILLES, 0.0)
     if t < etat.get("courbe_desks_debut", 0):
         return None
     avant = pts[0]
@@ -1636,12 +1735,12 @@ def _valeur_desks_a(etat, t):
         if p[0] > t:
             break
         avant = p
-    return {"ia": avant[1], "tendance": avant[2]}
+    return {k: (avant[i + 1] if len(avant) > i + 1 else 0.0) for i, k in enumerate(FAMILLES)}
 
 
 def _ecart(etat, maintenant, t):
     a = _valeur_desks_a(etat, t)
-    return {k: round(maintenant[k] - a[k], 2) for k in ("ia", "tendance")} if a else None
+    return {k: round(maintenant[k] - a[k], 2) for k in FAMILLES} if a else None
 
 
 def _tendance_fond(sym):
@@ -1658,7 +1757,7 @@ def _dans_le_sens(f):
 def _avec_contre(fills):
     s = {k: {"n": 0, "gagnes": 0, "gain": 0.0} for k in ("avec", "contre")}
     for f in fills:
-        if f.get("tendance") or f.get("classe") != "crypto" or f.get("tendance_fond") is None:
+        if _famille(f) != "ia" or f.get("classe") != "crypto" or f.get("tendance_fond") is None:
             continue
         x = s["avec" if _dans_le_sens(f) else "contre"]
         x["n"] += 1
@@ -1671,14 +1770,14 @@ def comparaison(etat=None):
     etat = etat or charger()
     r = etat["reglages"]
     maintenant, t = _resultats_desks(etat), time.time()
-    periodes = [{"nom": nom, **(_ecart(etat, maintenant, t - duree) or {"ia": None, "tendance": None})}
+    periodes = [{"nom": nom, **(_ecart(etat, maintenant, t - duree) or dict.fromkeys(FAMILLES))}
                 for nom, duree in (("24 h", 86400), ("7 jours", 7 * 86400))]
     periodes.append({"nom": "depuis le début", **maintenant})
     part = r.get("tendance_part", 0) if r.get("tendance_active", True) else 0
     dernier = next((b for b in reversed(etat.get("bilans") or []) if b["synthese"].get("face_a_la_tendance")), None)
     return {"periodes": periodes, "part": part, "confie": {"ia": round(r["capital_depart"] * (1 - part), 2),
                                                            "tendance": round(r["capital_depart"] * part, 2)},
-            "operations": {k: dict(etat["cumul"][k]) for k in ("ia", "tendance")}, "sens": _avec_contre(etat["fills"]),
+            "operations": {k: dict(etat["cumul"][k]) for k in FAMILLES}, "sens": _avec_contre(etat["fills"]),
             "conclusion": {"t": dernier["t"], "texte": dernier["synthese"]["face_a_la_tendance"]} if dernier else None,
             "jours": TENDANCE_JOURS}
 
@@ -1726,7 +1825,7 @@ def completer_tendance_fond():
         etat = charger()
         if etat.get("tendance_fond_rempli"):
             return
-        manque = [f for f in etat["fills"] if f.get("classe") == "crypto" and not f.get("tendance")
+        manque = [f for f in etat["fills"] if f.get("classe") == "crypto" and _famille(f) == "ia"
                   and "tendance_fond" not in f]
     bougies = {}
     for sym in {f["symbole"] for f in manque}:
@@ -1833,7 +1932,7 @@ def _dossier_bilan(etat):
     bilans = etat.get("bilans") or []
     depuis = max(bilans[-1]["t"] if bilans else 0, time.time() - 3 * 86400) if bilans else time.time() - 86400
     heure_ = lambda t: time.strftime("%d/%m %H:%M", time.gmtime(t))
-    fills = [f for f in etat["fills"] if f["ferme_le"] > depuis and not f.get("tendance")]
+    fills = [f for f in etat["fills"] if f["ferme_le"] > depuis and _famille(f) == "ia"]
     tendance = [f for f in etat["fills"] if f["ferme_le"] > depuis and f.get("tendance")]
     journal = [j for j in etat.get("journal") or [] if j["t"] > depuis]
     ombres = [o for o in etat["ombres_closes"] if o["ferme_le"] > depuis]
@@ -1852,6 +1951,11 @@ def _dossier_bilan(etat):
                            f"Raison : {(f.get('raison') or '')[:220]}"))
     if not fills:
         lignes.append("- aucune")
+    moi = [f for f in etat["fills"] if f["ferme_le"] > depuis and _famille(f) == "moi"]
+    if moi:                                  # le propriétaire trade aussi : ses opérations sont une source d'apprentissage
+        lignes += ["", f"OPÉRATIONS DU PROPRIÉTAIRE (prises à la main ; apprenez-en, mais elles ne sont pas les vôtres) ({len(moi)}) :"]
+        lignes += [_esp(f"- {court(f['symbole'])} {f['sens']} : {f['motif']}, {f['gain']:+,.2f} $ en "
+                        f"{(f['ferme_le'] - f['ouvert_le']) / 86400:.1f} j. Sa raison : {(f.get('raison') or '')[:200]}") for f in moi]
     if tendance:
         lignes.append(_esp(f"(Desk tendance, systématique et sans IA : {len(tendance)} ajustements, "
                            f"{sum(f['gain'] for f in tendance):+,.2f} $ — vous ne le pilotez pas : c'est votre référence.)"))
@@ -2077,8 +2181,9 @@ def vue():
                               etat["calibration"].get(cl, {}).get(k, {}))}
                       for k, (s, w) in poids_effectifs(cl, etat).items()} for cl in SIGNAUX}
         par_classe = {}
-        for cl in ("crypto", "action", "tendance"):
-            f = [x for x in fills if x.get("classe", "crypto") == cl]
+        groupe = lambda x: x.get("classe", "crypto") if _famille(x) == "ia" else _famille(x)
+        for cl in ("crypto", "action", "tendance", "moi"):
+            f = [x for x in fills if groupe(x) == cl]
             par_classe[cl] = {"n": len(f), "gagnes": sum(x["gain"] > 0 for x in f), "total": round(sum(x["gain"] for x in f), 2)}
         return {"reglages": r, "modeles": {"decideur": {"id": DECIDEUR, "nom": config.MODELES[DECIDEUR]["nom"],
                                                         "prix": config.MODELES[DECIDEUR]["prix"]},
@@ -2093,7 +2198,7 @@ def vue():
                 "positions": etat["positions"], "fills": fills[-40:][::-1], "trace": etat["trace"][-100:],
                 "etat_global": etat["etat_global"], "en_cours": _analyse["crypto"] or _analyse["action"],
                 "desks": {cl: {"en_cours": _analyse[cl], "balayage": etat.get("balayage", {}).get(cl),
-                               "positions": sum(p.get("classe") == cl for p in etat["positions"]),
+                               "positions": sum(p.get("classe") == cl and _famille(p) == "ia" for p in etat["positions"]),
                                "derniere_decision": (etat["derniere_decision"] or {}).get(cl, 0)} for cl in ("crypto", "action")},
                 "derniere_analyse": etat["derniere_analyse"], "derniere_decision": max((etat["derniere_decision"] or {}).values(), default=0),
                 "appels": etat["appels"], "signaux": SIGNAUX, "poids": poids, "tirages": NB_TIRAGES,
@@ -2163,6 +2268,110 @@ def fermer_position(ident):
         return fill
 
 
+def acheter_moi(d):
+    """Une position prise À LA MAIN, verrouillée : les IA la voient mais n'y touchent jamais (pas de durée maximale,
+    pas de stop suiveur, pas comptée dans leurs limites). Elle ne se ferme que par TON stop / TON objectif (facultatifs)
+    ou par ton clic. Levier 1. Vente à découvert possible sur les cryptos et les futures seulement."""
+    sym = str(d.get("symbole") or "").upper().strip()
+    sens = "short" if d.get("sens") == "short" else "long"
+    try:
+        montant = float(d.get("montant") or 0)
+        stop = float(d["stop_pct"]) if d.get("stop_pct") not in (None, "") else None
+        objectif = float(d["objectif_pct"]) if d.get("objectif_pct") not in (None, "") else None
+    except (TypeError, ValueError):
+        return {"ok": False, "message": "Montant, stop ou objectif illisible."}
+    if sym not in CRYPTOS + liste_actions():
+        return {"ok": False, "message": f"{sym or 'Actif'} n'est pas suivi par le desk."}
+    cl = classe(sym)
+    if sens == "short" and cl == "action" and not sym.endswith("=F"):
+        return {"ok": False, "message": "La vente à découvert n'est possible que sur les cryptos et les futures."}
+    if cl == "action" and not extras.ouvert(sym)[0]:
+        return {"ok": False, "message": "Sa Bourse est fermée : réessaie à l'ouverture."}
+    if stop is not None and not 0.5 <= stop <= 90:
+        return {"ok": False, "message": "Le stop doit être entre 0,5 et 90 %."}
+    if objectif is not None and not 0.5 <= objectif <= 1000:
+        return {"ok": False, "message": "L'objectif doit être entre 0,5 et 1000 %."}
+    try:
+        prix = _prix_cryptos()[sym]["prix"] if cl == "crypto" else _prix_action(sym)
+    except Exception as e:
+        return {"ok": False, "message": f"Prix introuvable : {e}"}
+    with _verrou:
+        etat = charger()
+        if montant < 10 or montant * (1 + FRAIS[cl]) > etat["cash"]:
+            return {"ok": False, "message": f"Montant entre 10 $ et l'argent libre ({etat['cash']:,.0f} $).".replace(",", " ")}
+        s = 1 if sens == "long" else -1
+        pos = {"id": uuid.uuid4().hex[:8], "symbole": sym, "classe": cl, "nom": court(sym) if cl == "crypto" else extras.nom(sym),
+               "manuel": True, "verrou": d.get("verrou", True) is not False, "sens": sens, "levier": 1, "entree": prix, "prix": prix,
+               "marge": round(montant, 2), "notionnel": round(montant, 2), "ouvert_le": time.time(),
+               "tp": prix * (1 + s * objectif / 100) if objectif else (prix * 1000 if s > 0 else 0.0),
+               "sl": prix * (1 - s * stop / 100) if stop else (0.0 if s > 0 else prix * 1000),
+               "liquidation": 0.0 if s > 0 else prix * 100, "taux": _financement(sym) if cl == "crypto" else None,
+               "raison": str(d.get("note") or "").strip()[:300] or "achat à la main", "stop_pct": stop, "objectif_pct": objectif,
+               "tendance_fond": _tendance_fond(sym) if cl == "crypto" else None,
+               "signaux": dict(etat["pieces"].get(sym, {}).get("signaux") or {}), "p_dir": etat["pieces"].get(sym, {}).get("p_dir"),
+               "mc": (etat["pieces"].get(sym, {}).get("mc") or {}).get("p")}
+        pos["sl_initial"] = pos["sl"]
+        etat["cash"] -= montant * (1 + FRAIS[cl])
+        etat["positions"].append(pos)
+        _tracer("exec", _esp(f"{'🔒' if pos['verrou'] else '🔓'} TOI : {'achat' if s > 0 else 'vente à découvert'} "
+                             f"{court(sym)} {montant:,.0f} $ à {prix:.6g} — "
+                             + ("verrouillé : les IA n'y touchent pas" if pos["verrou"]
+                                else "non verrouillé : les IA peuvent proposer de la fermer")))
+        _sauver()
+        return {"ok": True, "position": pos}
+
+
+def regler_moi(ident, d):
+    """Changer le stop / l'objectif d'une de TES positions (vide = aucun)."""
+    with _verrou:
+        pos = next((p for p in charger()["positions"] if p["id"] == ident and p.get("manuel")), None)
+        if not pos:
+            return {"ok": False, "message": "Position introuvable."}
+        s = 1 if pos["sens"] == "long" else -1
+        try:
+            stop = float(d["stop_pct"]) if d.get("stop_pct") not in (None, "") else None
+            objectif = float(d["objectif_pct"]) if d.get("objectif_pct") not in (None, "") else None
+        except (TypeError, ValueError):
+            return {"ok": False, "message": "Valeur illisible."}
+        ref = pos.get("prix", pos["entree"])                    # en % du prix ACTUEL
+        if "stop_pct" in d:
+            pos["sl"] = ref * (1 - s * stop / 100) if stop else (0.0 if s > 0 else pos["entree"] * 1000)
+            pos["stop_pct"] = stop
+        if "objectif_pct" in d:
+            pos["tp"] = ref * (1 + s * objectif / 100) if objectif else (pos["entree"] * 1000 if s > 0 else 0.0)
+            pos["objectif_pct"] = objectif
+        if "verrou" in d:
+            pos["verrou"] = bool(d["verrou"])
+        _sauver()
+        return {"ok": True, "position": pos}
+
+
+def historique_actif(sym):
+    """Tout ce qui concerne un actif : positions en cours, opérations closes, fantômes, décisions des IA, desk tendance."""
+    with _verrou:
+        etat = charger()
+        avec_famille = lambda x: {**x, "famille": _famille(x)}
+        positions = [avec_famille(p) | {"resultat": round(_pnl(p, p.get("prix", p["entree"])) - _cout_financement(p), 2),
+                                        "financement": round(_cout_financement(p), 2)}
+                     for p in etat["positions"] if p["symbole"] == sym]
+        fills = [avec_famille(f) for f in etat["fills"] if f["symbole"] == sym][::-1]
+        ombres = [o for o in etat["ombres_closes"] if o["symbole"] == sym][::-1][:20]
+        journal = [{k: j.get(k) for k in ("t", "desk", "issue", "sens", "raison", "opus", "critique", "motif")}
+                   for j in etat.get("journal") or [] if j.get("symbole") == sym][::-1][:20]
+        reeq = [{"t": r["t"], **x} for r in etat.get("reequilibrages") or [] for x in r["lignes"] if x["symbole"] == sym][::-1][:30]
+        par = {}
+        for f in fills:
+            g = par.setdefault(f["famille"], {"n": 0, "gagnes": 0, "gain": 0.0})
+            g["n"] += 1
+            g["gagnes"] += f["gain"] > 0
+            g["gain"] = round(g["gain"] + f["gain"], 2)
+        return {"symbole": sym, "positions": positions, "fills": fills, "ombres": ombres, "journal": journal,
+                "reequilibrages": reeq, "par_famille": par, "cash": round(etat["cash"], 2),
+                "tendance_fond": _tendance_fond(sym), "frais": FRAIS[classe(sym)],
+                "vente_possible": classe(sym) == "crypto" or sym.endswith("=F"),
+                "ouvert": extras.ouvert(sym)[0] if classe(sym) == "action" else True}
+
+
 def lancer_analyse(force=True):
     """Le bouton « Décider » : les deux desks font un tour tout de suite (les actions seulement si une Bourse est ouverte)."""
     lances = False
@@ -2216,6 +2425,11 @@ def boucle():
             elif (not (r.get("tendance_active", True) and r.get("tendance_part", 0) > 0) and not _analyse["tendance"]
                   and time.time() - (etat.get("tendance") or {}).get("t", 0) > 86400):
                 threading.Thread(target=maj_fond, daemon=True).start()     # desk arrêté : la tendance de fond reste lue
+            try:
+                from neo.trading import previsions
+                previsions.tic()                       # prévisions à plusieurs mois : notation chaque jour, série chaque semaine
+            except Exception as e:
+                _tracer("previsions", f"prévisions : {e}", remplacer=True)
             if not etat.get("tendance_fond_rempli") and not tendance_fond_lance:
                 tendance_fond_lance = True
                 threading.Thread(target=completer_tendance_fond, daemon=True).start()
